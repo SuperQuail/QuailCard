@@ -10,19 +10,15 @@ mkdir -p "$out"
 shopt -s nullglob
 
 patterns=(
-  "target/release/bundle/msi/*.msi"
   "target/release/bundle/nsis/*.exe"
   "target/release/bundle/dmg/*.dmg"
   "target/release/bundle/deb/*.deb"
   "target/release/bundle/rpm/*.rpm"
   "target/release/bundle/appimage/*.AppImage"
-  "target/*/release/bundle/msi/*.msi"
   "target/*/release/bundle/nsis/*.exe"
   "target/*/release/bundle/dmg/*.dmg"
-  "src-tauri/target/release/bundle/msi/*.msi"
   "src-tauri/target/release/bundle/nsis/*.exe"
   "src-tauri/target/release/bundle/dmg/*.dmg"
-  "src-tauri/target/*/release/bundle/msi/*.msi"
   "src-tauri/target/*/release/bundle/nsis/*.exe"
   "src-tauri/target/*/release/bundle/dmg/*.dmg"
 )
