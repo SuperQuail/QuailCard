@@ -20,12 +20,15 @@ const props = defineProps<{
   audioProgress: TypingAudioProgress;
   /** 「当前笔记」那种范围的叫法：单词组是「本组」，Markdown 笔记是「本笔记」。 */
   noteLabel?: string;
+  /** 是否乱序排列本轮单词。 */
+  shuffled?: boolean;
 }>();
 
 const emit = defineEmits<{
   start: [];
   scope: [scope: TypingScope];
   settings: [settings: PracticeSettings];
+  "update:shuffled": [enabled: boolean];
 }>();
 
 const MIN_REPEATS = 1;
@@ -103,6 +106,27 @@ function step(field: "repeatsPerWord" | "wordsPerPage", delta: number): void {
               <Plus :size="12" />
             </button>
           </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <p class="text-[12px] font-medium">乱序排列</p>
+            <p class="mt-0.5 text-[11px] text-ink-3">打乱单词顺序，防止按位置机械记忆</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="乱序排列"
+            :aria-checked="Boolean(shuffled)"
+            :disabled="wordCount <= 1 || saving"
+            class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition"
+            :class="shuffled ? 'bg-accent' : 'bg-hairline'"
+            @click="emit('update:shuffled', !shuffled)"
+          >
+            <span
+              class="inline-block size-3.5 rounded-full bg-bg-paper shadow-xs transition-transform"
+              :class="shuffled ? 'translate-x-4.5' : 'translate-x-1'"
+            />
+          </button>
         </div>
       </div>
 

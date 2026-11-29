@@ -32,6 +32,8 @@ pub(crate) struct VideoAdapter {
     pub(crate) app: tauri::AppHandle,
     pub(crate) provider_id: String,
     pub(crate) owner: String,
+    /// 内置 Agent 抽帧需核验内置供应商视觉能力；外部 MCP 客户端自带视觉时可跳过。
+    pub(crate) require_provider_vision: bool,
 }
 
 impl AgentVideo for VideoAdapter {
@@ -127,14 +129,16 @@ impl AgentVideo for VideoAdapter {
                 .video_tasks
                 .status(&self.owner, task_id)?;
             let storage = self.app.state::<Storage>();
-            let config = storage
-                .get_provider_config(&self.provider_id)
-                .await?
-                .ok_or_else(|| CommandError::validation("请先在设置中选择模型供应商"))?;
-            if !config.supports_vision {
-                return Err(CommandError::validation(
-                    "当前供应商未启用图片输入，无法查看截图；请在模型设置中开启或改用支持视觉的模型",
-                ));
+            if self.require_provider_vision {
+                let config = storage
+                    .get_provider_config(&self.provider_id)
+                    .await?
+                    .ok_or_else(|| CommandError::validation("请先在设置中选择模型供应商"))?;
+                if !config.supports_vision {
+                    return Err(CommandError::validation(
+                        "当前供应商未启用图片输入，无法查看截图；请在模型设置中开启或改用支持视觉的模型",
+                    ));
+                }
             }
             let settings = storage.get_video_settings().await;
             let root = video_bridge::vault_root(&self.app)?;

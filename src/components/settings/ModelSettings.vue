@@ -2,6 +2,7 @@
 import { Check, LoaderCircle, LogIn, LogOut, Pencil, Plus } from "@lucide/vue";
 import { onBeforeUnmount, ref } from "vue";
 import { isTauri } from "../../api/backend";
+import { isProviderDeletable } from "../../domain/providerModels";
 import { resolveError } from "../../utils/errorMessage";
 import { deleteProvider, getOpenAiLoginStatus, logoutOpenAi, startOpenAiLogin } from "../../services/stores/providerStore";
 import type { ProviderSummary } from "../../domain/types";
@@ -63,8 +64,11 @@ function toggleEditing(providerId: string): void {
   editingId.value = editingId.value === providerId ? null : providerId;
 }
 
-/** 两段式删除：第一次点击进入确认，三秒内再点执行。 */
+/** 两段式删除：第一次点击进入确认，三秒内再点执行；不可删除项直接忽略。 */
 function requestDeleteProvider(providerId: string): void {
+  if (!isProviderDeletable(providerId)) {
+    return;
+  }
   if (deletingProviderId.value === providerId) {
     if (deleteTimer) {
       window.clearTimeout(deleteTimer);
@@ -175,8 +179,9 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="ghost-btn !text-danger"
-            :title="deletingProviderId === provider.id ? '再点一次确认删除' : '删除'"
+            class="ghost-btn !text-danger disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="!isProviderDeletable(provider.id)"
+            :title="!isProviderDeletable(provider.id) ? '内置供应商不可删除' : deletingProviderId === provider.id ? '再点一次确认删除' : '删除'"
             @click="requestDeleteProvider(provider.id)"
           >
             {{ deletingProviderId === provider.id ? "确认删除" : "删除" }}

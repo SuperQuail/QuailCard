@@ -64,6 +64,15 @@ impl VaultState {
             .map_err(|_| CommandError::new("INTERNAL_ERROR", "保险库状态锁失效"))
     }
 
+    /// 清除当前 Vault 根目录，退回未选库状态。
+    pub fn clear_root(&self) -> Result<(), CommandError> {
+        *self
+            .root
+            .write()
+            .map_err(|_| CommandError::new("INTERNAL_ERROR", "保险库状态锁失效"))? = None;
+        Ok(())
+    }
+
     /// 将相对路径解析为根目录内的绝对路径。
     fn resolve(&self, relative: &str) -> Result<PathBuf, CommandError> {
         self.safe_path(relative)
@@ -139,6 +148,23 @@ impl VaultState {
         let path = self.resolve(&relative)?;
         if path.exists() {
             return Err(CommandError::validation("同名单词组已存在"));
+        }
+        self.write_note(&relative, content)?;
+        Ok(relative)
+    }
+
+    /// 新建独立卡组文件（.qdeck）并返回相对路径；内容由用例层生成并已通过校验。
+    pub fn create_card_deck_file(
+        &self,
+        folder: &str,
+        title: &str,
+        content: &str,
+    ) -> Result<String, CommandError> {
+        let title = sanitize_file_name(title, DocumentKind::CardDeck)?;
+        let relative = join_relative(folder, &title)?;
+        let path = self.resolve(&relative)?;
+        if path.exists() {
+            return Err(CommandError::validation("同名卡组已存在"));
         }
         self.write_note(&relative, content)?;
         Ok(relative)

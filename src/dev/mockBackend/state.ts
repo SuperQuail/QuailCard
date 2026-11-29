@@ -1,4 +1,4 @@
-import type { CardSource, PracticeSettings, ProviderSummary } from "../../domain/types";
+import type { CardSource, McpSettings, PracticeSettings, ProviderSummary, ReviewLimits, VoiceSettings } from "../../domain/types";
 import { serializeWordGroup, type WordEntry } from "../../domain/wordGroup";
 
 /**
@@ -22,7 +22,7 @@ export interface MockCard {
   notePath: string;
   sourceRef: string;
   source?: CardSource | null;
-  kind: "vocabulary" | "qa" | "ai";
+  kind: "vocabulary" | "qa" | "cloze" | "ai";
   front: string;
   back: string;
   detail: string;
@@ -45,21 +45,38 @@ export const notes = new Map<string, MockNote>();
 export const cards = new Map<string, MockCard>();
 export let vaultPath: string | null = null;
 export let fontSize: "compact" | "standard" | "comfortable" | "large" = "comfortable";
+export let editorLineWidth: "comfortable" | "wide" = "comfortable";
+export let editorFontFamily: "serif" | "sans" = "serif";
 export let cardSequence = 0;
 export let vaultProtection: "default" | "password" = "default";
 export let vaultLocked = false;
 export let aiGradingEnabled = false;
+export let vocabReviewMode: "dictation" | "recognition" = "dictation";
 /** 演示用「永久删除」开关：与后端设置同形，不影响演示环境的删除行为。 */
 export let permanentDelete = false;
 /** 演示用「改名时更新引用链接」开关：演示环境不复刻改写逻辑，仅回显状态。 */
 export let updateLinksOnRename = true;
 /** 演示用打字背诵偏好：只回显，不做范围校验（范围校验属于后端规则）。 */
 export let practiceSettings: PracticeSettings = { repeatsPerWord: 5, wordsPerPage: 3 };
+export let reviewLimits: ReviewLimits = { dailyNewLimit: 25, dailyReviewLimit: 150 };
+export let voiceSettings: VoiceSettings = {
+  asrEngine: "deepseek",
+  asrProviderId: null,
+  autoSubmitAfterVoice: false,
+  ttsEnabled: false,
+};
+export let mcpSettings: McpSettings = {
+  autoStart: true,
+  port: 27182,
+  requireAuth: true,
+};
+export let mcpRunning = false;
 /** 演示用历史 Vault 路径，仅用于填充“最近打开”列表。 */
 export const recentVaults: string[] = ["D:\QuailVault", "D:\Documents\MyKnowledge"];
 
 /** 演示供应商列表，覆盖 API Key 与订阅两种形态，便于展示设置界面。 */
 export const mockProviders: MockProvider[] = [
+  { id: "deepseek", name: "DeepSeek", shortCode: "DS", protocol: "OpenAI Compatible", model: "deepseek-flash", models: [{ id: "deepseek-flash", name: "DeepSeek V4.1 Flash", contextWindow: 1048576, maxOutputTokens: null }, { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", contextWindow: 1048576, maxOutputTokens: null }], baseUrl: "https://api.deepseek.com", hasApiKey: false, hasCredential: false, authType: null, oauthAccountId: null, providerType: "api", supportsVision: true, status: "untested" },
   { id: "openai", name: "OpenAI", shortCode: "OA", protocol: "OpenAI Compatible", model: "gpt-4.1-mini", models: [{ id: "gpt-4.1-mini", name: "GPT-4.1 mini", contextWindow: 1048576, maxOutputTokens: 32768 }], baseUrl: "https://api.openai.com/v1", hasApiKey: true, hasCredential: true, authType: "api_key", oauthAccountId: null, providerType: "api", supportsVision: true, status: "connected" },
   { id: "anthropic", name: "Anthropic", shortCode: "AN", protocol: "Anthropic Messages", model: "claude-sonnet-4-5", models: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", contextWindow: 204800, maxOutputTokens: 16384 }], baseUrl: "https://api.anthropic.com", hasApiKey: false, hasCredential: false, authType: null, oauthAccountId: null, providerType: "api", supportsVision: true, status: "untested" },
   { id: "opencode_go", name: "OpenCode Go", shortCode: "OG", protocol: "OpenAI Compatible", model: "deepseek-v4-flash", models: [{ id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", contextWindow: 1048576, maxOutputTokens: null }, { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", contextWindow: 1048576, maxOutputTokens: null }], baseUrl: "https://opencode.ai/zen/go/v1", hasApiKey: false, hasCredential: false, authType: null, oauthAccountId: null, providerType: "api", supportsVision: false, status: "untested" },
@@ -81,6 +98,12 @@ export function setVaultPath(value: string | null): void {
 export function setFontSize(value: "compact" | "standard" | "comfortable" | "large"): void {
   fontSize = value;
 }
+export function setEditorLineWidth(value: "comfortable" | "wide"): void {
+  editorLineWidth = value;
+}
+export function setEditorFontFamily(value: "serif" | "sans"): void {
+  editorFontFamily = value;
+}
 export function setVaultProtection(value: "default" | "password"): void {
   vaultProtection = value;
 }
@@ -90,6 +113,9 @@ export function setVaultLocked(value: boolean): void {
 export function setAiGradingEnabled(value: boolean): void {
   aiGradingEnabled = value;
 }
+export function setVocabReviewMode(value: "dictation" | "recognition"): void {
+  vocabReviewMode = value;
+}
 export function setPermanentDelete(value: boolean): void {
   permanentDelete = value;
 }
@@ -98,6 +124,18 @@ export function setUpdateLinksOnRename(value: boolean): void {
 }
 export function setPracticeSettings(value: PracticeSettings): void {
   practiceSettings = value;
+}
+export function setReviewLimits(value: ReviewLimits): void {
+  reviewLimits = value;
+}
+export function setVoiceSettings(value: VoiceSettings): void {
+  voiceSettings = value;
+}
+export function setMcpSettings(value: McpSettings): void {
+  mcpSettings = value;
+}
+export function setMcpRunning(value: boolean): void {
+  mcpRunning = value;
 }
 export function setActiveProviderId(value: string): void {
   mockActiveProviderId = value;

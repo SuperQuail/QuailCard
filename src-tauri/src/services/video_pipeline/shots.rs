@@ -104,9 +104,12 @@ pub(super) async fn extract_shots(
             } else {
                 shot.target.clone()
             };
+            let model = deps
+                .model
+                .ok_or_else(|| CommandError::validation("视觉筛帧需要先在设置中配置模型供应商"))?;
             let (selected, reason) = select_target(
                 &mut source,
-                deps.model,
+                model,
                 control,
                 shot.seconds,
                 &target,

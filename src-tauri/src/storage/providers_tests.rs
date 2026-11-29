@@ -236,3 +236,38 @@ fn provider_input_defaults_models_to_empty() {
     .expect("老前端载荷应可反序列化");
     assert!(input.models.is_empty());
 }
+
+#[tokio::test]
+/// 旧 providers.toml 缺少内置 DeepSeek 或地址被手改时，打开存储会自动补齐并校正为官方端点。
+async fn ensures_builtin_deepseek_on_legacy_providers_file() {
+    let config_dir = testutil::TempDir::new();
+    std::fs::write(
+        config_dir.path().join("providers.toml"),
+        r#"formatVersion = 1
+activeProviderId = "openai"
+
+[[providers]]
+id = "openai"
+name = "OpenAI"
+shortCode = "OA"
+protocol = "OpenAI Compatible"
+model = "gpt-4.1-mini"
+baseUrl = "https://api.openai.com/v1"
+"#,
+    )
+    .expect("写入旧版 providers.toml 失败");
+
+    let storage = crate::storage::Storage::open(config_dir.path()).expect("打开存储失败");
+    let list = storage.list_providers().await.expect("查询供应商列表失败");
+    assert_eq!(list[0].id, crate::models::DEEPSEEK_PROVIDER_ID);
+    assert_eq!(list[0].base_url, crate::models::DEEPSEEK_ENDPOINT);
+    assert_eq!(list[0].model, "deepseek-flash");
+    assert_eq!(
+        storage
+            .delete_provider(crate::models::DEEPSEEK_PROVIDER_ID, None)
+            .await
+            .unwrap_err()
+            .code,
+        "VALIDATION_ERROR"
+    );
+}

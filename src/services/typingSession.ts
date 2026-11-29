@@ -70,6 +70,12 @@ export function createTypingSession(options: TypingSessionOptions) {
   const scope = ref<TypingScope>(options.scope);
   /** 词池快照：开场固定，练习期间不随卡片增删变化。 */
   const words = ref<TypingWord[]>([]);
+  /** 原始顺序词池：供乱序开关切回顺序或错词重练后恢复完整词池。 */
+  const sourceWords = ref<TypingWord[]>([]);
+  /** 是否开启乱序练习（会话级选项，不改写全局偏好）。 */
+  const shuffled = ref(false);
+  /** 本轮存在错打或漏打的单词 id 集合，结算页据此提供「只重练错词」。 */
+  const wrongCardIds = ref<Set<string>>(new Set());
   const pages = ref<TypingPage[]>([]);
   const pageIndex = ref(0);
   const itemIndex = ref(0);
@@ -116,6 +122,18 @@ export function createTypingSession(options: TypingSessionOptions) {
   });
   /** 只在达到里程碑时触发连击特效，避免每一击都闪。 */
   const comboMilestone = computed(() => [5, 10, 20, 50].includes(combo.value));
+  /** 本轮未完美通过的单词列表，供结算页一键抽出来针对重练。 */
+  const wrongWords = computed<TypingWord[]>(() => words.value.filter((word) => wrongCardIds.value.has(word.cardId)));
+
+  /** Fisher-Yates 洗牌：不改写原数组，返回乱序新副本。 */
+  function shuffleList<T>(list: T[]): T[] {
+    const copy = list.slice();
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
 
   /** 停表：结算、翻页与暂停都走这里。 */
   function stopClock(): void {
@@ -151,6 +169,7 @@ export function createTypingSession(options: TypingSessionOptions) {
     startedAt.value = null;
     pausedAt.value = null;
     pausedTotal.value = 0;
+    wrongCardIds.value = new Set();
     for (const key of Object.keys(records)) delete records[key];
   }
 
@@ -160,6 +179,14 @@ export function createTypingSession(options: TypingSessionOptions) {
     pages.value = buildTypingPages(words.value, settings.repeatsPerWord, settings.wordsPerPage);
     resetProgress();
     phase.value = words.value.length === 0 ? "empty" : "setup";
+  }
+
+  /** 切换乱序排列：基于当前原始词池重排并重建分页，必要时补预取前 N 个发音。 */
+  function setShuffled(enabled: boolean): void {
+    shuffled.value = enabled;
+    const base = sourceWords.value.length > 0 ? sourceWords.value : words.value;
+    words.value = enabled ? shuffleList(base) : base.slice();
+    void applyWords();
   }
 
   /** 取指定范围的词池：命中缓存直接返回，进行中的请求复用同一个 Promise。 */
@@ -239,7 +266,8 @@ export function createTypingSession(options: TypingSessionOptions) {
     try {
       const loaded = await fetchWords(scope.value);
       if (disposed) return;
-      words.value = loaded;
+      sourceWords.value = loaded;
+      words.value = shuffled.value ? shuffleList(loaded) : loaded.slice();
       prefetchOtherScope();
       // 首次加载等待发音预取完成：准备页会显示进度，开始按钮在完成前不可用。
       await applyWords();
@@ -256,7 +284,8 @@ export function createTypingSession(options: TypingSessionOptions) {
     scope.value = next;
     const cached = poolCache.get(next);
     if (cached) {
-      words.value = cached;
+      sourceWords.value = cached;
+      words.value = shuffled.value ? shuffleList(cached) : cached.slice();
       void applyWords();
       return;
     }
@@ -265,7 +294,8 @@ export function createTypingSession(options: TypingSessionOptions) {
     try {
       const loaded = await fetchWords(next);
       if (disposed || scope.value !== next) return;
-      words.value = loaded;
+      sourceWords.value = loaded;
+      words.value = shuffled.value ? shuffleList(loaded) : loaded.slice();
       void applyWords();
     } catch (error) {
       if (disposed) return;
@@ -334,7 +364,13 @@ export function createTypingSession(options: TypingSessionOptions) {
     totals.wrong += summary.wrong;
     totals.missed += summary.missed;
     totals.wordsDone += 1;
-    if (summary.perfect) totals.perfectWords += 1;
+    if (summary.perfect) {
+      totals.perfectWords += 1;
+    } else {
+      const nextWrong = new Set(wrongCardIds.value);
+      nextWrong.add(item.word.cardId);
+      wrongCardIds.value = nextWrong;
+    }
     playCachedAudio(item.word.word);
     cacheNextWord();
     advance();
@@ -361,9 +397,33 @@ export function createTypingSession(options: TypingSessionOptions) {
     stopClock();
   }
 
-  /** 再来一轮：同一词池与设置，成绩清零。 */
+  /** 再来一轮：同一词池与设置，成绩清零；开启乱序时顺手重新洗牌。 */
   function restart(): void {
+    if (shuffled.value && words.value.length > 1) {
+      words.value = shuffleList(words.value);
+      const settings = options.settings();
+      pages.value = buildTypingPages(words.value, settings.repeatsPerWord, settings.wordsPerPage);
+    }
     start();
+  }
+
+  /** 只重练本轮错词：抽出非完美单词作为新词池并立即开练；调整设置时恢复完整词池。 */
+  function restartWrongWords(): void {
+    const subset = wrongWords.value.slice();
+    if (subset.length === 0) return;
+    words.value = shuffled.value ? shuffleList(subset) : subset;
+    const settings = options.settings();
+    pages.value = buildTypingPages(words.value, settings.repeatsPerWord, settings.wordsPerPage);
+    audioReady.value = true;
+    start();
+  }
+
+  /** 回到准备页并恢复当前范围的完整词池（避免错词重练后词池永远缩水）。 */
+  function restoreFullPool(): void {
+    if (sourceWords.value.length > 0) {
+      words.value = shuffled.value ? shuffleList(sourceWords.value) : sourceWords.value.slice();
+    }
+    rebuild();
   }
 
   /** 暂停 / 恢复：被设置或命令面板遮挡时不响应按键，也不让速度继续掉。 */
@@ -395,6 +455,8 @@ export function createTypingSession(options: TypingSessionOptions) {
     errorMessage,
     scope,
     words,
+    shuffled,
+    wrongWords,
     pages,
     pageIndex,
     itemIndex,
@@ -416,12 +478,15 @@ export function createTypingSession(options: TypingSessionOptions) {
     audioProgress,
     load,
     setScope,
+    setShuffled,
     rebuild,
+    restoreFullPool,
     start,
     typeKey,
     isSpaceLiteralHere,
     finishWord,
     restart,
+    restartWrongWords,
     setActive,
     dispose,
   };

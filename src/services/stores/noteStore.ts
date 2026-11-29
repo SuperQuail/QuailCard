@@ -101,6 +101,13 @@ export async function createWordGroup(folder: string, title: string): Promise<vo
   await selectNote(file.path);
 }
 
+/** 新建独立卡组文件（.qdeck）并打开。 */
+export async function createCardDeck(folder: string, title: string): Promise<void> {
+  const file = await backend.createCardDeck(folder, title);
+  await refreshNotes();
+  await selectNote(file.path);
+}
+
 /** 新建文件夹并记住（Vault 扫描不到空文件夹）。 */
 export async function createFolder(path: string): Promise<void> {
   await backend.createFolder(path);

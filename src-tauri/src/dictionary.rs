@@ -81,6 +81,41 @@ impl Dictionary {
             CommandError::new("DICTIONARY_ERROR", "词典查询失败")
         })?
     }
+
+    /// 批量精确查询单词：复用单次加锁与阻塞线程，供外部词表离线批量补全。
+    pub async fn lookup_batch(
+        &self,
+        words: Vec<String>,
+    ) -> Result<Vec<Option<DictionaryEntry>>, CommandError> {
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.connection.clone();
+        tokio::task::spawn_blocking(move || {
+            let guard = connection
+                .lock()
+                .map_err(|_| CommandError::new("DICTIONARY_ERROR", "词典查询失败"))?;
+            let mut results = Vec::with_capacity(words.len());
+            for raw in words {
+                let word = raw.trim();
+                if word.is_empty() {
+                    results.push(None);
+                    continue;
+                }
+                let found = match query_by_column(&guard, "word", word)? {
+                    Some(entry) => Some(entry),
+                    None => query_by_stripped_word(&guard, word)?,
+                };
+                results.push(found);
+            }
+            Ok(results)
+        })
+        .await
+        .map_err(|error| {
+            eprintln!("DICTIONARY_BATCH_JOIN_ERROR(detail): {error}");
+            CommandError::new("DICTIONARY_ERROR", "词典批量查询失败")
+        })?
+    }
 }
 
 /// 按指定列的等值条件查询单个词条。

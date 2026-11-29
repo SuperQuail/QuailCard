@@ -44,6 +44,7 @@ impl Storage {
                 id: card.id,
                 note_path: card_note,
                 source_ref: card.source_ref,
+                source: card.source,
                 kind: card.kind,
                 front: card.front,
                 back: card.back,

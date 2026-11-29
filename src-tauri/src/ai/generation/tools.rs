@@ -5,9 +5,7 @@ use crate::ai::tools::spec::{ToolEffect, ToolSpec};
 use crate::{error::CommandError, models::GenerationInput};
 
 /// 明确数量仅为上限，材料不足或无考点时允许模型说明原因后结束。
-pub fn build_generation_prompt(
-    input: &GenerationInput,
-) -> Result<(String, String, u32), CommandError> {
+pub fn build_generation_prompt(input: &GenerationInput) -> Result<(String, String), CommandError> {
     let profile = generation_profile(&input.type_id)?;
     // -1 表示不设上限：提示词不写死张数，由模型按材料真实考点调用 finish_generation 结束。
     let limit = (input.requested_count != -1).then_some(input.requested_count);
@@ -28,9 +26,7 @@ pub fn build_generation_prompt(
         None => "数量不设上限，按材料中真实存在的考点生成".to_string(),
     };
     let user = format!("{quantity}；{}{}。{}\n卡片 fields 内所有值为字符串。卡片类型：{}\n笔记名称：{}\n固定材料快照（编号 JSON）：{}\n随消息附有 {} 张图片。", profile.instruction, rubric, vocabulary, profile.type_id, input.note_title.trim(), source, input.images.len());
-    // 每次响应只提交少量卡片，预算按单次上限计算即可。
-    let budget = limit.map_or(12, |count| count.min(12));
-    Ok((system, user, ((budget as u32) * 420).clamp(800, 12_000)))
+    Ok((system, user))
 }
 
 /// Agent 拆卡模式的补充系统提示：复用已注册 profile 的字段规则，避免与独立拆卡入口漂移。

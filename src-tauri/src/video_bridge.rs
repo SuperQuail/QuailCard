@@ -163,7 +163,8 @@ pub(crate) struct Prepared {
     pub(crate) data_dir: PathBuf,
     pub(crate) resource_dir: Option<PathBuf>,
     pub(crate) manifest_dir: PathBuf,
-    pub(crate) model: crate::ai::agent::ConfiguredAgentModel,
+    /// 仅在需要生成笔记时装配模型；字幕模式（note=false）无需内置供应商凭据。
+    pub(crate) model: Option<crate::ai::agent::ConfiguredAgentModel>,
     pub(crate) model_label: String,
     pub(crate) budget: crate::services::video_budget::VideoBudget,
     /// 供应商图片能力：决定截图是否交给模型复查。
@@ -188,10 +189,17 @@ pub(crate) async fn prepare(
 ) -> Result<Prepared, CommandError> {
     let storage = app.state::<Storage>();
     let settings = storage.get_video_settings().await;
-    let config = storage
-        .get_provider_config(&input.provider_id)
-        .await?
-        .ok_or_else(|| CommandError::validation("请先在设置中选择模型供应商"))?;
+    let needs_model = note && input.mode != crate::video::models::VideoOutputMode::Transcript;
+    let config = if needs_model {
+        Some(
+            storage
+                .get_provider_config(&input.provider_id)
+                .await?
+                .ok_or_else(|| CommandError::validation("请先在设置中选择模型供应商"))?,
+        )
+    } else {
+        None
+    };
     let client = client(app).await?;
     let video = resolve_video(&client, &input.url).await?;
     let root = vault_root(app)?;
@@ -201,9 +209,15 @@ pub(crate) async fn prepare(
     let mut record = VideoTaskRecord::new(&task_id, &video.cache_key, &video.source_url);
     record.state = "running".to_string();
     record.origin = origin;
-    let (model, _learning) =
-        agent_bridge::model(app, &config.id, &format!("video-{task_id}")).await?;
-    let model_label = format!("{} · {}", config.protocol, config.model);
+    let (model, model_label, supports_vision) = match config {
+        Some(config) => {
+            let (model, _learning) =
+                agent_bridge::model(app, &config.id, &format!("video-{task_id}")).await?;
+            let label = format!("{} · {}", config.protocol, config.model);
+            (Some(model), label, config.supports_vision)
+        }
+        None => (None, String::new(), false),
+    };
     // 根目录在准备开始时固定，模型装配期间切库不能使任务写入另一个知识库。
     let vault = VaultState::new();
     vault.set_root(root.clone())?;
@@ -235,7 +249,7 @@ pub(crate) async fn prepare(
         manifest_dir: manifest,
         model,
         model_label,
-        supports_vision: config.supports_vision,
+        supports_vision,
         budget: app.state::<AppServices>().video_budget.clone(),
         ffmpeg_path,
         whisper_path,
@@ -288,18 +302,22 @@ pub(crate) async fn execute(prepared: Prepared) -> Result<VideoTaskStatus, Comma
         force_transcribe: input.force_transcribe,
     };
     // 文本与视觉请求共用同一预算装饰器；单次底层调用没有叠加重试。
-    let model = crate::services::video_budget::BudgetedModel {
-        inner: &model,
-        budget: &budget,
-        provider_id: &input.provider_id,
-        control: &control,
-    };
+    let budgeted = model
+        .as_ref()
+        .map(|inner| crate::services::video_budget::BudgetedModel {
+            inner,
+            budget: &budget,
+            provider_id: &input.provider_id,
+            control: &control,
+        });
     let deps = PipelineDeps {
         budget: &budget,
         client,
         tools,
         notes: &notes,
-        model: &model,
+        model: budgeted
+            .as_ref()
+            .map(|m| m as &dyn crate::services::agent_ports::AgentModel),
         model_label,
         supports_vision,
         settings,

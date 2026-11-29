@@ -9,10 +9,14 @@ use crate::{
     models::{
         BootstrapData, ConnectionTestResult, DataFolderTarget, DataLocations, NoteFile,
         NoteSummary, OpenAiLoginMode, OpenAiLoginStart, OpenAiLoginStatus, PracticeSettings,
-        ProviderInput, ProviderSummary, RenameOutcome, SaveNoteInput, StudyStats, VaultStatus,
+        ProviderInput, ProviderSummary, RenameOutcome, ReviewLimits, SaveNoteInput, StudyStats,
+        VaultStatus,
     },
     paths,
-    services::{link_update, word_group as word_group_service, AppServices, SpeechService},
+    services::{
+        card_deck as card_deck_service, link_update, word_group as word_group_service, AppServices,
+        SpeechService,
+    },
     storage::Storage,
     vaultfs::{documents::DocumentKind, remover_for, VaultState},
 };
@@ -21,12 +25,14 @@ use crate::{
 // Vault 与笔记文件
 // ============================================================
 
-/// 选择 Vault 根目录，加载卡片文件并重建索引。
+/// 选择 Vault 根目录，加载卡片文件、重建索引并按配置自动启动或热切换本机 MCP 服务。
 #[tauri::command]
 pub async fn open_vault(
+    app: tauri::AppHandle,
     agent_tasks: State<'_, crate::services::agent_tasks::AgentTasks>,
     vault: State<'_, VaultState>,
     storage: State<'_, Storage>,
+    mcp: State<'_, crate::mcp::McpServerHandle>,
     path: String,
 ) -> Result<String, CommandError> {
     agent_tasks.ensure_idle()?;
@@ -36,7 +42,29 @@ pub async fn open_vault(
     // 对外只暴露简化后的路径：canonicalize 产生的 `\\?\` 前缀不应进入设置或界面。
     let display = paths::simplified(&root);
     storage.record_recent_vault(&display).await?;
+    let mcp_settings = storage.get_mcp_settings().await;
+    let mcp_status = mcp.on_vault_opened(&mcp_settings).await;
+    crate::mcp_bridge::emit_status(&app, &mcp_status);
     Ok(display)
+}
+
+/// 离开当前 Vault：停止本机 MCP 服务并清空内存索引与卡片缓存。
+#[tauri::command]
+pub async fn close_vault(
+    app: tauri::AppHandle,
+    agent_tasks: State<'_, crate::services::agent_tasks::AgentTasks>,
+    vault: State<'_, VaultState>,
+    storage: State<'_, Storage>,
+    mcp: State<'_, crate::mcp::McpServerHandle>,
+) -> Result<(), CommandError> {
+    agent_tasks.ensure_idle()?;
+    mcp.stop().await;
+    vault.clear_root()?;
+    storage.close_vault().await?;
+    let mcp_settings = storage.get_mcp_settings().await;
+    let mcp_status = mcp.status(&mcp_settings).await;
+    crate::mcp_bridge::emit_status(&app, &mcp_status);
+    Ok(())
 }
 
 /// 查询历史打开的 Vault 路径。
@@ -111,6 +139,15 @@ pub async fn write_note(
 ) -> Result<i64, CommandError> {
     if DocumentKind::of_path(&input.path) == Some(DocumentKind::WordGroup) {
         return word_group_service::save(
+            vault.inner(),
+            storage.inner(),
+            &input.path,
+            &input.content,
+        )
+        .await;
+    }
+    if DocumentKind::of_path(&input.path) == Some(DocumentKind::CardDeck) {
+        return card_deck_service::save(
             vault.inner(),
             storage.inner(),
             &input.path,
@@ -260,12 +297,18 @@ pub async fn get_bootstrap_data(
         active_provider_id: storage.get_active_provider_id().await?,
         study_stats: storage.get_study_stats().await?,
         font_size: storage.get_font_size().await,
+        editor_line_width: storage.get_editor_line_width().await,
+        editor_font_family: storage.get_editor_font_family().await,
         vault_path: vault.root()?.map(paths::simplified),
         recent_vaults: storage.get_recent_vaults().await?,
         ai_grading_enabled: storage.get_ai_grading_enabled().await?,
+        vocab_review_mode: storage.get_vocab_review_mode().await,
         permanent_delete: storage.get_permanent_delete().await,
         update_links_on_rename: storage.get_update_links_on_rename().await,
         practice_settings: storage.get_practice_settings().await,
+        review_limits: storage.get_review_limits().await,
+        voice_settings: storage.get_voice_settings().await,
+        mcp_settings: storage.get_mcp_settings().await,
     })
 }
 
@@ -277,6 +320,26 @@ pub async fn set_font_size(
 ) -> Result<String, CommandError> {
     storage.set_font_size(&font_size).await?;
     Ok(font_size)
+}
+
+/// 设置并持久化编辑器行宽档位（comfortable / wide）。
+#[tauri::command]
+pub async fn set_editor_line_width(
+    storage: State<'_, Storage>,
+    width: String,
+) -> Result<String, CommandError> {
+    storage.set_editor_line_width(&width).await?;
+    Ok(width)
+}
+
+/// 设置并持久化编辑器正文字体档位（serif / sans）。
+#[tauri::command]
+pub async fn set_editor_font_family(
+    storage: State<'_, Storage>,
+    family: String,
+) -> Result<String, CommandError> {
+    storage.set_editor_font_family(&family).await?;
+    Ok(family)
 }
 
 /// 设置"删除笔记时跳过回收站直接永久删除"。
@@ -309,6 +372,16 @@ pub async fn set_ai_grading_enabled(
     Ok(enabled)
 }
 
+/// 设置单词卡默认复习模式（dictation / recognition）。
+#[tauri::command]
+pub async fn set_vocab_review_mode(
+    storage: State<'_, Storage>,
+    mode: String,
+) -> Result<String, CommandError> {
+    storage.set_vocab_review_mode(&mode).await?;
+    Ok(mode)
+}
+
 /// 保存打字背诵偏好并回显后端实际生效的值。
 #[tauri::command]
 pub async fn set_practice_settings(
@@ -317,6 +390,16 @@ pub async fn set_practice_settings(
 ) -> Result<PracticeSettings, CommandError> {
     storage.set_practice_settings(&input).await?;
     Ok(storage.get_practice_settings().await)
+}
+
+/// 保存每日复习上限偏好并回显后端实际生效的值。
+#[tauri::command]
+pub async fn set_review_limits(
+    storage: State<'_, Storage>,
+    input: ReviewLimits,
+) -> Result<ReviewLimits, CommandError> {
+    storage.set_review_limits(&input).await?;
+    Ok(storage.get_review_limits().await)
 }
 
 /// 查询学习统计。
@@ -519,4 +602,69 @@ pub async fn reveal_data_folder(
             eprintln!("OPEN_FOLDER_ERROR(detail): {error}");
             CommandError::new("OPEN_FOLDER_ERROR", "无法打开文件夹，请稍后重试")
         })
+}
+
+/// 校验外部链接：仅放行无控制字符的 http / https / mailto 地址，阻断 file:// 与脚本协议。
+pub(crate) fn validate_external_url(raw: &str) -> Result<String, CommandError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+        return Err(CommandError::validation("链接地址无效或过长"));
+    }
+    let parsed =
+        reqwest::Url::parse(trimmed).map_err(|_| CommandError::validation("链接地址格式无效"))?;
+    match parsed.scheme() {
+        "http" | "https" => {
+            if parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return Err(CommandError::validation("仅支持无凭据的标准网页链接"));
+            }
+            Ok(parsed.into())
+        }
+        "mailto" => Ok(parsed.into()),
+        _ => Err(CommandError::validation(
+            "仅支持打开 http、https 或 mailto 链接",
+        )),
+    }
+}
+
+/// 在系统默认浏览器或邮件客户端中安全打开经白名单校验的外部链接。
+#[tauri::command]
+pub async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), CommandError> {
+    use tauri_plugin_opener::OpenerExt;
+    let validated = validate_external_url(&url)?;
+    app.opener()
+        .open_url(&validated, None::<&str>)
+        .map_err(|error| {
+            eprintln!("OPEN_URL_ERROR(detail): {error}");
+            CommandError::new("OPEN_URL_ERROR", "无法打开外部链接，请稍后重试")
+        })
+}
+
+#[cfg(test)]
+mod external_url_tests {
+    use super::validate_external_url;
+
+    #[test]
+    /// 外部链接校验仅放行标准 http/https/mailto，拒绝文件、脚本与带凭据 URL。
+    fn validates_external_url_schemes() {
+        assert!(validate_external_url("https://example.com/docs?q=1#top").is_ok());
+        assert!(validate_external_url("http://localhost:8080/api").is_ok());
+        assert!(validate_external_url("mailto:test@example.com").is_ok());
+
+        for blocked in [
+            "",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "https://user:pass@example.com",
+            "https://example.com/\nline",
+        ] {
+            assert!(
+                validate_external_url(blocked).is_err(),
+                "不应放行危险链接：{blocked}"
+            );
+        }
+    }
 }

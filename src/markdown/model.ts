@@ -1,3 +1,4 @@
+import { HIGHLIGHT, HIGHLIGHT_MARK } from "./highlight";
 import { DISPLAY_MATH, INLINE_MATH, mathSource } from "./math";
 import { markdownParser, type MarkdownNode } from "./parser";
 import type { HeadingLevel, InlineSpan, NoteBlock, NoteHeading, NoteListItem, TableAlignment } from "./types";
@@ -7,7 +8,7 @@ const STRUCTURAL_MARKS = new Set(["QuoteMark", "HeaderMark", "ListMark", "TaskMa
 
 /** 纯语法标记：行内渲染时丢弃，格式由片段样式表达。 */
 const DROPPED_MARKS = new Set([
-  ...STRUCTURAL_MARKS, "EmphasisMark", "StrikethroughMark", "CodeMark", "LinkMark", "LinkTitle",
+  ...STRUCTURAL_MARKS, "EmphasisMark", "StrikethroughMark", "CodeMark", "LinkMark", "LinkTitle", HIGHLIGHT_MARK,
 ]);
 
 /** 行内片段的继承状态：嵌套强调、删除线、链接都靠它传递。 */
@@ -254,6 +255,9 @@ function renderNode(node: MarkdownNode, content: string, spans: InlineSpan[], co
       return;
     case "Strikethrough":
       renderInline(node, content, spans, { ...context, kind: "strike" });
+      return;
+    case HIGHLIGHT:
+      renderInline(node, content, spans, { ...context, kind: "highlight" });
       return;
     case "Link":
     case "Autolink": {

@@ -1,9 +1,10 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { markdownExtensions } from "../markdown/parser";
 import { hideMarkersPlugin } from "./hideMarkers";
-import { markdownTablePreview } from "./markdownTables";
+import { createMarkdownTablePreview, markdownTablePreview } from "./markdownTables";
 
 /** 与正式编辑器使用同一语法配置，覆盖标记隐藏扩展的兼容性。 */
 function createView(content: string): EditorView {
@@ -57,5 +58,37 @@ describe("Markdown 表格预览", () => {
     const view = createView("前文\n\n```md\n| A | B |\n| --- | --- |\n```\n\nA | B\n普通文本\n");
     try { expect(view.dom.querySelector("table")).toBeNull(); }
     finally { view.destroy(); }
+  });
+
+  test("表格单元格支持行内公式、荧光高亮、可点击双链与外链", () => {
+    const onOpenWikiLink = vi.fn();
+    const onOpenExternalLink = vi.fn();
+    const doc = "前文\n\n| 公式 | 重点 | 引用 | 链接 |\n| --- | --- | --- | --- |\n| $x^2$ | ==考点== | [[目标]] | [官网](https://example.com) |\n\n后文";
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc,
+        extensions: [
+          markdown({ base: markdownLanguage, extensions: [...markdownExtensions] }),
+          createMarkdownTablePreview({ onOpenWikiLink, onOpenExternalLink }),
+          hideMarkersPlugin,
+        ],
+      }),
+    });
+    try {
+      expect(view.dom.querySelector("td .qc-math .katex")).not.toBeNull();
+      expect(view.dom.querySelector("td mark.qc-md-highlight")?.textContent).toBe("考点");
+      const link = view.dom.querySelector("td .qc-wikilink-preview") as HTMLElement;
+      expect(link.textContent).toBe("目标");
+      link.click();
+      expect(onOpenWikiLink).toHaveBeenCalledWith("目标");
+
+      const extLink = view.dom.querySelector("td .qc-md-link") as HTMLElement;
+      expect(extLink.textContent).toBe("官网");
+      extLink.click();
+      expect(onOpenExternalLink).toHaveBeenCalledWith("https://example.com");
+    } finally {
+      view.destroy();
+    }
   });
 });

@@ -152,4 +152,38 @@ describe("模型设置卡片", () => {
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true);
     wrapper.unmount();
   });
+
+  test("内置 DeepSeek 供应商保留但禁用删除按钮，展开编辑时锁定官方 API 地址", async () => {
+    const deepseek = provider({
+      id: "deepseek",
+      name: "DeepSeek",
+      shortCode: "DS",
+      model: "deepseek-flash",
+      models: [
+        { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", contextWindow: 1048576, maxOutputTokens: null },
+        { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", contextWindow: 1048576, maxOutputTokens: null },
+      ],
+      baseUrl: "https://api.deepseek.com",
+      supportsVision: true,
+    });
+    const wrapper = mount(ModelSettings, {
+      props: { providers: [deepseek], activeProviderId: "deepseek" },
+    });
+    const remove = wrapper.get("header").get<HTMLButtonElement>('button[title="内置供应商不可删除"]');
+    expect(remove.text()).toBe("删除");
+    expect(remove.element.disabled).toBe(true);
+    await remove.trigger("click");
+    expect(deleteProvider).not.toHaveBeenCalled();
+
+    await editButton(wrapper).trigger("click");
+    const form = wrapper.getComponent(ProviderForm);
+    const baseUrlInput = form.findAll("label")[1]!.get<HTMLInputElement>("input");
+    expect(baseUrlInput.element.value).toBe("https://api.deepseek.com");
+    expect(baseUrlInput.element.disabled).toBe(true);
+    expect(form.text()).toContain("内置官方地址，不可修改");
+    // 切换协议时自动锁定对应协议的官方地址
+    await form.get("select").setValue("Anthropic Messages");
+    expect(baseUrlInput.element.value).toBe("https://api.deepseek.com/anthropic");
+    wrapper.unmount();
+  });
 });

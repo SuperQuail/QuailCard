@@ -10,6 +10,8 @@ use crate::services::generation_ports::DictionaryLookup;
 use crate::{agent_models::AgentMessage, error::CommandError};
 use serde_json::{json, Value};
 
+#[path = "agent_card_deck_handlers.rs"]
+mod card_deck_handlers;
 #[path = "agent_handlers.rs"]
 mod handlers;
 #[path = "agent_video_tools.rs"]
@@ -95,7 +97,7 @@ pub(super) fn registry() -> Vec<RegisteredTool> {
         ),
         tool(
             "read_note",
-            "读取 Markdown 笔记或单词组（JSON 原文）的分页窗口（带行号与 hash）；用返回的 nextOffset 继续读到结尾，编辑前必须完整读取",
+            "读取 Markdown 笔记、单词组或独立卡组（JSON 原文）的分页窗口（带行号与 hash）；用返回的 nextOffset 继续读到结尾，编辑前必须完整读取",
             json!({"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":2000}}),
             &["path"],
             false,
@@ -103,7 +105,7 @@ pub(super) fn registry() -> Vec<RegisteredTool> {
         ),
         tool(
             "create_note",
-            "创建新 Markdown 笔记，不能覆盖同名文件；单词组请用 create_word_group",
+            "创建新 Markdown 笔记，不能覆盖同名文件；单词组请用 create_word_group，独立卡组请用 create_card_deck",
             json!({"path":{"type":"string"},"content":{"type":"string"}}),
             &["path", "content"],
             true,
@@ -111,7 +113,7 @@ pub(super) fn registry() -> Vec<RegisteredTool> {
         ),
         tool(
             "edit_note",
-            "以完整新正文修改 Markdown 笔记，必须提交刚读取的 hash；单词组请用 update_word_group",
+            "以完整新正文修改 Markdown 笔记，必须提交刚读取的 hash；单词组请用 update_word_group，独立卡组请用 update_card_deck",
             json!({"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}),
             &["path", "content", "expectedHash"],
             true,
@@ -135,6 +137,24 @@ pub(super) fn registry() -> Vec<RegisteredTool> {
             handlers::update_word_group_sync,
         )
         .with_async(handlers::update_word_group),
+        tool(
+            "create_card_deck",
+            "创建独立卡组（.qdeck，不依赖 Markdown 笔记）：提交问答（qa，可带 rubric 采分点）或填空（cloze，用 {{c1::关键词}} 标记）卡片列表，后端生成页 id 并自动物化复习卡片；不能覆盖同名文件",
+            json!({"path":{"type":"string"},"cards":card_deck_handlers::card_deck_entries_schema()}),
+            &["path", "cards"],
+            true,
+            card_deck_handlers::create_card_deck_sync,
+        )
+        .with_async(card_deck_handlers::create_card_deck),
+        tool(
+            "update_card_deck",
+            "整体更新独立卡组（.qdeck）：提交完整卡片列表与刚读取的 hash；按题型与题干沿用旧页 id 保住复习历史，未出现的卡片会被删除（连同其复习记录）",
+            json!({"path":{"type":"string"},"cards":card_deck_handlers::card_deck_entries_schema(),"expectedHash":{"type":"string"}}),
+            &["path", "cards", "expectedHash"],
+            true,
+            card_deck_handlers::update_card_deck_sync,
+        )
+        .with_async(card_deck_handlers::update_card_deck),
         tool(
             "start_review",
             "展示正式复习卡并等待用户作答；today 为到期复习，notes 为指定笔记全部卡片",
@@ -235,6 +255,8 @@ pub(super) const CHILD_WRITE_TOOLS: &[&str] = &[
     "edit_note",
     "create_word_group",
     "update_word_group",
+    "create_card_deck",
+    "update_card_deck",
 ];
 
 /// 子代理工具策略：默认只读，不再依赖调用点维护名字白名单。
@@ -399,5 +421,22 @@ mod tests {
             message["content"][1]["image_url"]["url"],
             "data:image/jpeg;base64,AAA"
         );
+    }
+
+    #[test]
+    /// 独立卡组创建与更新工具已注册且进入子代理授权写白名单。
+    fn card_deck_tools_are_registered_and_validated() {
+        let create = registry()
+            .into_iter()
+            .find(|tool| tool.spec.name == "create_card_deck")
+            .expect("create_card_deck 必须注册");
+        assert!(create.async_handler.is_some());
+        assert!(validate(
+            &create,
+            &json!({"path":"面试/并发.qdeck","cards":[{"kind":"qa","front":"Q","back":"A"}]})
+        )
+        .is_ok());
+        assert!(CHILD_WRITE_TOOLS.contains(&"create_card_deck"));
+        assert!(CHILD_WRITE_TOOLS.contains(&"update_card_deck"));
     }
 }

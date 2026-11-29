@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { buildTagTree, filterNotesByTag, normalizeTag, type TagNode } from "../../domain/tags";
 import type { NoteSummary } from "../../domain/types";
 
 /**
  * 标签面板：按标签树筛选笔记。
  *
- * 契约：只接收笔记摘要，所有导航动作通过 select-note 上抛；
+ * 契约：只接收笔记摘要与外部定位标签请求，所有导航动作通过 select-note 上抛；
  * 面板自身不读 store、不调后端，标签树与过滤都是 domain/tags 的纯函数结果。
  */
-const props = defineProps<{ notes: NoteSummary[] }>();
+const props = defineProps<{
+  notes: NoteSummary[];
+  /** 从正文点击 #标签 或属性栏 chip 传入的联动定位请求。 */
+  requestedTag?: string | null;
+}>();
 
-const emit = defineEmits<{ "select-note": [path: string] }>();
+const emit = defineEmits<{ "select-note": [path: string]; "consumed-tag-request": [] }>();
 
 /** 树的一行：节点加缩进层级；折叠时只省略子级，不重建树。 */
 interface TagRow {
@@ -75,6 +79,28 @@ const rows = computed<TagRow[]>(() => {
   walk(tree.value, 0);
   return visible;
 });
+
+/** 响应正文点击标签联动：展开所有祖先层级并直接选中目标标签。 */
+watch(
+  () => props.requestedTag,
+  (tag) => {
+    if (!tag) return;
+    const target = normalizeTag(tag);
+    if (!target) return;
+    const parts = target.split("/");
+    const nextExpanded = new Set(expanded.value);
+    let prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]!;
+      nextExpanded.add(prefix);
+    }
+    expanded.value = nextExpanded;
+    query.value = "";
+    selected.value = target;
+    emit("consumed-tag-request");
+  },
+  { immediate: true },
+);
 
 /** 点击标签：选中并切换折叠；再次点击同一标签只切换折叠。 */
 function selectTag(node: TagNode): void {

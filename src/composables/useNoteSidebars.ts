@@ -1,7 +1,8 @@
-import { computed, type Ref } from "vue";
-import { notes, activeNotePath } from "../services/stores/noteStore";
+import { computed, nextTick, type Ref } from "vue";
+import { notes, activeNoteContent, activeNotePath } from "../services/stores/noteStore";
 import { sidePanelTab } from "../services/stores/uiStore";
 import { resolveLink } from "../domain/links";
+import { buildOutline } from "../domain/outline";
 import { splitWikiTarget } from "../markdown/wikilink";
 import { useBacklinks } from "./useBacklinks";
 import type { ConfirmRequest } from "./useConfirm";
@@ -55,19 +56,40 @@ export function useNoteSidebars(options: NoteSidebarsOptions) {
     return slash < 0 ? "" : path.slice(0, slash);
   }
 
+  /** 在当前已打开笔记的正文大纲中定位标题并滚动过去（大小写不敏感）。 */
+  function revealHeadingByTitle(heading: string): void {
+    const normalized = heading.trim().toLowerCase();
+    if (!normalized) return;
+    const items = buildOutline(activeNoteContent.value);
+    const matched = items.find((item) => item.text.trim().toLowerCase() === normalized)
+      ?? items.find((item) => item.text.trim().toLowerCase().includes(normalized));
+    if (matched) {
+      options.editor.value?.revealPosition(matched.from);
+    }
+  }
+
   /**
-   * 打开 [[双链]]：已解析直接跳转；未解析先确认再新建。
-   * 不做"静默新建"，是因为误点链接在笔记里凭空生成空文件比什么都不做更糟。
+   * 打开 [[双链]]：支持 [[#标题]] 本篇跳转、[[笔记#标题]] 跨篇并定位标题；
+   * 未解析目标先确认再新建，避免误点凭空生成空文件。
    */
   async function openLink(target: string): Promise<void> {
     const from = activeNotePath.value;
-    // #标题 只影响跳转位置，不参与"这是哪篇笔记"的判定。
-    const wanted = splitWikiTarget(target).note.trim();
-    if (!from || !wanted) return;
+    const { note: rawNote, heading } = splitWikiTarget(target);
+    const wanted = rawNote.trim();
+    if (!from) return;
+    // 仅写 [[#小节]] 时直接在当前笔记定位到对应标题。
+    if (!wanted) {
+      if (heading) revealHeadingByTitle(heading);
+      return;
+    }
     const candidates = options.linkTargets?.value ?? (notes.value as NoteSummary[]);
     const resolved = resolveLink(wanted, from, candidates);
     if (resolved) {
       await options.openNote(resolved);
+      if (heading) {
+        await nextTick();
+        revealHeadingByTitle(heading);
+      }
       return;
     }
     const confirmed = await options.askConfirm({

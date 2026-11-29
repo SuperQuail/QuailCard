@@ -29,14 +29,10 @@ impl AgentWordGroups for WordGroupsAdapter {
         })
     }
 
-    /// 写入成功后刷新检索索引与卡片；文件已由仓库原子写入，这里失败只提示重试。
+    /// 写入成功后刷新检索索引与卡片；同时服务单词组（.qword）与独立卡组（.qdeck）。
     fn sync<'a>(&'a self, path: &'a str, content: &'a str) -> AgentFuture<'a, ()> {
         Box::pin(async move {
-            if DocumentKind::of_path(path) != Some(DocumentKind::WordGroup) {
-                return Err(CommandError::validation("不是单词组文件"));
-            }
-            // 写盘前已校验过一次；这里再解析一次，保证卡片只按合法文档生成。
-            let document = crate::word_group::parse(content)?;
+            let kind = DocumentKind::of_path(path);
             let vault = self.app.state::<VaultState>();
             let target = vault.agent_document_path(path)?;
             let mtime = std::fs::metadata(&target)?
@@ -46,15 +42,33 @@ impl AgentWordGroups for WordGroupsAdapter {
                 .map(|duration| duration.as_secs() as i64)
                 .unwrap_or_default();
             let storage = self.app.state::<Storage>();
-            storage.upsert_note_index(path, content, mtime).await?;
-            if let Err(error) = storage.sync_word_group_cards(path, &document) {
-                eprintln!("AGENT_WORD_GROUP_SYNC_ERROR(detail): {error} path={path}");
-                return Err(CommandError::new(
-                    "WORD_GROUP_SYNC_ERROR",
-                    "单词组已保存，但卡片同步失败，请重试",
-                ));
+            match kind {
+                Some(DocumentKind::WordGroup) => {
+                    let document = crate::word_group::parse(content)?;
+                    storage.upsert_note_index(path, content, mtime).await?;
+                    if let Err(error) = storage.sync_word_group_cards(path, &document) {
+                        eprintln!("AGENT_WORD_GROUP_SYNC_ERROR(detail): {error} path={path}");
+                        return Err(CommandError::new(
+                            "WORD_GROUP_SYNC_ERROR",
+                            "单词组已保存，但卡片同步失败，请重试",
+                        ));
+                    }
+                    Ok(())
+                }
+                Some(DocumentKind::CardDeck) => {
+                    let document = crate::card_deck::parse(content)?;
+                    storage.upsert_note_index(path, content, mtime).await?;
+                    if let Err(error) = storage.sync_card_deck_cards(path, &document) {
+                        eprintln!("AGENT_CARD_DECK_SYNC_ERROR(detail): {error} path={path}");
+                        return Err(CommandError::new(
+                            "CARD_DECK_SYNC_ERROR",
+                            "卡组已保存，但卡片同步失败，请重试",
+                        ));
+                    }
+                    Ok(())
+                }
+                _ => Err(CommandError::validation("不是结构化卡组或单词组文件")),
             }
-            Ok(())
         })
     }
 }

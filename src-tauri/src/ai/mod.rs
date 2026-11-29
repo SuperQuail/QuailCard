@@ -4,6 +4,7 @@ mod bridge;
 mod evaluation;
 mod gateway;
 mod generation;
+mod interview;
 pub(crate) mod llm;
 pub(crate) mod tools;
 
@@ -19,6 +20,11 @@ pub use evaluation::{build_evaluation_prompt, evaluation_tool, parse_evaluation_
 pub use generation::{
     build_generation_prompt, generation_mode_prompt, generation_tools, validate_generation_input,
     GenerationSession,
+};
+pub use interview::{
+    build_follow_up_feedback_prompt, build_follow_up_question_prompt, follow_up_feedback_tool,
+    follow_up_question_tool, parse_follow_up_feedback, parse_follow_up_question,
+    validate_follow_up_input,
 };
 pub(crate) use llm::identity::{apply_client_identity, USER_AGENT};
 /// 在 Debug 构建中输出不含载荷的有界阶段日志。
@@ -141,7 +147,6 @@ pub struct ToolRequest<'a> {
     pub user_prompt: &'a str,
     pub images: &'a [GenerationImage],
     pub tool: &'a ToolDefinition,
-    pub max_tokens: u32,
     pub timeout: Duration,
 }
 
@@ -156,7 +161,6 @@ pub struct MultiToolRequest<'a> {
     pub images: &'a [GenerationImage],
     pub tools: &'a [ToolDefinition],
     pub history: &'a [ToolMessage],
-    pub max_tokens: u32,
     pub timeout: Duration,
 }
 

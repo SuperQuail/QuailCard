@@ -6,10 +6,10 @@
 
 use crate::{
     error::CommandError,
-    models::NoteFile,
+    models::{AppendWordGroupEntryInput, AppendWordGroupResult, NoteFile},
     storage::Storage,
     vaultfs::{documents::DocumentKind, VaultState},
-    word_group,
+    word_group::{self, WordPage},
 };
 
 /// 新建单词组：生成 1 个空页文档并写入文件，返回可打开的文件内容。
@@ -61,6 +61,94 @@ pub(crate) async fn save(
         ));
     }
     Ok(mtime)
+}
+
+/// 向指定（或默认「生词本.qword」）单词组安全追加一个词条并同步卡片。
+///
+/// 契约：按单词忽略大小写去重，已存在时直接返回 duplicate=true 而不产生重复页；
+/// 若目标组只有 1 个初始空白草稿页，则直接复用该页避免留空页。
+pub(crate) async fn append_entry(
+    vault: &VaultState,
+    storage: &Storage,
+    input: AppendWordGroupEntryInput,
+) -> Result<AppendWordGroupResult, CommandError> {
+    let word = input.word.trim();
+    if word.is_empty() {
+        return Err(CommandError::validation("单词不能为空"));
+    }
+    let target_path = resolve_or_create_target(vault, storage, &input).await?;
+    let (raw, _mtime) = vault.read_note(&target_path)?;
+    let mut document = word_group::parse(&raw)?;
+    let key = word.to_lowercase();
+    if document
+        .words
+        .iter()
+        .any(|page| page.word.trim().to_lowercase() == key)
+    {
+        return Ok(AppendWordGroupResult {
+            title: crate::vaultfs::documents::title_from_path(&target_path),
+            path: target_path,
+            added: false,
+            duplicate: true,
+        });
+    }
+    let page = WordPage {
+        id: word_group::new_id(),
+        word: word.to_string(),
+        phonetic: input.phonetic.trim().to_string(),
+        meaning: input.meaning.trim().to_string(),
+        example: input.example.trim().to_string(),
+    };
+    let reuse_single_empty = document.words.len() == 1
+        && document.words[0].word.trim().is_empty()
+        && document.words[0].meaning.trim().is_empty();
+    if reuse_single_empty {
+        let reused_id = document.words[0].id.clone();
+        document.words[0] = WordPage {
+            id: reused_id,
+            ..page
+        };
+    } else {
+        document.words.push(page);
+    }
+    let serialized = word_group::serialize(&document)?;
+    save(vault, storage, &target_path, &serialized).await?;
+    Ok(AppendWordGroupResult {
+        title: crate::vaultfs::documents::title_from_path(&target_path),
+        path: target_path,
+        added: true,
+        duplicate: false,
+    })
+}
+
+/// 定位目标 .qword；未指定路径时复用或新建「生词本.qword」。
+async fn resolve_or_create_target(
+    vault: &VaultState,
+    storage: &Storage,
+    input: &AppendWordGroupEntryInput,
+) -> Result<String, CommandError> {
+    if let Some(path) = input
+        .target_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        if DocumentKind::of_path(path) != Some(DocumentKind::WordGroup) {
+            return Err(CommandError::validation("目标文件必须是 .qword 单词组"));
+        }
+        return Ok(path.to_string());
+    }
+    let folder = input.folder.trim().trim_matches('/');
+    let default_path = if folder.is_empty() {
+        "生词本.qword".to_string()
+    } else {
+        format!("{folder}/生词本.qword")
+    };
+    if vault.read_note(&default_path).is_ok() {
+        return Ok(default_path);
+    }
+    let created = create(vault, storage, folder, "生词本").await?;
+    Ok(created.path)
 }
 
 #[cfg(test)]

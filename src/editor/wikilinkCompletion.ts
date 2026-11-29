@@ -10,6 +10,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { LinkTarget } from "../domain/links";
+import { buildOutline } from "../domain/outline";
 
 /**
  * 补全候选：标题与别名来自调用方注入的摘要；mtime 可选，
@@ -65,16 +66,50 @@ interface Candidate {
   completion: Completion;
 }
 
+/** 构建 `[[#标题` 或 `[[当前笔记#标题` 的标题补全候选。 */
+function buildHeadingOptions(context: CompletionContext): CompletionResult | null {
+  const match = context.matchBefore(/\[\[[^\[\]\n|]*#[^\[\]\n|#]*$/);
+  if (!match) return null;
+  if (insideSkippedNode(context.state, context.pos)) return null;
+  const hashOffset = match.text.lastIndexOf("#");
+  const notePart = match.text.slice(2, hashOffset).trim();
+  // 当前笔记内标题补全无需网络/磁盘 IO，直接由实时文档构建大纲。
+  if (notePart !== "") return null;
+  const typedFrom = match.from + hashOffset + 1;
+  const query = context.state.doc.sliceString(typedFrom, context.pos).trim().toLowerCase();
+  const headings = buildOutline(context.state.doc.toString());
+  const seen = new Set<string>();
+  const options: Completion[] = [];
+  for (const item of headings) {
+    const label = item.text.trim();
+    if (!label || seen.has(label)) continue;
+    if (query && !label.toLowerCase().includes(query)) continue;
+    seen.add(label);
+    options.push({
+      label,
+      detail: `H${item.level} 标题`,
+      type: "text",
+      apply: insertOnApply(label),
+    });
+    if (options.length >= MAX_OPTIONS) break;
+  }
+  if (options.length === 0) return null;
+  return { from: typedFrom, to: context.pos, options, filter: false };
+}
+
 /**
  * 构建候选列表。
  *
  * 契约：
+ * - 输入 [[# 后补全当前笔记内的各级标题；
  * - 输入 [[ 之后按已输入文字对标题与别名做大小写不敏感的"包含"匹配；
  * - 按笔记修改时间新到旧排序（无 mtime 时按标题），最多返回 MAX_OPTIONS 条；
  * - 同名标题有冲突时改用路径形式 [[dir/标题]]，保证插入后一定可解析；
  * - 别名候选插入 [[标题|别名]]，显示名就是用户输入的别名。
  */
 function buildOptions(context: CompletionContext, targets: CompletionTarget[]): CompletionResult | null {
+  const headingResult = buildHeadingOptions(context);
+  if (headingResult) return headingResult;
   const match = context.matchBefore(/\[\[[^\[\]\n|#]*$/);
   if (!match) return null;
   if (insideSkippedNode(context.state, context.pos)) return null;

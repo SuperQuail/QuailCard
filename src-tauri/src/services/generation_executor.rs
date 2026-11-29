@@ -35,7 +35,6 @@ struct GenerationTurn<'a> {
     control: &'a GenerationControl,
     system_prompt: String,
     user_prompt: String,
-    max_tokens: u32,
     tools: generation_round::GenerationTools,
     definitions: Vec<ToolDefinition>,
     trace_id: String,
@@ -63,7 +62,6 @@ impl TurnStep for GenerationTurn<'_> {
                 images: &self.input.images,
                 tools: &self.definitions,
                 history: &self.history,
-                max_tokens: self.max_tokens,
                 timeout: REQUEST_TIMEOUT,
             };
             let batch = tokio::select! { biased;
@@ -113,7 +111,7 @@ pub(super) async fn execute_generation(
     session: GenerationSession,
     control: &GenerationControl,
 ) -> Result<GenerationResult, CommandError> {
-    let (system_prompt, user_prompt, max_tokens) = build_generation_prompt(input)?;
+    let (system_prompt, user_prompt) = build_generation_prompt(input)?;
     let tools = generation_round::GenerationTools::build(generation_tools(input)?)?;
     let definitions = tools.definitions();
     let mut turn = GenerationTurn {
@@ -124,7 +122,6 @@ pub(super) async fn execute_generation(
         control,
         system_prompt,
         user_prompt,
-        max_tokens,
         tools,
         definitions,
         trace_id: uuid::Uuid::now_v7().to_string(),

@@ -112,7 +112,7 @@ describe("阅读模式预览切换", () => {
     expect(view.dom.textContent).toContain("![图](a.png)");
   });
 
-  test.each(previews)("$name：已有预览 DOM 随模式改变点击权限，切回恢复入口", ({ source, selector }) => {
+  test.each(previews)("$name：已有预览 DOM 随模式改变点击权限，切回恢复入口", ({ name, source, selector }) => {
     const doc = `前文\n\n${source}`;
     const { view, setReading } = createView(doc);
     element(view, selector);
@@ -124,10 +124,15 @@ describe("阅读模式预览切换", () => {
     expect(focus).not.toHaveBeenCalled();
     setReading(false);
     element(view, selector).click();
-    expect(view.state.selection.main.head).toBeGreaterThan(0);
-    expect(view.dom.querySelector(selector)).toBeNull();
     expect(focus).toHaveBeenCalled();
-    expect(view.state.doc.toString()).toBe(doc);
+    if (name === "任务列表") {
+      // 任务复选框切回编辑态后支持直接点击切换勾选状态。
+      expect(view.state.doc.toString()).toBe(doc.replace("[ ]", "[x]"));
+    } else {
+      expect(view.state.selection.main.head).toBeGreaterThan(0);
+      expect(view.dom.querySelector(selector)).toBeNull();
+      expect(view.state.doc.toString()).toBe(doc);
+    }
   });
 });
 

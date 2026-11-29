@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{envelope, now_timestamp};
-use crate::models::ProviderModel;
+use crate::models::{
+    ProviderModel, DEEPSEEK_ANTHROPIC_ENDPOINT, DEEPSEEK_ENDPOINT, DEEPSEEK_PROVIDER_ID,
+};
 
 /// 供应商配置文件名，位于应用配置目录。
 pub(crate) const FILE_NAME: &str = "providers.toml";
@@ -86,6 +88,83 @@ impl Default for ProviderRecord {
     }
 }
 
+/// 构造内置 DeepSeek 官方供应商记录（置顶、不可删除，BaseURL 锁定官方端点）。
+pub(crate) fn deepseek_builtin_record(now: i64) -> ProviderRecord {
+    ProviderRecord {
+        id: DEEPSEEK_PROVIDER_ID.to_string(),
+        name: "DeepSeek".to_string(),
+        short_code: "DS".to_string(),
+        protocol: "OpenAI Compatible".to_string(),
+        model: "deepseek-flash".to_string(),
+        models: vec![
+            ProviderModel {
+                id: "deepseek-flash".to_string(),
+                name: "DeepSeek V4.1 Flash".to_string(),
+                context_window: Some(1_048_576),
+                max_output_tokens: None,
+            },
+            ProviderModel {
+                id: "deepseek-v4-pro".to_string(),
+                name: "DeepSeek V4 Pro".to_string(),
+                context_window: Some(1_048_576),
+                max_output_tokens: None,
+            },
+        ],
+        base_url: DEEPSEEK_ENDPOINT.to_string(),
+        has_api_key: false,
+        supports_vision: true,
+        status: "untested".to_string(),
+        secret_ref: None,
+        auth_type: None,
+        oauth_account_id: None,
+        provider_type: "api".to_string(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// 按协议返回内置 DeepSeek 对应的官方锁定端点。
+pub(crate) fn deepseek_endpoint_for_protocol(protocol: &str) -> &'static str {
+    if protocol == "Anthropic Messages" {
+        DEEPSEEK_ANTHROPIC_ENDPOINT
+    } else {
+        DEEPSEEK_ENDPOINT
+    }
+}
+
+/// 启动加载旧版 providers.toml 时确保受保护内置供应商存在且端点未被篡改；有修正返回 true。
+pub(crate) fn ensure_builtin_providers(file: &mut ProvidersFile) -> bool {
+    if let Some(record) = file
+        .providers
+        .iter_mut()
+        .find(|item| item.id == DEEPSEEK_PROVIDER_ID)
+    {
+        let mut changed = false;
+        let expected_url = deepseek_endpoint_for_protocol(&record.protocol);
+        if record.base_url.trim_end_matches('/') != expected_url {
+            record.base_url = expected_url.to_string();
+            changed = true;
+        }
+        // 自动升级已下线的旧默认目录（deepseek-chat / deepseek-reasoner）为最新官方 V4 目录。
+        let legacy_default = record.model == "deepseek-chat"
+            && record
+                .models
+                .iter()
+                .all(|m| matches!(m.id.as_str(), "deepseek-chat" | "deepseek-reasoner"));
+        if legacy_default {
+            let fresh = deepseek_builtin_record(record.created_at);
+            record.model = fresh.model;
+            record.models = fresh.models;
+            record.supports_vision = fresh.supports_vision;
+            changed = true;
+        }
+        return changed;
+    }
+    file.providers
+        .insert(0, deepseek_builtin_record(now_timestamp()));
+    true
+}
+
 /// 首次启动时播种内置供应商与默认活动供应商。
 pub(crate) fn seed_providers_file() -> ProvidersFile {
     let now = now_timestamp();
@@ -124,6 +203,7 @@ pub(crate) fn seed_providers_file() -> ProvidersFile {
         format_version: envelope::CURRENT_FORMAT_VERSION,
         active_provider_id: Some("openai".to_string()),
         providers: vec![
+            deepseek_builtin_record(now),
             builtin(
                 "openai",
                 "OpenAI",

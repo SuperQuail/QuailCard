@@ -95,15 +95,19 @@ pub(super) fn edit(context: &ToolContext<'_>, args: &Value) -> Result<ToolOutcom
     change(context, args, Some(string(args, "expectedHash")))
 }
 
-/// 单词组必须走专用工具：手写 JSON 会绕过页 id 与卡片物化规则。
+/// 单词组与独立卡组必须走专用工具：手写 JSON 会绕过页 id 与卡片物化规则。
 fn reject_word_group_path(path: &str) -> Result<(), CommandError> {
-    if DocumentKind::of_path(path) == Some(DocumentKind::WordGroup) {
-        return Err(CommandError::new(
+    match DocumentKind::of_path(path) {
+        Some(DocumentKind::WordGroup) => Err(CommandError::new(
             "WORD_GROUP_TOOL_REQUIRED",
             "单词组请用 create_word_group / update_word_group 写入",
-        ));
+        )),
+        Some(DocumentKind::CardDeck) => Err(CommandError::new(
+            "CARD_DECK_TOOL_REQUIRED",
+            "独立卡组请用 create_card_deck / update_card_deck 写入",
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// 单词组路径必须是 .qword：避免把结构化内容写进 Markdown 笔记。

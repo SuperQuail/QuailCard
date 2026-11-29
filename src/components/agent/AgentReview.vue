@@ -4,7 +4,7 @@ import type { ReviewSessionFlow } from "../../services/reviewSession";
 import ReviewCardHost from "../review/ReviewCardHost.vue";
 const props = defineProps<{ flow: ReviewSessionFlow; aiGrading: boolean }>();
 const emit = defineEmits<{ summary: [text: string]; generate: [] }>();
-const { loading, errorMessage, busy, queue, index, finished, stats, outcomes, currentCard, loadQueue, rate, evaluate, nextCard } = props.flow;
+const { loading, errorMessage, busy, queue, index, finished, stats, outcomes, currentCard, loadQueue, rate, evaluate, overrideLastRating, nextCard } = props.flow;
 /** 挂载只加载真实复习队列，评分必须由卡片内用户动作触发。 */
 onMounted(() => { void loadQueue(); });
 /** 汇总以本轮已提交的统计为准，用户点击后才交给 Agent 继续讲解。 */
@@ -27,7 +27,7 @@ function discuss(): void {
       <button class="ghost-btn" @click="emit('generate')">让 Agent 帮我生成卡片</button>
     </div>
     <ReviewCardHost v-else-if="currentCard" :card="currentCard" :busy="busy" :ai-grading="aiGrading" :evaluate="evaluate"
-      @rate="rate" @next="nextCard" @error="errorMessage = $event" />
+      :override-rating="overrideLastRating" @rate="rate" @next="nextCard" @error="errorMessage = $event" />
     <p v-if="errorMessage && queue.length" role="alert" class="mt-3 text-[12px] text-danger">{{ errorMessage }}</p>
   </section>
 </template>

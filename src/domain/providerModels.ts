@@ -17,6 +17,33 @@ export const MAX_OUTPUT_TOKENS = 200_000;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 32768;
 
 /**
+ * 内置受保护供应商约束表：集中声明不可删除或锁定官方 BaseURL 的供应商。
+ * 新增受保护内置项只增表项，避免组件里散落 id 字符串特判。
+ */
+const BUILTIN_PROVIDER_CONSTRAINTS: Record<string, { deletable: boolean; lockedBaseUrls: Record<string, string>; defaultBaseUrl: string }> = {
+  deepseek: {
+    deletable: false,
+    defaultBaseUrl: "https://api.deepseek.com",
+    lockedBaseUrls: {
+      "OpenAI Compatible": "https://api.deepseek.com",
+      "Anthropic Messages": "https://api.deepseek.com/anthropic",
+    },
+  },
+};
+
+/** 判断供应商是否允许从列表中删除。 */
+export function isProviderDeletable(providerId: string): boolean {
+  return BUILTIN_PROVIDER_CONSTRAINTS[providerId]?.deletable ?? true;
+}
+
+/** 按供应商与协议返回被锁定的官方 BaseURL；未锁定返回 null。 */
+export function lockedBaseUrlOf(providerId: string, protocol = "OpenAI Compatible"): string | null {
+  const constraint = BUILTIN_PROVIDER_CONSTRAINTS[providerId];
+  if (!constraint) return null;
+  return constraint.lockedBaseUrls[protocol] ?? constraint.defaultBaseUrl;
+}
+
+/**
  * 解析人写的 token 数量：支持 "131072"、"32K"、"1M"（不区分大小写）。
  * 空串返回 null（表示未设置）；非法或非正数同样返回 null。
  */

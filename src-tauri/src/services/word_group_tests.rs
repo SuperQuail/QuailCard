@@ -1,7 +1,8 @@
 //! 单词组用例测试：创建、非法内容不落盘、保存后索引与卡片一致。
 
-use super::{create, save};
+use super::{append_entry, create, save};
 use crate::{
+    models::AppendWordGroupEntryInput,
     storage::testutil,
     vaultfs::VaultState,
     word_group::{self, WordGroupDocument, WordPage, FORMAT_VERSION},
@@ -116,4 +117,52 @@ async fn rejects_non_word_group_path() {
     let state = vault_state(&vault);
     let error = save(&state, &storage, "笔记.md", "{}").await.unwrap_err();
     assert_eq!(error.code, "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+/// 划词收词：未指定目标时自动创建「生词本.qword」并复用初始空页，重复词自动去重。
+async fn append_entry_creates_default_book_deduplicates_and_syncs_cards() {
+    let (storage, _config, vault) = testutil::test_storage().await;
+    let state = vault_state(&vault);
+
+    let first = append_entry(
+        &state,
+        &storage,
+        AppendWordGroupEntryInput {
+            target_path: None,
+            folder: "英语".to_string(),
+            word: "ephemeral".to_string(),
+            phonetic: "/ɪˈfemərəl/".to_string(),
+            meaning: "短暂的".to_string(),
+            example: "An ephemeral moment.".to_string(),
+        },
+    )
+    .await
+    .expect("首次追加失败");
+    assert!(first.added);
+    assert!(!first.duplicate);
+    assert_eq!(first.path, "英语/生词本.qword");
+
+    let cards = storage.list_note_cards(&first.path).await.unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].back, "ephemeral");
+
+    // 同词大小写不同仍视为重复，不产生新页。
+    let dup = append_entry(
+        &state,
+        &storage,
+        AppendWordGroupEntryInput {
+            target_path: Some(first.path.clone()),
+            folder: String::new(),
+            word: "Ephemeral".to_string(),
+            phonetic: String::new(),
+            meaning: "短暂的".to_string(),
+            example: String::new(),
+        },
+    )
+    .await
+    .expect("重复词追加应平滑返回");
+    assert!(!dup.added);
+    assert!(dup.duplicate);
+    assert_eq!(storage.list_note_cards(&first.path).await.unwrap().len(), 1);
 }

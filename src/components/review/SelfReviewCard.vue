@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import type { ReviewCard } from "../../domain/types";
+import CardMarkdown from "./CardMarkdown.vue";
 import RatingRow from "./RatingRow.vue";
 
 /**
@@ -50,12 +51,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 <template>
   <div class="text-center">
     <p class="text-[11px] tracking-wide text-ink-3 uppercase">问答</p>
-    <h2 class="note-title mt-4 !text-[22px]">{{ card.front }}</h2>
+    <div class="mt-3">
+      <CardMarkdown :text="card.front" align="center" size="title" />
+    </div>
   </div>
   <div v-if="revealed" class="mt-8 rounded-lg bg-bg-side p-5">
     <p class="text-[10px] font-medium tracking-wide text-accent-strong">参考答案</p>
-    <p class="mt-2 font-serif text-[15px] leading-7">{{ card.back }}</p>
-    <p v-if="card.detail" class="mt-2 text-[10px] text-ink-3">{{ card.detail }}</p>
+    <div class="mt-2 font-serif text-ink">
+      <CardMarkdown :text="card.back" />
+    </div>
+    <p v-if="card.detail" class="mt-3 border-t border-hairline/70 pt-2 text-[11px] text-ink-3">{{ card.detail }}</p>
   </div>
   <div v-else class="mt-8 flex justify-center">
     <button type="button" class="primary-btn !h-10 !px-6" @click="reveal">显示答案 <kbd class="kbd ml-1 !border-transparent !bg-white/20 !text-white">空格</kbd></button>

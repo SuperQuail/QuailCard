@@ -4,7 +4,7 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemir
 import katex from "katex";
 import { DISPLAY_MATH, INLINE_MATH, mathSource } from "../markdown/math";
 import { focusSourceOnClick } from "./sourceOnClick";
-import { readingModeChanged, sourceSelectionTouches } from "./readingMode";
+import { readingMode, readingModeChanged, sourceMode, sourceSelectionTouches } from "./readingMode";
 
 /** 需要渲染的一段公式。 */
 export interface MathNode {
@@ -69,11 +69,57 @@ class MathWidget extends WidgetType {
   ignoreEvent(): boolean { return true; }
 }
 
-/** 选区碰到公式时显示源码，其余公式交给 KaTeX；跨行围栏只能用块级装饰替换整行。 */
+/** 编辑块级公式时的实时下方预览 Widget：展示渲染效果或明确 KaTeX 报错，不干扰源码输入。 */
+class LiveMathPreviewWidget extends WidgetType {
+  constructor(private readonly source: string, private readonly display: boolean) {
+    super();
+  }
+
+  eq(other: LiveMathPreviewWidget): boolean {
+    return other.source === this.source && other.display === this.display;
+  }
+
+  toDOM(): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "qc-math-live-preview";
+    const trimmed = this.source.trim();
+    if (!trimmed) {
+      box.textContent = "输入 LaTeX 公式…";
+      return box;
+    }
+    try {
+      katex.render(trimmed, box, { displayMode: this.display, throwOnError: true });
+    } catch (error) {
+      box.classList.add("is-error");
+      const message = error instanceof Error ? error.message.replace(/^KaTeX parse error:\s*/i, "") : "公式语法有误";
+      box.textContent = `公式错误：${message}`;
+    }
+    return box;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** 选区碰到公式时显示源码（块级公式下方挂实时预览），其余公式交给 KaTeX；跨行围栏用块级装饰替换整行。 */
 function mathDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
+  const showLivePreview = !state.facet(readingMode) && !state.facet(sourceMode);
   for (const math of collectMath(state)) {
-    if (sourceSelectionTouches(state, math.from, math.to)) continue;
+    if (sourceSelectionTouches(state, math.from, math.to)) {
+      if (showLivePreview && math.display) {
+        const last = state.doc.lineAt(math.to);
+        ranges.push(
+          Decoration.widget({
+            widget: new LiveMathPreviewWidget(math.source, true),
+            side: 1,
+            block: true,
+          }).range(last.to),
+        );
+      }
+      continue;
+    }
     if (!math.block) {
       ranges.push(Decoration.replace({ widget: new MathWidget(math) }).range(math.from, math.to));
       continue;

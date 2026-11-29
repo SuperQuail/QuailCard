@@ -37,7 +37,7 @@ export interface NoteHeading {
 /** 行内片段：显示端一律用文本插值，笔记里的 HTML 永远不会被执行。 */
 export interface InlineSpan {
   text: string;
-  kind?: "bold" | "italic" | "code" | "strike" | "link" | "math";
+  kind?: "bold" | "italic" | "code" | "strike" | "highlight" | "link" | "math";
   /** kind 为 link 时的目标；是否可跳转由渲染端决定。 */
   href?: string;
   /** kind 为 math 时是否为单行块级公式（$$…$$）。 */

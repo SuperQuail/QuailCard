@@ -1,4 +1,4 @@
-import type { Backlink, DictionaryEntry, NoteCard, NoteFile, NoteSummary, RenameOutcome, SearchResult } from "../../domain/types";
+import type { AppendWordGroupEntryInput, AppendWordGroupResult, Backlink, DictionaryEntry, NoteCard, NoteFile, NoteSummary, RenameOutcome, SearchResult, WordListImportResult } from "../../domain/types";
 import { documentKindOf, isWordGroupPath, stripDocumentExtension } from "../../domain/documentKind";
 import { createEntry, parseWordGroup, serializeWordGroup } from "../../domain/wordGroup";
 import { cards, makeCard, notes, type MockCard } from "./state";
@@ -286,4 +286,59 @@ export function toNoteCard(card: MockCard): NoteCard {
     totalReviews: card.totalReviews,
     version: card.version,
   };
+}
+
+/** 演示环境词表导入：生成一份包含示例词汇的 .qword，不访问本地文件系统。 */
+export function importWordList(folder: string): WordListImportResult {
+  const cleanFolder = folder.trim().replace(/^\/+|\/+$/g, "");
+  const path = cleanFolder ? `${cleanFolder}/导入单词组.qword` : "导入单词组.qword";
+  const content = JSON.stringify({
+    formatVersion: 1,
+    words: [
+      { id: crypto.randomUUID(), word: "ephemeral", phonetic: "/ɪˈfemərəl/", meaning: "a. 短暂的；转瞬即逝的", example: "Fame is often ephemeral." },
+      { id: crypto.randomUUID(), word: "ubiquitous", phonetic: "/juːˈbɪkwɪtəs/", meaning: "a. 无处不在的", example: "Smartphones are ubiquitous today." },
+    ],
+  }, null, 2);
+  writeNote(path, content);
+  return { path, title: "导入单词组", importedCount: 2, enrichedCount: 2, skippedDuplicates: 0 };
+}
+
+/** 演示环境追加单个词条到指定或默认生词本单词组。 */
+export function appendWordGroupEntry(input: AppendWordGroupEntryInput): AppendWordGroupResult {
+  const folder = (input.folder ?? "").trim().replace(/^\/+|\/+$/g, "");
+  const path = input.targetPath?.trim() || (folder ? `${folder}/生词本.qword` : "生词本.qword");
+  const existing = notes.get(path);
+  let words: Array<{ id: string; word: string; phonetic: string; meaning: string; example: string }> = [];
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing.content) as { words?: typeof words };
+      words = Array.isArray(parsed.words) ? parsed.words : [];
+    } catch {
+      words = [];
+    }
+  }
+  const key = input.word.trim().toLowerCase();
+  if (words.some((item) => item.word.trim().toLowerCase() === key)) {
+    return { path, title: titleFromPath(path), added: false, duplicate: true };
+  }
+  words.push({
+    id: crypto.randomUUID(),
+    word: input.word.trim(),
+    phonetic: (input.phonetic ?? "").trim(),
+    meaning: (input.meaning ?? "").trim(),
+    example: (input.example ?? "").trim(),
+  });
+  writeNote(path, JSON.stringify({ formatVersion: 1, words }, null, 2));
+  return { path, title: titleFromPath(path), added: true, duplicate: false };
+}
+
+/** 演示环境新建独立卡组（.qdeck）。 */
+export function createCardDeck(folder: string, title: string): NoteFile {
+  const cleanFolder = folder.trim().replace(/^\/+|\/+$/g, "");
+  const cleanTitle = title.trim().replace(/\.qdeck$/i, "") || "新建卡组";
+  const path = cleanFolder ? `${cleanFolder}/${cleanTitle}.qdeck` : `${cleanTitle}.qdeck`;
+  const content = `${JSON.stringify({ formatVersion: 1, cards: [{ id: crypto.randomUUID(), kind: "qa", front: "", back: "", detail: "", rubric: [] }] }, null, 2)}\n`;
+  const now = Math.floor(Date.now() / 1000);
+  notes.set(path, { content, mtime: now });
+  return { path, title: cleanTitle, content, mtime: now };
 }

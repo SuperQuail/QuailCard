@@ -1,10 +1,24 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import type { AiEvaluationResult, ReviewCard, ReviewRating } from "../../domain/types";
+import { computed, type Component } from "vue";
+import type { AiEvaluationResult, CardKind, ReviewCard, ReviewRating, VocabReviewMode } from "../../domain/types";
 import AiJudgeCard from "./AiJudgeCard.vue";
+import ClozeReviewCard from "./ClozeReviewCard.vue";
 import DictationCard from "./DictationCard.vue";
 import SelfReviewCard from "./SelfReviewCard.vue";
-const props = defineProps<{ card: ReviewCard; busy: boolean; suspended?: boolean; aiGrading: boolean; evaluate: (id: string, answer: string, version: number) => Promise<AiEvaluationResult> }>();
+import VocabFlashCard from "./VocabFlashCard.vue";
+
+const props = withDefaults(defineProps<{
+  card: ReviewCard;
+  busy: boolean;
+  suspended?: boolean;
+  aiGrading: boolean;
+  vocabMode?: VocabReviewMode;
+  evaluate: (id: string, answer: string, version: number) => Promise<AiEvaluationResult>;
+  overrideRating?: (rating: ReviewRating) => Promise<void>;
+}>(), {
+  vocabMode: "dictation",
+});
+
 const emit = defineEmits<{ rate: [rating: ReviewRating]; error: [message: string]; next: [] }>();
 /** 仅把组件需要的属性和事件交给对应学习方式。 */
 function commonProps() { return { card: props.card, busy: props.busy, suspended: props.suspended }; }
@@ -14,13 +28,39 @@ function rate(rating: ReviewRating): void { emit("rate", rating); }
 function error(message: string): void { emit("error", message); }
 /** 下一题只推进已经提交的当前卡片。 */
 function next(): void { emit("next"); }
-const manual = { component: SelfReviewCard, bindings: commonProps, events: { rate } };
-const dictation = { component: DictationCard, bindings: commonProps, events: { rate, error } };
-const ai = { component: AiJudgeCard, bindings: () => ({ ...commonProps(), evaluate: props.evaluate }), events: { error, next } };
-/** 注册已有学习方式，新增卡片展示不扩展模板条件链。 */
-const modes = { vocabulary: { manual: dictation, ai: dictation }, qa: { manual, ai }, ai: { manual, ai } };
-const entry = computed(() => modes[props.card.kind][props.aiGrading ? "ai" : "manual"]);
+
+interface StrategyEntry {
+  component: Component;
+  bindings: () => Record<string, unknown>;
+  events: Record<string, (...args: never[]) => void>;
+  modeKey: string;
+}
+
+const manual: StrategyEntry = { component: SelfReviewCard, bindings: commonProps, events: { rate }, modeKey: "manual" };
+const cloze: StrategyEntry = { component: ClozeReviewCard, bindings: commonProps, events: { rate }, modeKey: "cloze" };
+const dictation: StrategyEntry = { component: DictationCard, bindings: commonProps, events: { rate, error }, modeKey: "dictation" };
+const recognition: StrategyEntry = { component: VocabFlashCard, bindings: commonProps, events: { rate }, modeKey: "recognition" };
+const ai: StrategyEntry = {
+  component: AiJudgeCard,
+  bindings: () => ({ ...commonProps(), evaluate: props.evaluate, overrideRating: props.overrideRating }),
+  events: { error, next },
+  modeKey: "ai",
+};
+
+/** 策略表：按卡片类型注册对应展示策略，新增卡型或模式不扩写模板条件链。 */
+const vocabStrategies: Record<VocabReviewMode, StrategyEntry> = { dictation, recognition };
+const qaStrategies = { manual, ai };
+const kindStrategies: Record<CardKind, () => StrategyEntry> = {
+  vocabulary: () => vocabStrategies[props.vocabMode],
+  cloze: () => cloze,
+  qa: () => qaStrategies[props.aiGrading ? "ai" : "manual"],
+  ai: () => qaStrategies[props.aiGrading ? "ai" : "manual"],
+};
+
+const entry = computed<StrategyEntry>(() => (kindStrategies[props.card.kind] ?? kindStrategies.qa)());
+/** 模式切换时同步重建单卡状态，避免跨模式残留未提交作答。 */
+const cardKey = computed(() => `${props.card.id}:${props.card.version}:${entry.value.modeKey}`);
 </script>
 <template>
-  <component :is="entry.component" :key="`${card.id}:${card.version}`" v-bind="entry.bindings()" v-on="entry.events" />
+  <component :is="entry.component" :key="cardKey" v-bind="entry.bindings()" v-on="entry.events" />
 </template>

@@ -13,6 +13,7 @@ export const BODY_MARK_NODES = new Set([
   "LinkMark",
   "URL",
   "StrikethroughMark",
+  "HighlightMark",
 ]);
 
 /** 预览 widget 构造行内内容时跳过的标记：额外包含行内代码的反引号。 */

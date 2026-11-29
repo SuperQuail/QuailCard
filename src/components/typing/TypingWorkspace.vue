@@ -47,6 +47,8 @@ const {
   errorMessage,
   scope: activeScope,
   words,
+  shuffled,
+  wrongWords,
   pages,
   pageIndex,
   records,
@@ -64,12 +66,15 @@ const {
   audioProgress,
   load,
   setScope,
+  setShuffled,
   rebuild,
+  restoreFullPool,
   start,
   typeKey,
   isSpaceLiteralHere,
   finishWord,
   restart,
+  restartWrongWords,
   setActive,
   dispose,
 } = session;
@@ -128,9 +133,9 @@ function switchScope(next: TypingScope): void {
   void setScope(next);
 }
 
-/** 结算页「调整设置」回到准备页，词池保持不变。 */
+/** 结算页「调整设置」回到准备页，若刚练过错词子集则恢复完整词池。 */
 function adjust(): void {
-  rebuild();
+  restoreFullPool();
 }
 
 /** 关闭工作区：交还键盘并让壳层收起。 */
@@ -258,9 +263,11 @@ onBeforeUnmount(() => {
             :audio-ready="audioReady"
             :audio-progress="audioProgress"
             :note-label="wordGroupSource ? '本组' : '本笔记'"
+            :shuffled="shuffled"
             @start="startPractice"
             @scope="switchScope"
             @settings="changeSettings"
+            @update:shuffled="setShuffled"
           />
         </section>
 
@@ -273,8 +280,10 @@ onBeforeUnmount(() => {
             :accuracy="accuracy"
             :speed="speed"
             :perfect-words="session.totals.perfectWords"
+            :wrong-word-count="wrongWords.length"
             :settings="practiceSettings"
             @restart="restart"
+            @restart-wrong="restartWrongWords"
             @adjust="adjust"
             @close="close"
           />

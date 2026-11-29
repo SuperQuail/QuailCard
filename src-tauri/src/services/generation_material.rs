@@ -12,7 +12,7 @@ struct Window {
 }
 
 /// 返回原始行文本；仅首次读到的行算进展，改变分页大小不能伪造进展。
-pub(super) fn read_material(
+pub(crate) fn read_material(
     material: &str,
     arguments: &Value,
     seen: &mut HashSet<String>,

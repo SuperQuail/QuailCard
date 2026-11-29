@@ -1,23 +1,44 @@
-import type { AdoptCardsInput, AdoptCardsResult, CardInput, DictationResult, GenerationResult, NoteCard, ReviewCard } from "../../domain/types";
+import type {
+  AdoptCardsInput,
+  AdoptCardsResult,
+  CardInput,
+  CardKind,
+  DictationResult,
+  GenerationResult,
+  HeatmapDay,
+  NoteCard,
+  ReviewCard,
+  ReviewQueueFilter,
+  StudyDashboard,
+} from "../../domain/types";
+import { tagsOf } from "../../domain/tags";
 import { advanceCard, evaluateAnswer, studyStats, toReviewCard } from "./scheduling";
-import { cardSequence, cards, makeCard, setCardSequence } from "./state";
-import { toNoteCard } from "./notes";
+import { cardSequence, cards, makeCard, reviewLimits, setCardSequence } from "./state";
+import { noteSummaries, toNoteCard } from "./notes";
 
 /**
- * 卡片域演示处理：卡片增删改查、复习队列、听写判定、回答判定与拆卡草稿。
+ * 卡片域演示处理：卡片增删改查、复习队列、组卷筛选、学习看板、听写判定、回答判定与拆卡草稿。
  *
  * 说明：全部为内存演示。调度与判定逻辑见 scheduling.ts（演示级简化）。
  * 不实现真实复习调度或真实 AI 拆卡，仅保证 UI 数据形状正确。
  */
 
+/** 归一化演示卡片类型，允许 vocabulary / qa / cloze。 */
+function normalizeMockKind(kind: string): CardKind {
+  if (kind === "vocabulary") return "vocabulary";
+  if (kind === "cloze") return "cloze";
+  return "qa";
+}
+
 /** 保存或更新单张卡片。 */
 export function saveCard(input: CardInput): NoteCard {
   const existing = input.id ? cards.get(input.id) : undefined;
+  const normalizedKind = normalizeMockKind(input.kind);
   if (existing) {
     Object.assign(existing, {
       sourceRef: input.sourceRef ?? existing.sourceRef,
       source: input.source ?? existing.source,
-      kind: input.kind === "vocabulary" ? "vocabulary" : "qa",
+      kind: normalizedKind,
       front: input.front,
       back: input.back,
       detail: input.detail ?? existing.detail,
@@ -27,9 +48,8 @@ export function saveCard(input: CardInput): NoteCard {
     });
     return toNoteCard(existing);
   }
-  // 新建：仅演示，用单调递增的序号保证排序稳定。
   const nextSequence = cardSequence + 1;
-  const card = makeCard(input.notePath, input.kind === "vocabulary" ? "vocabulary" : "qa", input.front, input.back, input.detail ?? "", input.example ?? "", nextSequence);
+  const card = makeCard(input.notePath, normalizedKind, input.front, input.back, input.detail ?? "", input.example ?? "", nextSequence);
   card.sourceRef = input.sourceRef ?? "";
   card.source = input.source ?? null;
   card.aliases = input.aliases ?? [];
@@ -62,7 +82,7 @@ export function adoptCards(input: AdoptCardsInput): AdoptCardsResult {
       continue;
     }
     const nextSequence = cardSequence + 1;
-    const card = makeCard(input.notePath, input.kind as "vocabulary" | "qa" | "ai", fields.front, fields.back, fields.detail ?? "", fields.example ?? "", nextSequence);
+    const card = makeCard(input.notePath, input.kind as "vocabulary" | "qa" | "cloze" | "ai", fields.front, fields.back, fields.detail ?? "", fields.example ?? "", nextSequence);
     card.id = draft.draftId;
     card.sourceRef = fields.source ?? "";
     card.source = draft.source;
@@ -81,6 +101,92 @@ export function getReviewQueue(notePath: string | null, includeAll: boolean, now
     .filter((card) => (notePath ? card.notePath === notePath : true) && (includeAll || card.dueAt <= now))
     .sort((left, right) => left.dueAt - right.dueAt || left.position - right.position)
     .map(toReviewCard);
+}
+
+/** 按目录/标签/题型/模式筛选复习队列（演示级）。 */
+export function getFilteredReviewQueue(filter: ReviewQueueFilter, now: number): ReviewCard[] {
+  const summaries = noteSummaries();
+  const tagMap = new Map(summaries.map((item) => [item.path, tagsOf(item)]));
+  const folder = filter.folder?.trim().replace(/^\/+|\/+$/g, "") || "";
+  const tag = filter.tag?.trim().toLowerCase() || "";
+  const notePath = filter.notePath?.trim() || "";
+  const kinds = (filter.kinds ?? []).filter(Boolean);
+
+  let matched = [...cards.values()].filter((card) => {
+    if (notePath && card.notePath !== notePath) return false;
+    if (folder && !(card.notePath === folder || card.notePath.startsWith(`${folder}/`))) return false;
+    if (tag) {
+      const noteTags = (tagMap.get(card.notePath) ?? []).map((item) => item.toLowerCase());
+      if (!noteTags.includes(tag)) return false;
+    }
+    if (kinds.length > 0 && !kinds.includes(card.kind === "ai" ? "qa" : card.kind)) return false;
+    if (filter.mode === "cram") return true;
+    if (filter.mode === "wrong") {
+      return card.schedulerPhase === "relearning" || (card.totalReviews > 0 && card.intervalDays <= 1);
+    }
+    return card.dueAt <= now;
+  });
+
+  matched.sort((left, right) => left.dueAt - right.dueAt || left.position - right.position);
+
+  if (filter.mode === "due" && filter.applyDailyLimits !== false) {
+    let newTaken = 0;
+    const limited = [];
+    for (const card of matched) {
+      if (reviewLimits.dailyReviewLimit > 0 && limited.length >= reviewLimits.dailyReviewLimit) break;
+      const isNew = card.schedulerPhase === "new" && card.totalReviews === 0;
+      if (isNew && reviewLimits.dailyNewLimit > 0 && newTaken >= reviewLimits.dailyNewLimit) continue;
+      if (isNew) newTaken += 1;
+      limited.push(card);
+    }
+    matched = limited;
+  }
+
+  return matched.map(toReviewCard);
+}
+
+/** 返回演示用学习看板与近 84 天热力图。 */
+export function getStudyDashboard(now: number): StudyDashboard {
+  const all = [...cards.values()];
+  const base = studyStats(now);
+  let newCount = 0;
+  let learningCount = 0;
+  let youngCount = 0;
+  let matureCount = 0;
+  let wrongCount = 0;
+  for (const card of all) {
+    if (card.schedulerPhase === "new") newCount += 1;
+    else if (card.schedulerPhase === "learning" || card.schedulerPhase === "relearning") learningCount += 1;
+    else if (card.intervalDays >= 21) matureCount += 1;
+    else youngCount += 1;
+    if (card.schedulerPhase === "relearning" || (card.totalReviews > 0 && card.intervalDays <= 1)) {
+      wrongCount += 1;
+    }
+  }
+  const heatmap: HeatmapDay[] = [];
+  const todayMs = now * 1000;
+  for (let offset = 83; offset >= 0; offset -= 1) {
+    const d = new Date(todayMs - offset * 86_400_000);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    heatmap.push({ date: `${yyyy}-${mm}-${dd}`, count: offset === 0 ? 3 : offset % 5 === 0 ? 4 : 0 });
+  }
+  return {
+    dueCount: base.dueCount,
+    totalCards: base.totalCards,
+    todayReviewed: 3,
+    todayNewLearned: 1,
+    streakDays: 1,
+    newCount,
+    learningCount,
+    youngCount,
+    matureCount,
+    wrongCount,
+    dailyNewLimit: reviewLimits.dailyNewLimit,
+    dailyReviewLimit: reviewLimits.dailyReviewLimit,
+    heatmap,
+  };
 }
 
 /** 归一化听写答案：去首尾空白、转小写、压缩空白。 */
@@ -112,14 +218,46 @@ export function submitReview(cardId: string, rating: string): ReturnType<typeof 
   return advanceCard(card, rating);
 }
 
-/** 判定回答并推进调度（演示级）。 */
-export function evaluateAnswerCommand(cardId: string, answer: string): ReturnType<typeof evaluateAnswer> & { progress: ReturnType<typeof advanceCard> } {
+/** 撤回最近一次复习评分（演示级：只回退版本号，不复刻真实快照）。 */
+export function undoLastReview(cardId: string): ReturnType<typeof advanceCard> {
+  const card = cards.get(cardId);
+  if (!card) {
+    throw new Error("卡片不存在");
+  }
+  card.version = Math.max(0, card.version - 1);
+  card.totalReviews = Math.max(0, card.totalReviews - 1);
+  return {
+    dueAt: card.dueAt,
+    intervalDays: card.intervalDays,
+    repetitions: 0,
+    lapses: 0,
+    totalReviews: card.totalReviews,
+    version: card.version,
+    schedulerPhase: card.schedulerPhase,
+    stability: card.intervalDays > 0 ? card.intervalDays : null,
+    difficulty: 5,
+  };
+}
+
+/** 调整最近一次复习评分（演示级）。 */
+export function overrideLastReviewRating(cardId: string, rating: string): ReturnType<typeof advanceCard> {
+  const card = cards.get(cardId);
+  if (!card) {
+    throw new Error("卡片不存在");
+  }
+  card.version = Math.max(0, card.version - 1);
+  card.totalReviews = Math.max(0, card.totalReviews - 1);
+  return advanceCard(card, rating);
+}
+
+/** 判定回答并在非纯练习模式下推进调度（演示级）。 */
+export function evaluateAnswerCommand(cardId: string, answer: string, practice = false): ReturnType<typeof evaluateAnswer> & { progress: ReturnType<typeof advanceCard> | null } {
   const card = cards.get(cardId);
   if (!card) {
     throw new Error("卡片不存在");
   }
   const result = evaluateAnswer(card, answer);
-  return { ...result, progress: advanceCard(card, result.isCorrect ? "good" : "again") };
+  return { ...result, progress: practice ? null : advanceCard(card, result.isCorrect ? "good" : "again") };
 }
 
 /** 学习统计（演示级）。 */

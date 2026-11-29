@@ -76,4 +76,55 @@ describe("单词页表单", () => {
     expect(wrapper.find('[aria-label="删除本页"]').exists()).toBe(true);
     wrapper.unmount();
   });
+
+  test("ECDICT 查到释义、星级与词形变化时展示词典参考条并支持一键填入释义", async () => {
+    const lookupWord = vi.fn(async () => ({
+      word: "ephemeral",
+      phonetic: "ɪˈfemərəl",
+      translation: "a. 短暂的\\n转瞬即逝的",
+      definition: null,
+      pos: null,
+      collins: 3,
+      oxford: 1,
+      bnc: 15628,
+      frq: 14116,
+      exchange: "p:went/d:gone",
+    }));
+    const wrapper = mount(WordPageForm, { props: { entry: entry({ meaning: "" }), lookupWord } });
+    await wrapper.get('[aria-label="查询音标"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("牛津 3000");
+    expect(wrapper.text()).toContain("柯林斯 ★★★");
+    expect(wrapper.text()).toContain("过去式 went");
+
+    const fillBtn = wrapper.findAll("button").find((b) => b.text().includes("填入词典释义"));
+    expect(fillBtn).toBeDefined();
+    await fillBtn!.trigger("click");
+    const events = wrapper.emitted("update:entry")!;
+    expect((events[events.length - 1][0] as WordEntry).meaning).toBe("a. 短暂的\n转瞬即逝的");
+    wrapper.unmount();
+  });
+
+  test("未编辑已有单词时失焦不触发多余查词，避免切页时词典参考条闪现", async () => {
+    const lookupWord = vi.fn(async (word: string) => dictionaryEntry(word, "/kənˈdʌkt/"));
+    const wrapper = mount(WordPageForm, {
+      props: { entry: entry({ word: "conduct", phonetic: "/kənˈdʌkt/" }), lookupWord },
+    });
+    await wrapper.get('input[aria-label="单词"]').trigger("blur");
+    await flushPromises();
+    expect(lookupWord).not.toHaveBeenCalled();
+    expect(wrapper.find('[aria-label="ECDICT 词典参考"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  test("重复点击查询且音标未变化时不上抛空更新，避免触发无效保存", async () => {
+    const lookupWord = vi.fn(async () => dictionaryEntry("behaviour", "bi'heivjə"));
+    const wrapper = mount(WordPageForm, {
+      props: { entry: entry({ word: "behaviour", phonetic: "/biˈheivjə/" }), lookupWord },
+    });
+    await wrapper.get('[aria-label="查询音标"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:entry")).toBeUndefined();
+    wrapper.unmount();
+  });
 });

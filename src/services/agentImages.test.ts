@@ -16,3 +16,14 @@ test("拒绝不支持格式、超量与过大附件", async () => {
   Object.defineProperty(file, "size", { value: 6 * 1024 * 1024 });
   await expect(readAgentImages([file], [])).rejects.toThrow("5 MiB");
 });
+
+test("超预算图片先压缩再读取，压不下来才拒绝", async () => {
+  const big = new File(["image"], "big.png", { type: "image/png" });
+  Object.defineProperty(big, "size", { value: 6 * 1024 * 1024 });
+  // 注入压缩实现：真实压缩依赖 canvas，测试环境里只验证接线与结果。
+  const compressed = new File(["tiny"], "big.webp", { type: "image/webp" });
+  expect(await readAgentImages([big], [], { compress: async () => compressed }))
+    .toEqual([{ name: "big.webp", mimeType: "image/webp", dataBase64: "dGlueQ==" }]);
+  // 压缩后依旧超标时给出可操作的提示。
+  await expect(readAgentImages([big], [], { compress: async () => big })).rejects.toThrow("5 MiB");
+});

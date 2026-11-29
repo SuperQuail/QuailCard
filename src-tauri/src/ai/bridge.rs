@@ -495,7 +495,6 @@ mod tests {
             user_prompt: "用户",
             images: &[],
             tool: &tool(),
-            max_tokens: 100,
             timeout: std::time::Duration::from_secs(5),
         };
         let first = single_request(&request, false);

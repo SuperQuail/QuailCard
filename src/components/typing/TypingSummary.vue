@@ -12,10 +12,11 @@ const props = defineProps<{
   accuracy: number;
   speed: number;
   perfectWords: number;
+  wrongWordCount?: number;
   settings: PracticeSettings;
 }>();
 
-const emit = defineEmits<{ restart: []; adjust: []; close: [] }>();
+const emit = defineEmits<{ restart: []; "restart-wrong": []; adjust: []; close: [] }>();
 
 /** 命中率只做展示取整，计算口径在领域层。 */
 const accuracyPercent = computed(() => Math.round(props.accuracy * 100));
@@ -51,6 +52,12 @@ const accuracyPercent = computed(() => Math.round(props.accuracy * 100));
       <div class="mt-6 flex flex-wrap justify-center gap-2">
         <button type="button" class="ghost-btn" @click="emit('adjust')">调整设置</button>
         <button type="button" class="ghost-btn" @click="emit('close')">返回笔记</button>
+        <button
+          v-if="(wrongWordCount ?? 0) > 0"
+          type="button"
+          class="ghost-btn border border-accent/40 text-accent-strong"
+          @click="emit('restart-wrong')"
+        >只重练错词（{{ wrongWordCount }}）</button>
         <button type="button" class="primary-btn" @click="emit('restart')">再来一轮</button>
       </div>
     </div>

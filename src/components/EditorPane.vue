@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { Sparkles, X } from "@lucide/vue";
+import { BookOpen, LoaderCircle, Pause, Play, Sparkles, Square, Volume2, X } from "@lucide/vue";
 import NoteToolbar from "./NoteToolbar.vue";
 import NoteTabs from "./NoteTabs.vue";
 import ImageContextMenu from "./ImageContextMenu.vue";
+import EditorContextMenu from "./editor/EditorContextMenu.vue";
+import ImageLightbox from "./editor/ImageLightbox.vue";
+import WordLookupPopover from "./WordLookupPopover.vue";
+import { useEditorInteractions } from "../composables/useEditorInteractions";
 import { useEditorTabCache } from "../composables/useEditorTabCache";
 import { useImageMenu } from "../composables/useImageMenu";
+import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { Compartment, Transaction } from "@codemirror/state";
@@ -12,12 +17,24 @@ import { languages } from "@codemirror/language-data";
 import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { captureCardSource } from "../domain/cardSource";
+import { normalizeLookupCandidate } from "../domain/dictionaryMeta";
 import { clampImageMenuPosition } from "../domain/imageMenu";
-import type { CardSelection, NoteCard } from "../domain/types";
+import { parentPath } from "../domain/notePaths";
+import type { AppendWordGroupResult, CardSelection, NoteCard, NoteSummary } from "../domain/types";
 import { codeBlockPreview } from "../editor/codeBlocks";
 import { codeBlockTheme } from "../editor/codeBlockTheme";
+import { headingFoldExtension } from "../editor/headingFold";
+import { inlineTagsExtension, tagCompletionSource } from "../editor/inlineTags";
+import { markdownBlocksExtension } from "../editor/markdownBlocks";
+import { markdownCalloutExtension } from "../editor/markdownCallouts";
+import { markdownCommandsExtension } from "../editor/markdownCommands";
+import { markdownFootnotesExtension } from "../editor/markdownFootnotes";
+import { markdownExternalLinks } from "../editor/markdownLinks";
 import { markdownMathPreview } from "../editor/markdownMath";
-import { markdownTablePreview, markdownTableTheme } from "../editor/markdownTables";
+import { createMarkdownTablePreview, markdownTableTheme } from "../editor/markdownTables";
+import { slashCompletionSource } from "../editor/slashMenu";
+import { richHtmlPasteExtension } from "../markdown/htmlToMarkdown";
+import { countContentWords } from "../markdown/model";
 import { markdownExtensions } from "../markdown/parser";
 import { frontmatterExtension } from "../markdown/frontmatterView";
 import { EditorView, keymap } from "@codemirror/view";
@@ -34,10 +51,9 @@ import { markdownTheme } from "../editor/markdownTheme";
 import { resolveAttachmentDataUrl } from "../services/attachmentService";
 import { noteSearchExtension } from "../editor/noteSearch";
 import { wikilinkExtension } from "../editor/wikilinks";
-import { wikilinkCompletion } from "../editor/wikilinkCompletion";
+import { wikilinkCompletionSource } from "../editor/wikilinkCompletion";
 import { splitWikiTarget } from "../markdown/wikilink";
 import { resolveLink } from "../domain/links";
-import type { NoteSummary } from "../domain/types";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
 
 /** CodeMirror 真正的滚动容器：容器 div 自己不滚动，滚动几何只能问 .cm-scroller。 */
@@ -54,44 +70,82 @@ const props = defineProps<{
   tabsBusy?: boolean;
   /** 全部笔记摘要：双链的解析判定与补全候选都来自这里，组件自身不查 store。 */
   linkTargets?: NoteSummary[];
+  /** Vault 内全部唯一标签：用于输入 `#` 时自动补全。 */
+  tags?: string[];
+  /** 可收入生词的单词组列表：由壳层透传，避免编辑器直连 store。 */
+  wordGroups?: Array<{ path: string; title: string }>;
 }>();
 
 const emit = defineEmits<{
   "card-click": [cardId: string];
   "create-card": [selection: CardSelection];
+  "word-collected": [result: AppendWordGroupResult];
   "toggle-panel": [];
   "select-tab": [path: string];
   "close-tab": [path: string];
   "save-content": [notePath: string, content: string];
   /** 点击 [[双链]] 时上抛目标；解析与打开由壳层决定。 */
   "open-link": [target: string];
+  /** 点击正文 #标签 或属性栏 tags chip 时上抛标签名，联动左侧标签筛选。 */
+  "tag-click": [tag: string];
   /** 视口顶部所在的字符偏移（节流上报），供大纲换算当前高亮项。 */
   "viewport-change": [offset: number];
-  /** 图片菜单动作结果提示：编辑器只上抛文案，提示组件由壳层统一渲染。 */
+  /** 光标行列与选区字数（用于底部状态栏展示）。 */
+  "editor-metrics": [metrics: { line: number; col: number; selectionCount: number }];
+  /** 图片菜单与朗读结果提示：编辑器只上抛文案，提示组件由壳层统一渲染。 */
   toast: [message: string];
 }>();
 
-/** 划词浮条：选区文本与屏幕坐标。 */
+/** 划词浮条：编辑态含拆卡选区，阅读态与编辑态均支持朗读与英文查词。 */
 interface SelectionBar {
-  selection: CardSelection;
+  selection: CardSelection | null;
+  rawText: string;
+  lookupWord: string | null;
+  example: string;
+  x: number;
+  y: number;
+}
+
+/** 划词查词浮窗状态。 */
+interface WordLookupState {
+  word: string;
+  example: string;
   x: number;
   y: number;
 }
 
 const container = ref<HTMLElement | null>(null);
 const selectionBar = ref<SelectionBar | null>(null);
+const wordLookup = ref<WordLookupState | null>(null);
 const editorError = ref("");
 const themeCompartment = new Compartment();
 const imageCompartment = new Compartment();
 const cardsCompartment = new Compartment();
 let view: EditorView | null = null;
 const readingMode = useEditorReadingMode(() => view, () => Boolean(props.readOnly));
-const { reading } = readingMode;
+const { reading, source } = readingMode;
 // 解构保留 ref：script setup 只解包顶层 ref，嵌套在对象里的 ref 在模板中不会自动解包。
 const {
   context: imageMenu, busy: imageMenuBusy, open: openImageMenu, close: closeImageMenu,
   copyImage, saveImage, revealImage,
 } = useImageMenu({ showToast: (message) => emit("toast", message) });
+const interactions = useEditorInteractions({
+  getView: () => view,
+  getNotePath: () => props.notePath,
+  isReading: () => reading.value,
+  isReadOnly: () => Boolean(props.readOnly),
+  onToast: (message) => emit("toast", message),
+  onCreateCardFromSelection: () => {
+    const selected = getSelection();
+    if (selected) emit("create-card", selected);
+  },
+  onOpenWordLookup: (word, example, x, y) => {
+    wordLookup.value = { word, example, x, y };
+  },
+});
+const {
+  contextMenu, lightboxImage, speechState,
+} = interactions;
 const tabCache = useEditorTabCache();
 let syncingDocument = false;
 let editorGeneration = 0;
@@ -150,6 +204,20 @@ function handleImageContextMenu(image: MarkdownImageReference, event: MouseEvent
   });
 }
 
+/** 上报光标所在行列与选区非空字数，供底栏展示。 */
+function reportEditorMetrics(current: EditorView): void {
+  const main = current.state.selection.main;
+  const line = current.state.doc.lineAt(main.head);
+  const selectionCount = main.empty
+    ? 0
+    : countContentWords(current.state.sliceDoc(main.from, main.to));
+  emit("editor-metrics", {
+    line: line.number,
+    col: main.head - line.from + 1,
+    selectionCount,
+  });
+}
+
 /** 创建 CodeMirror 编辑器实例。 */
 function createEditor(): void {
   if (!container.value || view) return;
@@ -157,7 +225,10 @@ function createEditor(): void {
   readingMode.restore(saved?.reading);
   // 每次激活换代，旧图片请求即使切回同一路径也不能继续导入或报告错误。
   const generation = ++editorGeneration;
-  const images = [markdownImagePreview(props.notePath, resolveAttachmentDataUrl, { onContextMenu: handleImageContextMenu }),
+  const images = [markdownImagePreview(props.notePath, resolveAttachmentDataUrl, {
+    onContextMenu: handleImageContextMenu,
+    onPreview: interactions.openLightbox,
+  }),
     imageTransferExtension(() => generation === editorGeneration ? props.notePath : "",
       (message) => { if (generation === editorGeneration) editorError.value = message; })];
   const state = saved?.state?.update({ effects: imageCompartment.reconfigure([]) }).state
@@ -170,15 +241,29 @@ function createEditor(): void {
     extensions: [
       history(),
       readingMode.extensions(),
+      markdownCommandsExtension({
+        onToggleReading: readingMode.toggle,
+        onToggleSource: readingMode.toggleSource,
+      }),
       keymap.of([...defaultKeymap, ...historyKeymap]),
-      // 编辑器与显示侧共用同一份自定义语法登记表（公式、frontmatter、双链）。
+      // 编辑器与显示侧共用同一份自定义语法登记表（公式、高亮、frontmatter、双链）。
       markdown({ base: markdownLanguage, extensions: [...markdownExtensions], codeLanguages: languages }),
       syntaxHighlighting(classHighlighter),
       codeBlockPreview,
       codeBlockTheme,
-      markdownTablePreview,
+      createMarkdownTablePreview({
+        onOpenWikiLink: (target) => emit("open-link", target),
+        onOpenExternalLink: interactions.openExternal,
+      }),
       markdownTableTheme,
       markdownMathPreview,
+      markdownCalloutExtension(),
+      markdownBlocksExtension(),
+      markdownExternalLinks(interactions.openExternal),
+      inlineTagsExtension((tag) => emit("tag-click", tag)),
+      markdownFootnotesExtension(),
+      headingFoldExtension(),
+      richHtmlPasteExtension(),
       themeCompartment.of(markdownTheme(props.dark)),
       imageCompartment.of(images),
       cardAnchorPlugin((cardId) => emit("card-click", cardId)),
@@ -188,15 +273,25 @@ function createEditor(): void {
       markdownHorizontalRules,
       remeasureOnContentResize,
       noteSearchExtension(),
-      // 双链的解析状态与补全候选都由 props 提供，装饰层不依赖 store。
+      // 双链的解析状态由 props 提供，自动补全统一合并双链、#标签与行首 / 斜杠菜单。
       wikilinkExtension({ onOpen: (target) => emit("open-link", target), isResolved: isLinkResolved }),
-      wikilinkCompletion(() => props.linkTargets ?? []),
-      frontmatterExtension(),
+      autocompletion({
+        override: [
+          wikilinkCompletionSource(() => props.linkTargets ?? []),
+          tagCompletionSource(() => props.tags ?? []),
+          slashCompletionSource({ onPickImage: () => { void interactions.pickAndInsertImage(); } }),
+        ],
+        activateOnTyping: true,
+      }),
+      frontmatterExtension({ onTagClick: (tag) => emit("tag-click", tag) }),
       EditorView.updateListener.of((update) => {
         if (update.view !== view) return;
         readingMode.trackUpdate(update);
         if (update.viewportChanged || update.docChanged) {
           scheduleViewportReport(update.view);
+        }
+        if (update.selectionSet || update.docChanged) {
+          reportEditorMetrics(update.view);
         }
         if (update.docChanged && !syncingDocument) {
           emit("save-content", props.notePath, update.state.doc.toString());
@@ -209,6 +304,7 @@ function createEditor(): void {
   editorScroll.value = container.value?.querySelector<HTMLElement>(".cm-scroller") ?? null;
   if (saved?.state) { refreshConfiguration(); readingMode.refresh(); }
   tabCache.restoreScroll(view, saved);
+  reportEditorMetrics(view);
 }
 
 /** 判断选区是否发生在编辑器内部。 */
@@ -221,22 +317,72 @@ function selectionInsideEditor(): boolean {
   return container.value.contains(range.commonAncestorContainer);
 }
 
-/** 读取当前选区的文本与位置。 */
+/** 从选区所在行提取简洁上下文例句，去掉常见 Markdown 标记并限长。 */
+function extractExampleSentence(doc: string, from: number, to: number): string {
+  const lineStart = doc.lastIndexOf("\n", Math.max(0, from - 1)) + 1;
+  const lineEndIndex = doc.indexOf("\n", to);
+  const lineEnd = lineEndIndex === -1 ? doc.length : lineEndIndex;
+  return doc
+    .slice(lineStart, lineEnd)
+    .replace(/^[#>*\-\s]+/, "")
+    .replace(/[`*_~]/g, "")
+    .trim()
+    .slice(0, 240);
+}
+
+/** 读取当前选区的文本与位置；阅读模式下划选文字可唤起朗读或英文查词浮条。 */
 function captureSelection(): SelectionBar | null {
-  if (!view || reading.value || props.readOnly) return null;
+  if (!view) return null;
+  if (reading.value || props.readOnly) {
+    const domSelection = window.getSelection();
+    if (!domSelection || domSelection.isCollapsed || domSelection.rangeCount === 0) return null;
+    const rawText = domSelection.toString();
+    if (!rawText.trim()) return null;
+    const lookupWord = normalizeLookupCandidate(rawText);
+    const rect = domSelection.getRangeAt(0).getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return null;
+    const containerText = domSelection.anchorNode?.textContent?.trim().slice(0, 240) ?? "";
+    return {
+      selection: null,
+      rawText,
+      lookupWord,
+      example: lookupWord && containerText.length > lookupWord.length ? containerText : "",
+      x: Math.min(Math.max((rect.left + rect.right) / 2, 120), window.innerWidth - 120),
+      y: Math.max(rect.top - 12, 64),
+    };
+  }
   const { from, to, empty } = view.state.selection.main;
   if (empty) return null;
-  const source = captureCardSource(view.state.doc.toString(), from, to);
-  const rect = view.coordsAtPos(from);
+  const fullText = view.state.doc.toString();
+  const source = captureCardSource(fullText, from, to);
+  const rect = view.coordsAtPos(from) ?? view.coordsAtPos(to);
   if (!source.excerpt.trim() || !rect) return null;
+  const lookupWord = normalizeLookupCandidate(source.excerpt);
   return {
     selection: { notePath: props.notePath, source },
+    rawText: source.excerpt,
+    lookupWord,
+    example: lookupWord ? extractExampleSentence(fullText, from, to) : "",
     x: Math.min(Math.max((rect.left + rect.right) / 2, 120), window.innerWidth - 120),
     y: Math.max(rect.top - 12, 64),
   };
 }
 
-/** 鼠标抬起时检测划词，显示拆卡浮条。 */
+/** 从划词浮条直接触发 DeepSeek 朗读并收起浮条。 */
+function speakFromSelectionBar(): void {
+  const text = selectionBar.value?.rawText;
+  selectionBar.value = null;
+  if (text) interactions.speakText(text);
+}
+
+/** 键盘选词抬起（Shift+方向键 / Ctrl+A）也同步展示划词浮条。 */
+function handleSelectionKeyup(event: KeyboardEvent): void {
+  if (event.shiftKey || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) {
+    handleSelectionEnd();
+  }
+}
+
+/** 鼠标抬起时检测划词，显示拆卡或查词浮条。 */
 function handleSelectionEnd(): void {
   if (selectionInsideEditor()) {
     selectionBar.value = captureSelection();
@@ -247,11 +393,19 @@ function handleSelectionEnd(): void {
 
 /** 提交划词拆卡并清除选区。 */
 function createCardFromSelection(): void {
-  if (selectionBar.value) {
+  if (selectionBar.value?.selection) {
     emit("create-card", selectionBar.value.selection);
   }
   selectionBar.value = null;
   window.getSelection()?.removeAllRanges();
+}
+
+/** 打开划词查词浮窗，展示 ECDICT 释义与一键收入单词组。 */
+function openWordLookup(): void {
+  const bar = selectionBar.value;
+  if (!bar?.lookupWord) return;
+  wordLookup.value = { word: bar.lookupWord, example: bar.example, x: bar.x, y: bar.y };
+  selectionBar.value = null;
 }
 
 /** 全局事件：Esc 或点击空白处收起浮条。 */
@@ -286,6 +440,10 @@ watch(
     if (notePath !== previousNotePath) {
       editorError.value = "";
       selectionBar.value = null;
+      wordLookup.value = null;
+      interactions.closeContextMenu();
+      interactions.closeLightbox();
+      interactions.stopSpeech();
       tabCache.save(previousNotePath, view, readingMode.snapshot());
       if (props.tabs) tabCache.retain(props.tabs.map((tab) => tab.path));
       view.destroy();
@@ -315,6 +473,7 @@ watch(() => props.tabs?.map((tab) => tab.path), (paths) => { if (paths) tabCache
 onMounted(() => {
   createEditor();
   window.addEventListener("mouseup", handleSelectionEnd);
+  window.addEventListener("keyup", handleSelectionKeyup);
   window.addEventListener("mousedown", handleGlobalEvent);
   window.addEventListener("keydown", handleGlobalEvent);
 });
@@ -322,8 +481,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (viewportTimer !== null) { window.clearTimeout(viewportTimer); viewportTimer = null; }
   window.removeEventListener("mouseup", handleSelectionEnd);
+  window.removeEventListener("keyup", handleSelectionKeyup);
   window.removeEventListener("mousedown", handleGlobalEvent);
   window.removeEventListener("keydown", handleGlobalEvent);
+  interactions.stopSpeech();
   view?.destroy();
   view = null;
   tabCache.clear();
@@ -336,33 +497,99 @@ onBeforeUnmount(() => {
     <!-- 标签和操作共用一排，不重复保留空工具栏。 -->
     <NoteTabs v-if="tabs?.length" :tabs="tabs" :active-path="notePath" :busy="tabsBusy" @select="emit('select-tab', $event)" @close="emit('close-tab', $event)">
       <template #actions>
-        <NoteToolbar inline :note-path="notePath" :panel-open="panelOpen" :editor-error="editorError" :reading="reading" @toggle-reading="readingMode.toggle" @toggle-panel="emit('toggle-panel')" />
+        <NoteToolbar inline :note-path="notePath" :panel-open="panelOpen" :editor-error="editorError" :reading="reading" :source="source" source-enabled @toggle-reading="readingMode.toggle" @toggle-source="readingMode.toggleSource" @toggle-panel="emit('toggle-panel')" />
       </template>
     </NoteTabs>
-    <NoteToolbar v-else :note-path="notePath" :panel-open="panelOpen" :editor-error="editorError" :reading="reading" @toggle-reading="readingMode.toggle" @toggle-panel="emit('toggle-panel')" />
+    <NoteToolbar v-else :note-path="notePath" :panel-open="panelOpen" :editor-error="editorError" :reading="reading" :source="source" source-enabled @toggle-reading="readingMode.toggle" @toggle-source="readingMode.toggleSource" @toggle-panel="emit('toggle-panel')" />
 
     <!-- CodeMirror 编辑器：单一实例，行内即时渲染。三层盒子同尺寸，浮层与编辑器同壳即同坐标系。 -->
-    <div class="relative flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1" @contextmenu="interactions.openContextMenu">
     <div ref="container" class="min-h-0 min-w-0 flex-1" :id="tabs?.length ? 'note-editor-content' : undefined" :role="tabs?.length ? 'tabpanel' : undefined" :aria-labelledby="tabs?.length ? 'note-tab-' + encodeURIComponent(notePath) : undefined" />
 
     <VirtualScrollbar :target="editorScroll" />
     <!-- 宽表格、长代码行与图片会让编辑器横向溢出，横向同样用浮层表达，不留原生条。 -->
     <VirtualScrollbar :target="editorScroll" orientation="horizontal" />
+
+    <!-- DeepSeek 选中文本朗读控制胶囊：仅在合成或朗读期间显示，不打扰日常阅读。 -->
+    <div v-if="speechState.status !== 'idle'" class="speech-pill" aria-live="polite">
+      <LoaderCircle v-if="speechState.status === 'loading'" :size="13" class="animate-spin text-accent-strong" />
+      <Volume2 v-else :size="13" class="text-accent-strong" />
+      <span class="text-[11px] text-ink-2">
+        {{ speechState.status === 'loading' ? '正在合成语音…' : speechState.status === 'paused' ? '朗读已暂停' : 'DeepSeek 朗读中' }}
+        <template v-if="speechState.totalChunks > 1">（{{ speechState.currentIndex }}/{{ speechState.totalChunks }}）</template>
+      </span>
+      <button
+        v-if="speechState.status === 'playing' || speechState.status === 'paused'"
+        type="button"
+        class="icon-btn !h-6 !w-6"
+        :title="speechState.status === 'playing' ? '暂停朗读' : '继续朗读'"
+        :aria-label="speechState.status === 'playing' ? '暂停朗读' : '继续朗读'"
+        @click="interactions.toggleSpeechPause()"
+      >
+        <Pause v-if="speechState.status === 'playing'" :size="12" />
+        <Play v-else :size="12" />
+      </button>
+      <button
+        type="button"
+        class="icon-btn !h-6 !w-6"
+        title="停止朗读"
+        aria-label="停止朗读"
+        @click="interactions.stopSpeech()"
+      >
+        <Square :size="11" />
+      </button>
+    </div>
     </div>
 
-    <!-- 划词浮条 -->
+    <!-- 划词浮条：支持拆卡、DeepSeek 朗读与英文划词查词 -->
     <div
       v-if="selectionBar"
       class="selection-bar"
       :style="{ left: `${selectionBar.x}px`, top: `${selectionBar.y}px`, transform: 'translate(-50%, -100%)' }"
     >
-      <button type="button" class="ghost-btn !text-accent-strong" @click="createCardFromSelection">
+      <button v-if="selectionBar.selection" type="button" class="ghost-btn !text-accent-strong" @click="createCardFromSelection">
         <Sparkles :size="13" />拆成卡片
+      </button>
+      <button type="button" class="ghost-btn" title="调用 DeepSeek 朗读选中文字" @click="speakFromSelectionBar">
+        <Volume2 :size="13" />朗读
+      </button>
+      <button v-if="selectionBar.lookupWord" type="button" class="ghost-btn" @click="openWordLookup">
+        <BookOpen :size="13" />查词
       </button>
       <button type="button" class="icon-btn" title="关闭" @click="selectionBar = null">
         <X :size="13" />
       </button>
     </div>
+
+    <!-- 划词查词与一键收入单词组浮窗 -->
+    <WordLookupPopover
+      v-if="wordLookup"
+      :word="wordLookup.word"
+      :example="wordLookup.example"
+      :x="wordLookup.x"
+      :y="wordLookup.y"
+      :word-groups="wordGroups ?? []"
+      :default-folder="parentPath(notePath)"
+      @added="emit('word-collected', $event)"
+      @close="wordLookup = null"
+    />
+
+    <!-- 正文自定义右键菜单：覆盖 DeepSeek 朗读、剪贴板、格式与块插入。 -->
+    <EditorContextMenu
+      v-if="contextMenu"
+      :request="contextMenu"
+      @speak="interactions.speakText()"
+      @stop-speak="interactions.stopSpeech()"
+      @copy="void interactions.copySelection()"
+      @cut="void interactions.cutSelection()"
+      @paste="void interactions.pasteClipboard()"
+      @paste-plain="void interactions.pasteClipboard()"
+      @create-card="interactions.createCardFromMenu()"
+      @lookup-word="interactions.lookupFromMenu()"
+      @format="interactions.formatSelection($event)"
+      @insert="interactions.insertBlock($event)"
+      @close="interactions.closeContextMenu()"
+    />
 
     <!-- 图片右键菜单自带 Teleport，放在编辑器壳层内即可，不参与布局。 -->
     <ImageContextMenu
@@ -373,6 +600,13 @@ onBeforeUnmount(() => {
       @save="void saveImage()"
       @reveal="void revealImage()"
       @close="closeImageMenu"
+    />
+
+    <!-- 图片灯箱放大查看器 -->
+    <ImageLightbox
+      v-if="lightboxImage"
+      :image="lightboxImage"
+      @close="interactions.closeLightbox()"
     />
   </div>
 </template>

@@ -95,10 +95,16 @@ watch(() => props.notePath, () => {
   load(props.content);
 });
 
-/** 序列化整份文档并上抛：保存服务防抖写盘，后端写盘后物化卡片。 */
+/** 序列化整份文档并上抛：内容未实际变化时跳过空保存，避免 dirty 卡在「保存中…」。 */
 function touch(): void {
   if (readOnly.value) return;
-  lastSerialized = serializeWordGroup({ formatVersion: WORD_GROUP_FORMAT_VERSION, words: pages.value });
+  const serialized = serializeWordGroup({ formatVersion: WORD_GROUP_FORMAT_VERSION, words: pages.value });
+  if (serialized === props.content) {
+    lastSerialized = serialized;
+    dirty.value = false;
+    return;
+  }
+  lastSerialized = serialized;
   dirty.value = true;
   emit("save-content", props.notePath, lastSerialized);
 }

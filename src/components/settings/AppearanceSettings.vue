@@ -2,16 +2,23 @@
  外观设置：主题与正文字号。全部动作上抛，组件不自持业务。
 ---------------------------------------------------------------->
 <script setup lang="ts">
-import type { FontSizeId, ThemeId } from "../../domain/types";
+import type { EditorFontFamilyId, EditorLineWidthId, FontSizeId, ThemeId } from "../../domain/types";
 
-defineProps<{
+withDefaults(defineProps<{
   theme: ThemeId;
   fontSize: FontSizeId;
-}>();
+  editorLineWidth?: EditorLineWidthId;
+  editorFontFamily?: EditorFontFamilyId;
+}>(), {
+  editorLineWidth: "comfortable",
+  editorFontFamily: "serif",
+});
 
 const emit = defineEmits<{
   "update-theme": [theme: ThemeId];
   "update-font-size": [size: FontSizeId];
+  "update-editor-line-width": [width: EditorLineWidthId];
+  "update-editor-font-family": [family: EditorFontFamilyId];
 }>();
 
 /** 字号档位选项（紧凑/标准/舒适/大）。 */
@@ -41,7 +48,7 @@ const fontSizeOptions: Array<{ id: FontSizeId; label: string }> = [
   </section>
 
   <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">正文</p>
+    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">正文排版</p>
     <div class="setting-row">
       <div>
         <p class="text-[12px] font-medium">正文字号</p>
@@ -49,6 +56,26 @@ const fontSizeOptions: Array<{ id: FontSizeId; label: string }> = [
       </div>
       <select class="setting-select" :value="fontSize" @change="emit('update-font-size', ($event.target as HTMLSelectElement).value as FontSizeId)">
         <option v-for="option in fontSizeOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <div>
+        <p class="text-[12px] font-medium">阅读行宽</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">护眼窄栏减轻长文扫视疲劳，宽屏适合宽表格与长代码</p>
+      </div>
+      <select class="setting-select" aria-label="阅读行宽" :value="editorLineWidth" @change="emit('update-editor-line-width', ($event.target as HTMLSelectElement).value as EditorLineWidthId)">
+        <option value="comfortable">护眼窄栏</option>
+        <option value="wide">宽屏自适应</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <div>
+        <p class="text-[12px] font-medium">正文字体</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">衬线体适合纸感长文，无衬线更贴近现代屏幕与技术笔记</p>
+      </div>
+      <select class="setting-select" aria-label="正文字体" :value="editorFontFamily" @change="emit('update-editor-font-family', ($event.target as HTMLSelectElement).value as EditorFontFamilyId)">
+        <option value="serif">衬线体</option>
+        <option value="sans">无衬线</option>
       </select>
     </div>
   </section>

@@ -1,0 +1,295 @@
+/* ============================================================
+ * CodeMirror 编辑器：Markdown 行内/块级渲染样式、卡片锚点与朗读胶囊。
+ * ============================================================ */
+.qc-md-heading {
+  margin: 0.6em 0 0.2em;
+  font-weight: 700;
+  color: var(--qc-ink);
+}
+
+.qc-md-heading-1 {
+  font-size: 1.55em;
+}
+
+.qc-md-heading-2 {
+  font-size: 1.28em;
+}
+
+.qc-md-heading-3 {
+  font-size: 1.1em;
+}
+
+.qc-md-heading-4 {
+  font-size: 1.02em;
+}
+
+.qc-md-heading-5 {
+  font-size: 0.98em;
+}
+
+.qc-md-heading-6 {
+  font-size: 0.94em;
+  color: var(--qc-ink-2);
+}
+
+.qc-md-strong {
+  font-weight: 700;
+}
+
+.qc-md-em {
+  font-style: italic;
+}
+
+.qc-md-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--qc-code-bg);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.qc-md-link {
+  color: var(--qc-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--qc-accent) 40%, transparent);
+}
+
+.qc-md-quote {
+  color: var(--qc-ink-2);
+  font-style: italic;
+}
+
+.qc-md-strike {
+  text-decoration: line-through;
+}
+
+/* 荧光高亮 ==重点==：浅色暖黄、深色柔和琥珀，长时间复习不刺眼。 */
+.qc-md-highlight {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--qc-highlight-bg);
+  color: inherit;
+}
+
+/* 标题行级真实留白：修正行内 span margin 不生效问题。 */
+.cm-line.qc-md-heading-line-1 {
+  padding-top: 0.7em !important;
+  padding-bottom: 0.25em !important;
+}
+
+.cm-line.qc-md-heading-line-2 {
+  padding-top: 0.55em !important;
+  padding-bottom: 0.2em !important;
+}
+
+.cm-line.qc-md-heading-line-3 {
+  padding-top: 0.42em !important;
+  padding-bottom: 0.15em !important;
+}
+
+.cm-line.qc-md-heading-line-4,
+.cm-line.qc-md-heading-line-5,
+.cm-line.qc-md-heading-line-6 {
+  padding-top: 0.3em !important;
+  padding-bottom: 0.1em !important;
+}
+
+/* 引用块行级左竖线与嵌套缩进：即使 > 被隐藏也保留清晰引文边界。 */
+.cm-line.qc-md-quote-line {
+  border-left: 3px solid color-mix(in srgb, var(--qc-accent) 55%, var(--qc-hairline));
+  background: color-mix(in srgb, var(--qc-bg-side) 65%, transparent);
+  padding-left: 14px !important;
+}
+
+.cm-line.qc-md-quote-depth-2 {
+  margin-left: 12px;
+  border-left-color: var(--qc-accent);
+}
+
+.cm-line.qc-md-quote-depth-3 {
+  margin-left: 24px;
+  border-left-color: var(--qc-accent-strong);
+}
+
+/* 列表悬挂缩进：长列表自动换行时对齐首行正文而非退回第 0 列。 */
+.cm-line.qc-list-hang-line {
+  padding-left: var(--qc-list-indent, 2ch) !important;
+  text-indent: calc(var(--qc-list-indent, 2ch) * -1);
+}
+
+/* 无序列表圆点与任务复选框：任务框支持直接点击勾选，已完成行自动淡化。 */
+.qc-bullet {
+  color: var(--qc-ink-3);
+}
+
+.qc-task-box {
+  cursor: pointer;
+  user-select: none;
+  color: var(--qc-accent);
+}
+
+.qc-task-box.is-checked {
+  color: var(--qc-success);
+}
+
+.cm-line.qc-task-done {
+  color: var(--qc-ink-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--qc-ink-3) 65%, transparent);
+}
+
+.cm-line.qc-hidden-comment-line {
+  display: none;
+}
+
+/* 图片导入中的可见占位芯片。 */
+.qc-upload-chip {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 4px;
+  padding: 1px 8px;
+  border: 1px dashed var(--qc-accent);
+  border-radius: 999px;
+  background: var(--qc-accent-soft);
+  color: var(--qc-accent-strong);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.qc-rule {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  background: var(--qc-hairline);
+  vertical-align: middle;
+}
+
+/* 公式：行内公式留在正文流里，块级公式自带横向滚动防止撑宽整页。 */
+.qc-math {
+  padding: 0 2px;
+}
+
+.qc-math.is-display {
+  display: inline-block;
+  width: 100%;
+  margin: 12px 0;
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* 跨行 `$$` 围栏：装饰整行替换，按块级元素居中铺满，超宽公式自身横向滚动。 */
+.qc-math.is-block {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* 编辑块级公式时的实时下方预览面板。 */
+.qc-math-live-preview {
+  margin: 4px 0 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--qc-hairline);
+  border-radius: 6px;
+  background: var(--qc-bg-side);
+  text-align: center;
+  overflow-x: auto;
+}
+
+.qc-math-live-preview.is-error {
+  border-color: color-mix(in srgb, var(--qc-danger) 55%, var(--qc-hairline));
+  color: var(--qc-danger);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-align: left;
+}
+
+/* 跨区代码块高亮色表（与 CodeMirror 编辑器保持一致，供卡片与 Agent 代码块复用）。 */
+.tok-keyword,
+.tok-modifier {
+  color: var(--qc-accent);
+}
+
+.tok-string,
+.tok-string2 {
+  color: var(--qc-success);
+}
+
+.tok-number,
+.tok-bool,
+.tok-atom {
+  color: var(--qc-warning);
+}
+
+.tok-comment {
+  color: var(--qc-ink-3);
+  font-style: italic;
+}
+
+.tok-typeName,
+.tok-className {
+  color: var(--qc-accent-strong);
+}
+
+/* 选中文本 DeepSeek 朗读浮层胶囊。 */
+.speech-pill {
+  position: absolute;
+  right: 20px;
+  bottom: 16px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--qc-hairline);
+  background: var(--qc-bg-paper);
+  color: var(--qc-ink);
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgba(25, 25, 25, 0.14);
+  animation: pop-in 120ms ease-out both;
+}
+
+.qc-math .katex {
+  font-size: 1.05em;
+}
+
+.qc-md-marker {
+  color: var(--qc-ink-3);
+  opacity: 0.45;
+  font-weight: 400;
+}
+
+/* 卡片锚点：句段浅色标记 + 行内徽章。 */
+.qc-anchor-line {
+  background: var(--qc-marker);
+  border-radius: 3px;
+  padding: 1px 0;
+}
+
+.qc-anchor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--qc-hairline);
+  background: var(--qc-bg-paper);
+  color: var(--qc-accent-strong);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: baseline;
+}
+
+.qc-anchor-chip:hover {
+  border-color: var(--qc-accent);
+}

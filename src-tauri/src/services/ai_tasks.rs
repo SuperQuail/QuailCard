@@ -7,12 +7,15 @@ use zeroize::Zeroizing;
 use super::AppServices;
 use crate::{
     ai::{
-        build_evaluation_prompt, debug_stage, evaluation_tool, parse_evaluation_response,
-        MultiToolRequest, ToolCallBatch, ToolRequest,
+        build_evaluation_prompt, build_follow_up_feedback_prompt, build_follow_up_question_prompt,
+        debug_stage, evaluation_tool, follow_up_feedback_tool, follow_up_question_tool,
+        parse_evaluation_response, parse_follow_up_feedback, parse_follow_up_question,
+        validate_follow_up_input, MultiToolRequest, ToolCallBatch, ToolRequest,
     },
     error::CommandError,
     models::{
-        AiEvaluationResult, EvaluateAnswerInput, ProviderConfig, ReviewRating, SubmitReviewInput,
+        AiEvaluationResult, EvaluateAnswerInput, InterviewFollowUpInput, InterviewFollowUpResult,
+        ProviderConfig, ReviewRating, SubmitReviewInput,
     },
     storage::Storage,
 };
@@ -50,7 +53,6 @@ impl AppServices {
                     user_prompt: &user_prompt,
                     images: &[],
                     tool: &tool,
-                    max_tokens: 1_200,
                     timeout: Duration::from_secs(45),
                 },
             )
@@ -87,6 +89,59 @@ impl AppServices {
                 CommandError::new("DATABASE_DATA_INVALID", "AI 判定记录提交后不可读取")
             })?;
         restore_recorded_evaluation(storage, &input.card_id, &recorded).await
+    }
+
+    /// 模拟面试官二层追问或点评追问回答：纯内存对话，绝不写入或改写卡片排期与复习历史。
+    pub async fn interview_follow_up(
+        &self,
+        storage: &Storage,
+        input: InterviewFollowUpInput,
+    ) -> Result<InterviewFollowUpResult, CommandError> {
+        validate_follow_up_input(&input)?;
+        let context = storage.get_ai_evaluation_context(&input.card_id).await?;
+        let config = storage.get_active_provider_config().await?;
+        let trace_id = Uuid::now_v7().to_string();
+        if input.follow_up_answer.is_some() {
+            let (system_prompt, user_prompt) = build_follow_up_feedback_prompt(&context, &input);
+            let tool = follow_up_feedback_tool().definition();
+            let arguments = self
+                .call_configured_tool(
+                    storage,
+                    &config,
+                    ToolRequest {
+                        trace_id: &trace_id,
+                        turn: input.history.len() + 1,
+                        system_prompt: &system_prompt,
+                        user_prompt: &user_prompt,
+                        images: &[],
+                        tool: &tool,
+                        timeout: Duration::from_secs(45),
+                    },
+                )
+                .await?;
+            debug_stage(&trace_id, "interview.followup.feedback.done");
+            parse_follow_up_feedback(arguments)
+        } else {
+            let (system_prompt, user_prompt) = build_follow_up_question_prompt(&context, &input);
+            let tool = follow_up_question_tool().definition();
+            let arguments = self
+                .call_configured_tool(
+                    storage,
+                    &config,
+                    ToolRequest {
+                        trace_id: &trace_id,
+                        turn: input.history.len() + 1,
+                        system_prompt: &system_prompt,
+                        user_prompt: &user_prompt,
+                        images: &[],
+                        tool: &tool,
+                        timeout: Duration::from_secs(45),
+                    },
+                )
+                .await?;
+            debug_stage(&trace_id, "interview.followup.question.done");
+            parse_follow_up_question(arguments)
+        }
     }
 
     /// 按供应商认证类型选择 API Key 或 ChatGPT OAuth 工具调用。

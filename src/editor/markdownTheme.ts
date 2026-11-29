@@ -10,7 +10,7 @@ const baseTheme = EditorView.theme({
     color: "var(--qc-ink)",
   },
   ".cm-scroller": {
-    fontFamily: "var(--font-serif)",
+    fontFamily: "var(--editor-font-family, var(--font-serif))",
     fontSize: "var(--editor-font-size)",
     lineHeight: "var(--editor-line-height)",
     overflowY: "auto",
@@ -20,7 +20,7 @@ const baseTheme = EditorView.theme({
   },
   ".cm-content": {
     width: "100%",
-    maxWidth: "1280px",
+    maxWidth: "var(--editor-max-width, 780px)",
     minWidth: "0",
     boxSizing: "border-box",
     margin: "0 auto",
@@ -86,6 +86,7 @@ const markdownHighlight = HighlightStyle.define([
   { tag: t.link, class: "qc-md-link" },
   { tag: t.quote, class: "qc-md-quote" },
   { tag: t.strikethrough, class: "qc-md-strike" },
+  { tag: t.inserted, class: "qc-md-highlight" },
   { tag: t.processingInstruction, class: "qc-md-marker" },
 ]);
 

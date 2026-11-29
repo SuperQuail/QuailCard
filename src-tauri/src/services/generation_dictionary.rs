@@ -6,7 +6,7 @@ use crate::dictionary::DictionaryEntry;
 const MAX_RESULT_CHARS: usize = 6_000;
 
 /// 工具结果分别携带模型可见内容与首次有效查询的进展键。
-pub(super) struct LookupResult {
+pub(crate) struct LookupResult {
     pub content: String,
     pub found_words: Vec<String>,
 }
@@ -31,7 +31,7 @@ fn words_from_arguments(arguments: &Value) -> Option<Vec<&str>> {
 }
 
 /// 词典失败变为当前工具错误，截断明确列出未返回的词条。
-pub(super) async fn resolve_lookup_result(
+pub(crate) async fn resolve_lookup_result(
     dictionary: &dyn DictionaryLookup,
     arguments: &Value,
 ) -> LookupResult {

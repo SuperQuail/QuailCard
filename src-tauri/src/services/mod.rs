@@ -6,10 +6,11 @@ pub(crate) mod agent_tasks;
 pub(crate) mod agent_write_scope;
 mod ai_generation;
 mod ai_tasks;
-mod generation_dictionary;
+pub(crate) mod card_deck;
+pub(crate) mod generation_dictionary;
 mod generation_executor;
 pub(crate) mod generation_ports;
-mod generation_round;
+pub(crate) mod generation_round;
 mod generation_tasks;
 pub(crate) mod link_update;
 #[cfg(test)]
@@ -30,7 +31,9 @@ pub(crate) mod video_pipeline;
 pub(crate) mod video_ports;
 pub(crate) mod video_tasks;
 mod video_work;
+pub(crate) mod voice_asr;
 pub(crate) mod word_group;
+pub(crate) mod wordlist_import;
 
 use crate::{
     ai::ProviderGateway, error::CommandError, models::ProviderConfig, storage::Storage,

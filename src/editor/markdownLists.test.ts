@@ -63,4 +63,16 @@ describe("无序列表圆点", () => {
       expect([...view.dom.querySelectorAll(".qc-bullet")].map((element) => element.textContent)).toEqual(["•", "•"]);
     } finally { view.destroy(); }
   });
+
+  test("编辑态单击任务复选框直接切换勾选状态并给完成行挂样式", () => {
+    const doc = "正文\n\n- [ ] 待办事项";
+    const view = createView(doc, 0);
+    try {
+      const box = view.dom.querySelector(".qc-task-box") as HTMLElement;
+      expect(box.textContent).toBe("☐");
+      box.click();
+      expect(view.state.doc.toString()).toBe("正文\n\n- [x] 待办事项");
+      expect(view.dom.querySelector(".qc-task-done")).not.toBeNull();
+    } finally { view.destroy(); }
+  });
 });

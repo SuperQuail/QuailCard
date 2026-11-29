@@ -137,6 +137,8 @@ pub(crate) struct HistoryRecord {
     pub(crate) idempotency_key: String,
     /// AI 判定原文（无 schema 的自由 JSON），普通复习为 None。
     pub(crate) ai_evaluation: Option<serde_json::Value>,
+    /// 本次提交前的调度状态快照：支持无损撤回与 AI 判后协同改档；旧历史缺省为 None。
+    pub(crate) prev_state: Option<ReviewStateRecord>,
 }
 
 impl Default for HistoryRecord {
@@ -149,6 +151,7 @@ impl Default for HistoryRecord {
             reviewed_at: 0,
             idempotency_key: String::new(),
             ai_evaluation: None,
+            prev_state: None,
         }
     }
 }

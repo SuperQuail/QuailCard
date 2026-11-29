@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { LoaderCircle, Plus } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
-import { modelIssue, normalizeModels } from "../../domain/providerModels";
+import { lockedBaseUrlOf, modelIssue, normalizeModels } from "../../domain/providerModels";
 import { resolveError } from "../../utils/errorMessage";
 import { saveProvider, testProvider } from "../../services/stores/providerStore";
 import type { ProviderModel, ProviderSummary } from "../../domain/types";
@@ -36,6 +36,16 @@ const activeIndex = ref(0);
 const message = ref("");
 const busy = ref(false);
 
+/** 当前编辑供应商按所选协议锁定的官方 BaseURL（如内置 DeepSeek）。 */
+const lockedBaseUrl = computed(() => (props.editing ? lockedBaseUrlOf(props.editing.id, protocol.value) : null));
+
+/** 协议切换时，若当前供应商锁定官方地址，自动同步为对应协议的官方端点。 */
+watch(lockedBaseUrl, (locked) => {
+  if (locked) {
+    baseUrl.value = locked;
+  }
+});
+
 /** API 地址留空时会写入的默认端点；占位符必须显示真实默认值，不能写别的示例。 */
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
@@ -61,7 +71,7 @@ watch(
     }
     name.value = target.name;
     protocol.value = target.protocol;
-    baseUrl.value = target.baseUrl;
+    baseUrl.value = lockedBaseUrlOf(target.id, target.protocol) ?? target.baseUrl;
     supportsVision.value = target.supportsVision;
     models.value = target.models.length
       ? target.models.map((model) => ({ ...model }))
@@ -121,7 +131,7 @@ function formInput() {
     protocol: protocol.value,
     model: active?.id ?? "",
     models: normalized,
-    baseUrl: baseUrl.value.trim() || DEFAULT_BASE_URL,
+    baseUrl: lockedBaseUrl.value ?? (baseUrl.value.trim() || DEFAULT_BASE_URL),
     supportsVision: supportsVision.value,
     apiKey: apiKey.value.trim() || null,
   };
@@ -175,8 +185,15 @@ async function test(): Promise<void> {
     </label>
     <label class="flex flex-col gap-1 text-[11px] text-ink-2">
       API 地址
-      <input v-model="baseUrl" class="field-input" :placeholder="DEFAULT_BASE_URL" />
+      <input
+        v-model="baseUrl"
+        class="field-input disabled:cursor-not-allowed disabled:opacity-65"
+        :placeholder="DEFAULT_BASE_URL"
+        :readonly="Boolean(lockedBaseUrl)"
+        :disabled="Boolean(lockedBaseUrl)"
+      />
     </label>
+    <p v-if="lockedBaseUrl" class="-mt-2 text-[10px] text-ink-3">内置官方地址，不可修改</p>
     <label class="flex flex-col gap-1 text-[11px] text-ink-2">
       API 协议
       <select v-model="protocol" class="field-input">

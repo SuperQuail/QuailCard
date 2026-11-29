@@ -18,6 +18,8 @@ mod ai;
 mod architecture_tests;
 mod attachment_commands;
 mod card_commands;
+mod card_deck;
+mod card_deck_commands;
 mod card_generation;
 mod commands;
 mod commands_links;
@@ -25,6 +27,9 @@ mod dictionary;
 mod error;
 mod generation_commands;
 mod image_clipboard;
+mod mcp;
+mod mcp_bridge;
+mod mcp_commands;
 mod models;
 mod paths;
 mod scheduler;
@@ -38,6 +43,7 @@ mod video_bridge;
 mod video_commands;
 mod video_history;
 mod video_login_commands;
+mod voice_commands;
 mod word_group;
 mod word_group_commands;
 
@@ -72,10 +78,15 @@ pub fn run() {
             tauri::async_runtime::block_on(services.initialize(&storage))?;
             let dictionary = dictionary::Dictionary::connect(&resolve_dictionary_path(app)?)?;
             let speech = services::SpeechService::new(app_data_dir.join("speech"));
+            let mcp_server = mcp::McpServerHandle::new(
+                &app_data_dir,
+                std::sync::Arc::new(mcp_bridge::TauriMcpHost::new(app.handle().clone())),
+            )?;
             app.manage(storage);
             app.manage(services);
             app.manage(dictionary);
             app.manage(speech);
+            app.manage(mcp_server);
             app.manage(VaultState::new());
             app.manage(services::agent_tasks::AgentTasks::default());
             Ok(())
@@ -105,12 +116,14 @@ pub fn run() {
             attachment_commands::get_vault_config,
             attachment_commands::set_attachment_folder,
             attachment_commands::import_note_attachment,
+            attachment_commands::pick_and_import_note_image,
             attachment_commands::read_note_attachment,
             attachment_commands::copy_note_attachment_image,
             attachment_commands::save_note_attachment_as,
             attachment_commands::reveal_note_attachment,
             // Vault 与笔记
             commands::open_vault,
+            commands::close_vault,
             commands::get_vault_path,
             commands::get_recent_vaults,
             commands::sync_note_index,
@@ -120,8 +133,11 @@ pub fn run() {
             commands::write_note,
             commands::create_note_file,
             commands::create_folder,
-            // 单词组
+            // 单词组与独立卡组
             word_group_commands::create_word_group,
+            word_group_commands::import_word_list,
+            word_group_commands::append_word_group_entry,
+            card_deck_commands::create_card_deck,
             commands::rename_note_file,
             commands::delete_note_file,
             commands::rename_folder,
@@ -135,9 +151,19 @@ pub fn run() {
             card_commands::search,
             // 复习
             card_commands::get_review_queue,
+            card_commands::get_filtered_review_queue,
+            card_commands::get_study_dashboard,
             card_commands::check_dictation,
             card_commands::submit_review,
+            card_commands::undo_last_review,
+            card_commands::override_last_review_rating,
             card_commands::evaluate_answer,
+            // 语音模拟面试与追问
+            voice_commands::transcribe_voice,
+            voice_commands::synthesize_interview_speech,
+            voice_commands::synthesize_text_speech,
+            voice_commands::interview_follow_up,
+            voice_commands::set_voice_settings,
             // 生成
             card_commands::generate_cards,
             generation_commands::start_generation,
@@ -164,9 +190,14 @@ pub fn run() {
             // 供应商、保险库与系统
             commands::get_bootstrap_data,
             commands::set_font_size,
+            commands::set_editor_line_width,
+            commands::set_editor_font_family,
+            commands::open_external_url,
             commands::get_study_stats,
             commands::set_ai_grading_enabled,
+            commands::set_vocab_review_mode,
             commands::set_practice_settings,
+            commands::set_review_limits,
             commands::set_permanent_delete,
             commands::set_update_links_on_rename,
             commands::set_active_provider,
@@ -187,7 +218,20 @@ pub fn run() {
             commands::synthesize_speech,
             commands::get_data_locations,
             commands::reveal_data_folder,
+            // 本机 MCP 服务
+            mcp_commands::get_mcp_status,
+            mcp_commands::set_mcp_settings,
+            mcp_commands::start_mcp_server,
+            mcp_commands::stop_mcp_server,
+            mcp_commands::regenerate_mcp_token,
+            mcp_commands::copy_mcp_client_config,
         ])
-        .run(tauri::generate_context!())
-        .expect("QuailCard 启动失败");
+        .build(tauri::generate_context!())
+        .expect("QuailCard 启动失败")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let mcp = app_handle.state::<mcp::McpServerHandle>();
+                tauri::async_runtime::block_on(mcp.stop());
+            }
+        });
 }

@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { Search } from "@lucide/vue";
+import { BookOpenCheck, Search, Sparkles } from "@lucide/vue";
+import { extractDictionaryBadges, formatDictionaryMeaning, parseExchange } from "../../domain/dictionaryMeta";
 import { normalizePhonetic, WORD_ENTRY_LIMITS, type WordEntry } from "../../domain/wordGroup";
 import type { DictionaryEntry } from "../../domain/types";
 import { usePhoneticLookup } from "../../composables/usePhoneticLookup";
 
 /**
- * 单词组单页表单：单词 / 音标 / 释义 / 例句 + 音标自动查询。
+ * 单词组单页表单：单词 / 音标 / 释义 / 例句 + ECDICT 词典智能参考与一键填释义。
  *
  * 契约：组件不持有页面状态，每次编辑上抛完整页面对象，由编辑器统一序列化保存；
- * 音标只在为空时被自动填入，手填内容永远优先，"查询音标"按钮才允许覆盖。
- * 释义与例句铺满表单剩余高度：一页只有一个词，固定行数会在下方留出大片空白。
- * 页面完成度（草稿/已生成）由编辑器头部统一展示，表单内不重复提示。
+ * 自动查询只在音标为空时自动填入音标，绝不覆盖手填内容；释义通过显式按钮一键填入，
+ * 并展示柯林斯星级、牛津 3000、词频与词形变化等 ECDICT 丰富元数据。
  */
 const props = defineProps<{
   entry: WordEntry;
@@ -25,8 +25,10 @@ const emit = defineEmits<{ "update:entry": [entry: WordEntry] }>();
 const wordInput = ref<HTMLInputElement | null>(null);
 /** 中文输入法组合期间不触发查询；确认候选后由 compositionend 补一次。 */
 let composing = false;
-/** 只有显式点击「查询音标」才允许覆盖手填内容。 */
+/** 只有显式点击「查询音标」才允许覆盖手填音标。 */
 let forceFill = false;
+/** 标记用户是否在本页编辑过单词：防止浏览已有单词并点击左侧列表切页时，blur 触发多余查词导致参考条闪现。 */
+let wordEdited = false;
 
 const lookup = usePhoneticLookup({
   lookup: props.lookupWord,
@@ -34,22 +36,38 @@ const lookup = usePhoneticLookup({
     const override = forceFill;
     forceFill = false;
     const phonetic = normalizePhonetic(result?.phonetic ?? "");
-    if (!phonetic) return;
+    if (!phonetic || phonetic === props.entry.phonetic) return;
     // 自动查询只填空音标；显式按钮才会覆盖用户手填的值。
     if (!override && props.entry.phonetic.trim()) return;
     emit("update:entry", { ...props.entry, phonetic });
   },
 });
-const { status: lookupStatus } = lookup;
+const { status: lookupStatus, entry: dictEntry } = lookup;
+
+const dictMeaning = computed(() => formatDictionaryMeaning(dictEntry.value?.translation));
+const dictBadges = computed(() => extractDictionaryBadges(dictEntry.value));
+const dictExchanges = computed(() => parseExchange(dictEntry.value?.exchange));
+/** 词典查到释义或元数据时展示轻量的 ECDICT 参考条。 */
+const hasDictReference = computed(() => (
+  Boolean(dictEntry.value) && (Boolean(dictMeaning.value) || dictBadges.value.length > 0 || dictExchanges.value.length > 0)
+));
 
 /** 查询状态文案：失败与未收录都明确告知可手填，不弹错误。 */
 const lookupHint = computed(() => {
   if (lookupStatus.value === "loading") return "查询中…";
-  if (lookupStatus.value === "ready") return "已填入音标";
-  if (lookupStatus.value === "missing") return "词典未收录，可手填";
+  if (lookupStatus.value === "ready") return "已查到词典";
+  if (lookupStatus.value === "missing") return dictEntry.value ? "已查到词典（无音标）" : "词典未收录，可手填";
   if (lookupStatus.value === "error") return "查询失败，可手填";
   return "";
 });
+
+/** 一键将 ECDICT 词典释义填入本页释义字段（不超出长度上限）。 */
+function applyDictMeaning(): void {
+  if (props.readOnly || !dictMeaning.value) return;
+  const clamped = dictMeaning.value.slice(0, WORD_ENTRY_LIMITS.meaning);
+  if (clamped === props.entry.meaning) return;
+  emit("update:entry", { ...props.entry, meaning: clamped });
+}
 
 /** 整页上抛：保持对象形状固定，编辑器据此立即序列化。 */
 function patch(field: keyof WordEntry, event: Event): void {
@@ -64,6 +82,7 @@ function inputText(field: "meaning" | "example", event: Event): void {
 
 /** 单词输入：先发布内容，再按组合输入状态安排防抖查询。 */
 function inputWord(event: Event): void {
+  wordEdited = true;
   const value = (event.target as HTMLInputElement).value;
   emit("update:entry", { ...props.entry, word: value });
   lookup.input(value, composing || (event as InputEvent).isComposing);
@@ -87,9 +106,9 @@ function queryPhonetic(): void {
   void lookup.lookupNow(props.entry.word);
 }
 
-/** 失焦补查：单词已填、音标仍空且还没查到结果时补一次。 */
+/** 失焦补查：仅在本页编辑过新词且音标仍空时补一次，避免切页失焦触发闪烁查询。 */
 function onWordBlur(): void {
-  if (props.readOnly) return;
+  if (props.readOnly || !wordEdited) return;
   const word = props.entry.word.trim();
   if (!word || props.entry.phonetic.trim()) return;
   if (lookupStatus.value === "loading" || lookupStatus.value === "ready") return;
@@ -140,7 +159,7 @@ onBeforeUnmount(() => lookup.dispose());
         type="button"
         class="icon-btn shrink-0"
         aria-label="查询音标"
-        title="查询 ECDICT 并覆盖当前音标（单词框内回车同效）"
+        title="查询 ECDICT 词典（单词框内回车同效）"
         :disabled="readOnly || !entry.word.trim() || lookupStatus === 'loading'"
         @click="queryPhonetic"
       >
@@ -150,6 +169,38 @@ onBeforeUnmount(() => lookup.dispose());
       <div class="ml-auto flex shrink-0 items-center gap-1.5">
         <slot name="actions" />
       </div>
+    </div>
+
+    <!-- ECDICT 智能参考条：星级/牛津核心/词频、词形变化与一键填入释义 -->
+    <div
+      v-if="hasDictReference"
+      class="shrink-0 rounded-lg border border-hairline bg-bg-side/70 px-3.5 py-2.5 text-[12px]"
+      aria-label="ECDICT 词典参考"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="inline-flex items-center gap-1 text-[11px] font-medium text-ink-2">
+            <BookOpenCheck :size="13" class="text-accent-strong" />词典参考
+          </span>
+          <span
+            v-for="badge in dictBadges"
+            :key="badge"
+            class="rounded-full bg-bg-paper px-2 py-0.5 text-[10px] font-medium text-ink-2 ring-1 ring-hairline"
+          >{{ badge }}</span>
+        </div>
+        <button
+          v-if="dictMeaning && !readOnly"
+          type="button"
+          class="ghost-btn !h-6 !px-2 text-[11px] text-accent-strong"
+          @click="applyDictMeaning"
+        >
+          <Sparkles :size="12" />{{ entry.meaning.trim() ? "替换为词典释义" : "填入词典释义" }}
+        </button>
+      </div>
+      <p v-if="dictMeaning" class="mt-1.5 whitespace-pre-wrap text-[12px] leading-5 text-ink-2">{{ dictMeaning }}</p>
+      <p v-if="dictExchanges.length > 0" class="mt-1.5 text-[11px] leading-5 text-ink-3">
+        {{ dictExchanges.map((item) => `${item.label} ${item.value}`).join(" · ") }}
+      </p>
     </div>
 
     <!-- 宽窗口下释义与例句并排，避免右侧留出大片空白；窄窗口自动退回上下排列。 -->

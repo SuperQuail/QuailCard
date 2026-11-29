@@ -44,7 +44,8 @@ pub(crate) struct PipelineDeps<'a> {
     pub client: BiliClient,
     pub tools: VideoTools<'a>,
     pub notes: &'a dyn VideoNotes,
-    pub model: &'a dyn AgentModel,
+    /// 生成结构化笔记与视觉筛帧需要模型；仅取字幕转录（note=false）时可为空。
+    pub model: Option<&'a dyn AgentModel>,
     pub budget: &'a crate::services::video_budget::VideoBudget,
     pub model_label: String,
     /// 当前供应商是否接受图片输入；false 时不盲配未经核实的画面。
@@ -226,7 +227,10 @@ async fn run_inner(
             status.segments = transcript.segments.len() as u32;
         });
     };
-    let generated = generate_note(deps.model, &transcript, &meta, &progress, control).await?;
+    let model = deps.model.ok_or_else(|| {
+        CommandError::validation("生成结构化视频笔记需要先在设置中配置模型供应商")
+    })?;
+    let generated = generate_note(model, &transcript, &meta, &progress, control).await?;
     if cancel() {
         return Err(cancelled());
     }

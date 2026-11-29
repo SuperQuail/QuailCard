@@ -23,12 +23,16 @@ impl AgentFiles {
         // 锁键取净化后的规范路径：别名写法不能落到两把锁上。
         // 顺序契约：这里只取路径锁，绝不再取 SESSION_WRITE（见 agent_path_locks）。
         let key = crate::vaultfs::sanitize_agent_document(path)?;
-        // 单词组是结构化文件：非法 JSON 或越界字段一律在写盘前拒绝，
+        // 单词组与独立卡组均为结构化文件：非法 JSON 或越界字段一律在写盘前拒绝，
         // 否则 agent 会把坏文件留在知识库里，卡片也同步不出来。
-        if crate::vaultfs::documents::DocumentKind::of_path(&key)
-            == Some(crate::vaultfs::documents::DocumentKind::WordGroup)
-        {
-            crate::word_group::parse(content)?;
+        match crate::vaultfs::documents::DocumentKind::of_path(&key) {
+            Some(crate::vaultfs::documents::DocumentKind::WordGroup) => {
+                crate::word_group::parse(content)?;
+            }
+            Some(crate::vaultfs::documents::DocumentKind::CardDeck) => {
+                crate::card_deck::parse(content)?;
+            }
+            _ => {}
         }
         let lock = super::path_locks::lock(&key)?;
         let _guard = super::path_locks::enter(&lock);

@@ -23,6 +23,7 @@ pub(crate) mod agent;
 mod backlinks;
 #[cfg(test)]
 mod backlinks_tests;
+mod card_decks;
 mod card_detach;
 mod card_files;
 mod card_records;
@@ -42,6 +43,7 @@ mod notes_tests;
 mod providers;
 mod providers_file;
 mod review;
+mod review_filter;
 mod search;
 mod settings;
 mod vault_file;
@@ -105,7 +107,12 @@ impl Storage {
             &providers_path,
             &envelope::CorruptPolicy::BackupAndRegenerate,
         )? {
-            Some(loaded) => loaded,
+            Some(mut loaded) => {
+                if providers_file::ensure_builtin_providers(&mut loaded) {
+                    envelope::save_toml(&providers_path, &loaded)?;
+                }
+                loaded
+            }
             None => {
                 let seeded = providers_file::seed_providers_file();
                 envelope::save_toml(&providers_path, &seeded)?;

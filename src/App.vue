@@ -9,6 +9,7 @@ import NoteSidebar from "./components/side/NoteSidebar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import EditorPane from "./components/EditorPane.vue";
 import WordGroupEditor from "./components/wordGroup/WordGroupEditor.vue";
+import CardDeckEditor from "./components/cardDeck/CardDeckEditor.vue";
 import QuickCapture from "./components/QuickCapture.vue";
 import ReviewWorkspace from "./components/ReviewWorkspace.vue";
 import TypingWorkspace from "./components/typing/TypingWorkspace.vue";
@@ -33,19 +34,22 @@ import { useReviewSessionFlow } from "./composables/useReviewSessionFlow";
 import { useTypingSessionFlow } from "./composables/useTypingSessionFlow";
 import { useToast } from "./composables/useToast";
 import { countContentWords } from "./markdown/model";
-import { createNoteFile, createWordGroup, clearSelectedNote, initialize, leaveVault, openVault, rescanVault, selectNote } from "./services/appState";
+import { createCardDeck, createNoteFile, createWordGroup, clearSelectedNote, handleMcpVaultChanged, initialize, leaveVault, openVault, rescanVault, selectNote } from "./services/appState";
 import { activeCardId, activeNoteCards, reloadActiveCards } from "./services/stores/cardStore";
-import { activeNoteContent, activeNotePath, extraFolders, findNote, notes, renameNoteFile, renameFolder, createFolder, updateNoteDraft, notePersistence, noteOperationBusy, lastNotePathChange, savedAt } from "./services/stores/noteStore";
+import { activeNoteContent, activeNotePath, extraFolders, findNote, notes, refreshNotes, renameNoteFile, renameFolder, createFolder, updateNoteDraft, notePersistence, noteOperationBusy, lastNotePathChange, savedAt } from "./services/stores/noteStore";
 import { remapNotePath } from "./domain/notePaths";
-import { documentKindOf } from "./domain/documentKind";
+import { documentKindOf, isWordGroupPath } from "./domain/documentKind";
 import { linkTargetsOf } from "./domain/links";
+import { tagsOf } from "./domain/tags";
+import type { AppendWordGroupResult, McpClientConfigTarget, McpSettings, McpStatus, McpVaultChangedEvent, ReviewLimits, VoiceSettings } from "./domain/types";
 import { resolveError } from "./utils/errorMessage";
 import { activeProviderId, providers, setActiveProvider } from "./services/stores/providerStore";
 import { closeVideoWorkspace, openVideoWorkspace, videoState } from "./services/stores/videoStore";
-import { aiGradingEnabled, setAiGradingEnabled, studyStats } from "./services/stores/reviewStore";
-import { applyFontSize, applyTheme, fontSize, initialized, permanentDelete, setFontSize, setPermanentDelete, setUpdateLinksOnRename, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
+import { aiGradingEnabled, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
+import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setUpdateLinksOnRename, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
 import { attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
-import { revealDataFolder } from "./api/backend";
+import { applyMcpStatus, copyMcpClientConfig, mcpBusy, mcpSettings, mcpStatus, regenerateMcpToken, saveMcpSettings, startMcpServer, stopMcpServer } from "./services/stores/mcpStore";
+import { importWordList, isTauri, revealDataFolder } from "./api/backend";
 
 const { toastMessage, showToast } = useToast();
 
@@ -76,10 +80,34 @@ const folderList = computed(() => deriveFolderNames(notes.value, extraFolders.va
 const activeDocumentKind = computed(() => (activeNotePath.value ? documentKindOf(activeNotePath.value) : "markdown"));
 /** 双链候选：单词组不参与 [[双链]]，编辑器补全与侧栏解析都只拿 Markdown。 */
 const linkTargets = computed(() => linkTargetsOf(notes.value));
-/** 状态栏计数：Markdown 数字数；单词组数已物化卡片（N 词）。 */
-const wordCount = computed(() => (activeDocumentKind.value === "wordGroup" ? activeNoteCards.value.length : countContentWords(activeNoteContent.value)));
-/** 状态栏单位：单词组显示「词」，Markdown 保持「字」。 */
-const wordUnit = computed(() => (activeDocumentKind.value === "wordGroup" ? "词" : "字"));
+/** 当前 Vault 全部唯一标签，供编辑器输入 `#` 时自动补全。 */
+const allVaultTags = computed(() => {
+  const unique = new Set<string>();
+  for (const note of notes.value) {
+    for (const tag of tagsOf(note)) unique.add(tag);
+  }
+  return Array.from(unique).sort((a, b) => a.localeCompare(b, "zh-CN"));
+});
+/** 编辑器光标行列与选区字数，供底部状态栏实时展示。 */
+const editorMetrics = ref({ line: 0, col: 0, selectionCount: 0 });
+watch(() => [activeNotePath.value, activeDocumentKind.value], () => {
+  editorMetrics.value = { line: 0, col: 0, selectionCount: 0 };
+});
+/** 点击正文中的 #标签 或属性栏 chip：展开左侧栏并切换到对应标签筛选。 */
+function handleEditorTagClick(tag: string): void {
+  treeOpen.value = true;
+  focusTagFilter(tag);
+}
+/** 当前 Vault 内的全部单词组，供笔记划词查词时直接挑选收入目标。 */
+const wordGroupTargets = computed(() => (
+  notes.value
+    .filter((note) => isWordGroupPath(note.path))
+    .map((note) => ({ path: note.path, title: note.title }))
+));
+/** 状态栏计数：Markdown 数字数；单词组与独立卡组数已物化卡片。 */
+const wordCount = computed(() => (activeDocumentKind.value === "markdown" ? countContentWords(activeNoteContent.value) : activeNoteCards.value.length));
+/** 状态栏单位：单词组显示「词」，独立卡组显示「卡」，Markdown 保持「字」。 */
+const wordUnit = computed(() => (activeDocumentKind.value === "wordGroup" ? "词" : activeDocumentKind.value === "cardDeck" ? "卡" : "字"));
 
 const { cardEditor, cardSaving, reselectCardSource, openCardEditor, openCardEditorFromSelection, handleCardEditorSave, editCard, handleDeleteCard } = useCardEditorFlow({ showToast });
 
@@ -92,11 +120,11 @@ watch(lastNotePathChange, (change) => {
 }, { flush: "sync" });
 
 /**
- * 单词组保存后后端会物化卡片：savedAt 变化且当前是组时重载卡片列表。
- * 只读面板与状态栏「N 词」都依赖这份列表，刷新失败只提示不阻塞编辑。
+ * 单词组与独立卡组保存后后端会物化卡片：savedAt 变化且当前是结构化组时重载卡片列表。
+ * 只读面板与状态栏计数都依赖这份列表，刷新失败只提示不阻塞编辑。
  */
 watch(savedAt, () => {
-  if (activeDocumentKind.value !== "wordGroup" || !activeNotePath.value) return;
+  if ((activeDocumentKind.value !== "wordGroup" && activeDocumentKind.value !== "cardDeck") || !activeNotePath.value) return;
   void reloadActiveCards().catch((error) => { showToast(resolveError(error)); });
 });
 
@@ -110,7 +138,7 @@ const editorPane = ref<InstanceType<typeof EditorPane> | null>(null);
 const { aiSplit, providerConfigured, openAiSplit, closeAiSplit, startAiSplit, stopAiSplit, setAiSplitScope, setAiSplitCount, toggleAiDraft, removeAiDraft, handleAiSplitAdopt } = useAiSplitFlow({ showToast, getSelection: () => editorPane.value?.getSelection() ?? null });
 const agent = useAgentFlow({ showToast, selectNote, openSplit: openAiSplit });
 const agentState = agent.state;
-const { reviewSession, startReviewFromNote, startTodayReview } = useReviewSessionFlow({ showToast });
+const { reviewSession, startReviewFromNote, startTodayReview, startFilteredReview, openReviewLauncher } = useReviewSessionFlow({ showToast });
 const { typingSession, startTypingFromNote, startTypingAll } = useTypingSessionFlow({ showToast });
 
 /**
@@ -202,6 +230,110 @@ async function handleCreateWordGroup(folder: string, title: string): Promise<voi
   } catch (error) {
     showToast(resolveError(error));
   }
+}
+
+/** 新建独立卡组（.qdeck）：失败只提示原因，成功后自动选中打开。 */
+async function handleCreateCardDeck(folder: string, title: string): Promise<void> {
+  try {
+    await createCardDeck(folder, title);
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 保存每日复习上限偏好并给出确认提示。 */
+async function handleSaveReviewLimits(limits: ReviewLimits): Promise<void> {
+  try {
+    await setReviewLimits(limits);
+    showToast("每日复习上限已保存");
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 保存语音模拟面试偏好，失败时仅提示不阻断当前编辑。 */
+async function handleSaveVoiceSettings(settings: VoiceSettings): Promise<void> {
+  try {
+    await setVoiceSettings(settings);
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 保存本机 MCP 设置并在需要时平滑重启。 */
+async function handleSaveMcpSettings(settings: McpSettings): Promise<void> {
+  try {
+    await saveMcpSettings(settings);
+    showToast("MCP 设置已保存");
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 手动启动本机 MCP 服务。 */
+async function handleStartMcp(): Promise<void> {
+  try {
+    await startMcpServer();
+    showToast("本机 MCP 服务已启动");
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 手动停止本机 MCP 服务。 */
+async function handleStopMcp(): Promise<void> {
+  try {
+    await stopMcpServer();
+    showToast("本机 MCP 服务已停止");
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 重置本机 MCP Bearer Token。 */
+async function handleRegenerateMcpToken(): Promise<void> {
+  try {
+    await regenerateMcpToken();
+    showToast("已重新生成 MCP Bearer Token，请更新外部客户端配置");
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 通过后端直接把 MCP 客户端配置写入系统剪贴板。 */
+async function handleCopyMcpConfig(target: McpClientConfigTarget): Promise<void> {
+  try {
+    await copyMcpClientConfig(target);
+    const label = target === "claude_code" ? "Claude Code 命令" : target === "endpoint_only" ? "MCP 端点地址" : "MCP 客户端配置 JSON";
+    showToast(`已复制${label}到剪贴板`);
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 从外部 TXT/CSV/TSV 词表离线导入生成 .qword，并自动打开查看。 */
+async function handleImportWordList(folder: string): Promise<void> {
+  try {
+    const result = await importWordList(folder);
+    if (!result) return;
+    await refreshNotes();
+    await handleSelectNote(result.path);
+    const enriched = result.enrichedCount > 0 ? `，词典补全 ${result.enrichedCount} 个` : "";
+    const skipped = result.skippedDuplicates > 0 ? `，跳过重复 ${result.skippedDuplicates} 个` : "";
+    showToast(`已导入 ${result.importedCount} 个单词到「${result.title}」${enriched}${skipped}`);
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 笔记划词收词完成：刷新文件列表与卡片统计并给出即时提示。 */
+async function handleWordCollected(result: AppendWordGroupResult): Promise<void> {
+  try {
+    await refreshNotes();
+  } catch {
+    // 刷新列表失败不覆盖已收词的反馈。
+  }
+  showToast(result.duplicate ? `该单词已在「${result.title}」中` : `已加入单词组「${result.title}」`);
 }
 
 /** 从设置中打开最近 Vault：复用开库流程并收起设置层。 */
@@ -302,6 +434,8 @@ function preventNativeContextMenu(event: MouseEvent): void {
   event.preventDefault();
 }
 
+const mcpUnlisteners: Array<() => void> = [];
+
 onMounted(() => {
   applyTheme();
   applyFontSize();
@@ -309,12 +443,25 @@ onMounted(() => {
   window.addEventListener("keydown", handleGlobalKeydown);
   window.addEventListener("focus", handleWindowFocus);
   window.addEventListener("contextmenu", preventNativeContextMenu);
+  if (isTauri()) {
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      mcpUnlisteners.push(await listen<McpStatus>("mcp://status-changed", (event) => {
+        applyMcpStatus(event.payload);
+      }));
+      mcpUnlisteners.push(await listen<McpVaultChangedEvent>("mcp://vault-changed", (event) => {
+        void handleMcpVaultChanged(event.payload, showToast);
+      }));
+    }).catch(() => {});
+  }
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleGlobalKeydown);
   window.removeEventListener("focus", handleWindowFocus);
   window.removeEventListener("contextmenu", preventNativeContextMenu);
+  while (mcpUnlisteners.length > 0) {
+    mcpUnlisteners.pop()?.();
+  }
 });
 
 watch(() => theme.value, applyTheme);
@@ -366,6 +513,8 @@ watch(() => theme.value, applyTheme);
             @select-note="(path) => void handleSelectNote(path)"
             @note-created="(folder, title) => void createNoteFile(folder, title, '')"
             @word-group-created="(folder, title) => void handleCreateWordGroup(folder, title)"
+            @card-deck-created="(folder, title) => void handleCreateCardDeck(folder, title)"
+            @import-word-list="(folder) => void handleImportWordList(folder)"
             @folder-created="(path) => void createFolder(path)"
             @rename-note="(oldPath, newPath, done) => void handleRename(oldPath, newPath, done, renameNoteFile)"
             @delete-note="(path) => void handleDeleteSelection([{ kind: 'note', path }])"
@@ -398,8 +547,12 @@ watch(() => theme.value, applyTheme);
       <ReviewWorkspace
         v-if="reviewSession.id" v-show="reviewSession.open" :key="reviewSession.id"
         :title="reviewSession.title" :note-path="reviewSession.notePath" :include-all="reviewSession.includeAll"
+        :launcher="reviewSession.launcher" :filter="reviewSession.filter" :practice-only="reviewSession.practiceOnly"
+        :notes="notes" :folder-names="folderList"
         :suspended="!reviewSession.open || settingsOpen || paletteOpen || captureOpen || aiSplit.open || cardEditor.open || Boolean(agentState.change)"
         @close="reviewSession.open = false"
+        @start-filtered="startFilteredReview"
+        @open-launcher="openReviewLauncher"
       />
       <TypingWorkspace
         v-if="typingSession.id" v-show="typingSession.open" :key="typingSession.id"
@@ -412,6 +565,17 @@ watch(() => theme.value, applyTheme);
       <main v-if="!agentState.open && !reviewSession.open && !videoState.open && !typingSession.open" class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg-paper">
         <WordGroupEditor
           v-if="activeNote && activeDocumentKind === 'wordGroup'"
+          :note-path="activeNote.path"
+          :tabs="noteTabs" :tabs-busy="tabClosing || noteOperationBusy"
+          @select-tab="(path) => void handleSelectNote(path)" @close-tab="(path) => void closeNoteTab(path)"
+          :panel-open="panelOpen"
+          @toggle-panel="panelOpen = !panelOpen"
+          :content="activeNoteContent"
+          :read-only="noteOperationBusy"
+          @save-content="updateNoteDraft"
+        />
+        <CardDeckEditor
+          v-else-if="activeNote && activeDocumentKind === 'cardDeck'"
           :note-path="activeNote.path"
           :tabs="noteTabs" :tabs-busy="tabClosing || noteOperationBusy"
           @select-tab="(path) => void handleSelectNote(path)" @close-tab="(path) => void closeNoteTab(path)"
@@ -437,8 +601,13 @@ watch(() => theme.value, applyTheme);
           @create-card="openCardEditorFromSelection"
           @save-content="updateNoteDraft"
           :link-targets="linkTargets"
+          :tags="allVaultTags"
+          :word-groups="wordGroupTargets"
+          @word-collected="(result) => void handleWordCollected(result)"
           @viewport-change="viewportOffset = $event"
+          @editor-metrics="editorMetrics = $event"
           @open-link="(target) => void openLink(target)"
+          @tag-click="handleEditorTagClick"
           @toast="showToast"
         />
         <template v-else>
@@ -461,11 +630,12 @@ watch(() => theme.value, applyTheme);
           <NoteSidePanel
             v-if="activeNote"
             :cards="activeNoteCards"
-            :content="activeDocumentKind === 'wordGroup' ? '' : activeNoteContent"
+            :content="activeDocumentKind === 'markdown' ? activeNoteContent : ''"
             :active-card-id="activeCardId"
             :viewport-offset="viewportOffset"
             :backlinks="backlinks"
             :word-group="activeDocumentKind === 'wordGroup'"
+            :card-deck="activeDocumentKind === 'cardDeck'"
             @edit-card="editCard"
             @delete-card="(id) => void handleDeleteCard(id)"
             @add-card="openCardEditor(activeNoteCards[0]?.kind ?? 'qa')"
@@ -485,10 +655,16 @@ watch(() => theme.value, applyTheme);
       :vault-name="vaultName"
       :word-count="wordCount"
       :word-unit="wordUnit"
+      :selection-count="activeDocumentKind === 'markdown' ? editorMetrics.selectionCount : 0"
+      :cursor-line="activeDocumentKind === 'markdown' ? editorMetrics.line : 0"
+      :cursor-col="activeDocumentKind === 'markdown' ? editorMetrics.col : 0"
+      :show-reading-time="activeDocumentKind === 'markdown' && Boolean(activeNote)"
       :due-count="studyStats.dueCount"
       :note-title="activeNote?.title ?? ''"
       :dark="theme === 'dark'"
+      :mcp-status="mcpStatus"
       @toggle-theme="toggleTheme"
+      @open-mcp="settingsOpen = true"
     />
 
     <!-- 覆盖层 -->
@@ -514,12 +690,19 @@ watch(() => theme.value, applyTheme);
       v-if="settingsOpen"
       :theme="theme"
       :font-size="fontSize"
+      :editor-line-width="editorLineWidth"
+      :editor-font-family="editorFontFamily"
       :vault-path="vaultPath ?? ''"
       :recent-vaults="recentVaults"
       :providers="providers"
       :active-provider-id="activeProviderId"
       :vault-status="vaultStatus"
       :ai-grading-enabled="aiGradingEnabled"
+      :review-limits="reviewLimits"
+      :voice-settings="voiceSettings"
+      :mcp-settings="mcpSettings"
+      :mcp-status="mcpStatus"
+      :mcp-busy="mcpBusy"
       :permanent-delete="permanentDelete"
       :update-links-on-rename="updateLinksOnRename"
       :attachment-folder="vaultConfig.attachmentFolder"
@@ -529,11 +712,20 @@ watch(() => theme.value, applyTheme);
       @close="settingsOpen = false"
       @update-theme="theme = $event"
       @update-font-size="(size) => void setFontSize(size)"
+      @update-editor-line-width="(width) => void setEditorLineWidth(width)"
+      @update-editor-font-family="(family) => void setEditorFontFamily(family)"
       @change-vault="leaveVault"
       @open-recent-vault="(path) => void openRecentVault(path)"
       @set-active-provider="(id) => void setActiveProvider(id)"
       @set-vault-password="(password) => void setVaultPassword(password)"
       @update-ai-grading="(enabled) => void setAiGradingEnabled(enabled)"
+      @save-review-limits="(limits) => void handleSaveReviewLimits(limits)"
+      @save-voice-settings="(settings) => void handleSaveVoiceSettings(settings)"
+      @save-mcp-settings="(settings) => void handleSaveMcpSettings(settings)"
+      @start-mcp="() => void handleStartMcp()"
+      @stop-mcp="() => void handleStopMcp()"
+      @regenerate-mcp-token="() => void handleRegenerateMcpToken()"
+      @copy-mcp-config="(target) => void handleCopyMcpConfig(target)"
       @update-permanent-delete="(enabled) => void setPermanentDelete(enabled)"
       @update-links-on-rename="(enabled) => void setUpdateLinksOnRename(enabled)"
       @save-attachment-folder="(folder) => void setAttachmentFolder(folder)"

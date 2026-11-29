@@ -4,7 +4,7 @@ import SideTabs from "./SideTabs.vue";
 import TagPanel from "./TagPanel.vue";
 import type { NotePathChange } from "../../domain/notePaths";
 import type { NoteSummary } from "../../domain/types";
-import { leftSidebarTab } from "../../services/stores/uiStore";
+import { leftSidebarTab, requestedTagFilter } from "../../services/stores/uiStore";
 import type { DeleteTarget } from "../../composables/useNoteActions";
 import type { NoteMove } from "../../domain/notePaths";
 
@@ -27,6 +27,8 @@ const emit = defineEmits<{
   "select-note": [path: string];
   "note-created": [folder: string, title: string];
   "word-group-created": [folder: string, title: string];
+  "card-deck-created": [folder: string, title: string];
+  "import-word-list": [folder: string];
   "folder-created": [path: string];
   "rename-note": [oldPath: string, newPath: string, done: (error?: string) => void];
   "delete-note": [path: string];
@@ -65,6 +67,8 @@ function selectTab(id: string): void {
         @select-note="emit('select-note', $event)"
         @note-created="(folder, title) => emit('note-created', folder, title)"
         @word-group-created="(folder, title) => emit('word-group-created', folder, title)"
+        @card-deck-created="(folder, title) => emit('card-deck-created', folder, title)"
+        @import-word-list="emit('import-word-list', $event)"
         @folder-created="emit('folder-created', $event)"
         @rename-note="(oldPath, newPath, done) => emit('rename-note', oldPath, newPath, done)"
         @delete-note="emit('delete-note', $event)"
@@ -74,7 +78,13 @@ function selectTab(id: string): void {
         @move-entries="emit('move-entries', $event)"
         @open-review="emit('open-review')"
       />
-      <TagPanel v-else :notes="notes" @select-note="emit('select-note', $event)" />
+      <TagPanel
+        v-else
+        :notes="notes"
+        :requested-tag="requestedTagFilter"
+        @consumed-tag-request="requestedTagFilter = null"
+        @select-note="emit('select-note', $event)"
+      />
     </div>
   </div>
 </template>

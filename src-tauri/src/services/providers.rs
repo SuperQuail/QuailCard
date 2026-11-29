@@ -9,6 +9,7 @@ use crate::{
     error::CommandError,
     models::{
         ConnectionTestResult, ProviderConfig, ProviderInput, ProviderSummary,
+        DEEPSEEK_ANTHROPIC_ENDPOINT, DEEPSEEK_ENDPOINT, DEEPSEEK_PROVIDER_ID,
         OPENAI_SUBSCRIPTION_ENDPOINT, OPENAI_SUBSCRIPTION_PROVIDER_ID,
         OPENAI_SUBSCRIPTION_PROVIDER_TYPE,
     },
@@ -89,6 +90,9 @@ impl AppServices {
         storage: &Storage,
         provider_id: &str,
     ) -> Result<(), CommandError> {
+        if provider_id == DEEPSEEK_PROVIDER_ID {
+            return Err(CommandError::validation("内置 DeepSeek 供应商不可删除"));
+        }
         let _guard = self.vault.lock_operations().await;
         self.oauth.ensure_no_pending_attempt().await?;
         let current = storage.get_provider_config(provider_id).await?;
@@ -120,6 +124,14 @@ impl AppServices {
             None => None,
         };
         let supplied_key = take_new_api_key(&mut input)?;
+        if let Some(provider_id) = input.id.as_deref() {
+            validate_provider_subtype(
+                current.as_ref(),
+                provider_id,
+                &input,
+                supplied_key.as_deref(),
+            )?;
+        }
         ensure_safe_secret_reuse(current.as_ref(), &input, supplied_key.as_deref())?;
         let config = provider_config_from_input(&input, current.as_ref());
 
@@ -190,13 +202,26 @@ fn take_new_api_key(input: &mut ProviderInput) -> Result<Option<String>, Command
     Ok(api_key)
 }
 
-/// 限制内置订阅子类型只能使用 OAuth 和固定端点。
+/// 限制内置受保护供应商的协议与固定端点。
 fn validate_provider_subtype(
     current: Option<&ProviderConfig>,
     provider_id: &str,
     input: &ProviderInput,
     new_api_key: Option<&str>,
 ) -> Result<(), CommandError> {
+    if provider_id == DEEPSEEK_PROVIDER_ID {
+        let expected = if input.protocol == "Anthropic Messages" {
+            DEEPSEEK_ANTHROPIC_ENDPOINT
+        } else {
+            DEEPSEEK_ENDPOINT
+        };
+        if input.base_url.trim_end_matches('/') != expected {
+            return Err(CommandError::validation(
+                "内置 DeepSeek 供应商的 API 地址固定为官方端点，不可修改",
+            ));
+        }
+        return Ok(());
+    }
     let is_subscription = provider_id == OPENAI_SUBSCRIPTION_PROVIDER_ID
         || current.is_some_and(|config| config.provider_type == OPENAI_SUBSCRIPTION_PROVIDER_TYPE);
     if !is_subscription {
@@ -364,5 +389,49 @@ mod tests {
                 .expect("读取大凭据失败"),
             credential
         );
+    }
+
+    #[tokio::test]
+    /// 内置 DeepSeek 供应商默认存在、不可删除且不可修改 BaseURL。
+    async fn protects_builtin_deepseek_provider() {
+        let (storage, _config, _vault) = crate::storage::testutil::test_storage().await;
+        let services = AppServices::new().expect("创建应用服务失败");
+        services
+            .initialize(&storage)
+            .await
+            .expect("初始化保险库失败");
+
+        let ds = storage
+            .get_provider_config(DEEPSEEK_PROVIDER_ID)
+            .await
+            .unwrap()
+            .expect("默认应存在内置 DeepSeek 供应商");
+        assert_eq!(ds.base_url, DEEPSEEK_ENDPOINT);
+
+        let delete_err = services
+            .delete_provider(&storage, DEEPSEEK_PROVIDER_ID)
+            .await
+            .expect_err("内置 DeepSeek 不应被删除");
+        assert_eq!(delete_err.code, "VALIDATION_ERROR");
+
+        let mut bad_url = test_input("https://evil.example.com/v1");
+        bad_url.id = Some(DEEPSEEK_PROVIDER_ID.to_string());
+        let save_err = services
+            .save_provider(&storage, bad_url)
+            .await
+            .expect_err("内置 DeepSeek 不应允许修改 BaseURL");
+        assert_eq!(save_err.code, "VALIDATION_ERROR");
+
+        let mut valid = test_input(DEEPSEEK_ENDPOINT);
+        valid.id = Some(DEEPSEEK_PROVIDER_ID.to_string());
+        valid.name = "DeepSeek".to_string();
+        valid.model = "deepseek-v4-pro".to_string();
+        valid.api_key = Some("sk-deepseek-test".to_string());
+        let saved = services
+            .save_provider(&storage, valid)
+            .await
+            .expect("允许更新内置 DeepSeek 的密钥与模型");
+        assert_eq!(saved.base_url.trim_end_matches('/'), DEEPSEEK_ENDPOINT);
+        assert!(saved.has_api_key);
     }
 }

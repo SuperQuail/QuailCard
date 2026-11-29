@@ -7,7 +7,8 @@ use std::sync::RwLock;
 
 use super::{frontmatter, helpers, links, notes_summary_sort_key, Storage};
 use crate::{
-    error::CommandError, models::NoteSummary, vaultfs::documents::DocumentKind, word_group,
+    card_deck, error::CommandError, models::NoteSummary, vaultfs::documents::DocumentKind,
+    word_group,
 };
 
 /// 汇总一篇笔记的标签与别名。
@@ -54,13 +55,23 @@ fn build_entry(path: &str, content: &str, mtime: i64) -> NoteEntry {
         entry.content = content.to_string();
         return entry;
     }
-    let search_text = match word_group::parse(content) {
-        Ok(document) => word_group::search_text(&document),
-        Err(error) => {
-            // 损坏的单词组仍然列出（编辑器只读提示），只是搜索不到内容。
-            eprintln!("WORD_GROUP_INDEX_SKIP(detail): {error} path={path}");
-            String::new()
-        }
+    let search_text = match kind {
+        DocumentKind::WordGroup => match word_group::parse(content) {
+            Ok(document) => word_group::search_text(&document),
+            Err(error) => {
+                // 损坏的单词组仍然列出（编辑器只读提示），只是搜索不到内容。
+                eprintln!("WORD_GROUP_INDEX_SKIP(detail): {error} path={path}");
+                String::new()
+            }
+        },
+        DocumentKind::CardDeck => match card_deck::parse(content) {
+            Ok(document) => card_deck::search_text(&document),
+            Err(error) => {
+                eprintln!("CARD_DECK_INDEX_SKIP(detail): {error} path={path}");
+                String::new()
+            }
+        },
+        DocumentKind::Markdown => String::new(),
     };
     entry.search_text = Some(search_text);
     entry
@@ -162,6 +173,13 @@ impl NoteIndex {
             });
         }
     }
+
+    /// 清空全部内存索引条目（关闭 Vault 时调用）。
+    pub(crate) fn clear(&self) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.clear();
+        }
+    }
 }
 
 impl Storage {
@@ -173,12 +191,20 @@ impl Storage {
     ) -> Result<(), CommandError> {
         self.inner.cards.set_root(root)?;
         self.inner.notes.rebuild(files);
-        // 单词组以文件为事实来源：打开/重扫时补齐卡片，无变化不写盘。
+        // 单词组与独立卡组以文件为事实来源：打开/重扫时补齐卡片，无变化不写盘。
         self.reconcile_word_group_cards(files);
+        self.reconcile_card_deck_cards(files);
         Ok(())
     }
 
-    /// 重新扫描 Vault：以磁盘为准整体刷新卡片缓存、笔记索引与单词组卡片。
+    /// 关闭当前 Vault：清空卡片缓存与笔记内存索引，不触碰磁盘文件。
+    pub async fn close_vault(&self) -> Result<(), CommandError> {
+        self.inner.cards.clear_root()?;
+        self.inner.notes.clear();
+        Ok(())
+    }
+
+    /// 重新扫描 Vault：以磁盘为准整体刷新卡片缓存、笔记索引与派生卡片。
     pub async fn rescan_vault(
         &self,
         root: &std::path::Path,
@@ -187,6 +213,7 @@ impl Storage {
         self.inner.cards.set_root(root)?;
         self.inner.notes.rebuild(files);
         self.reconcile_word_group_cards(files);
+        self.reconcile_card_deck_cards(files);
         Ok(())
     }
 

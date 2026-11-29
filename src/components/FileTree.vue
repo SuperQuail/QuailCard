@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Brain, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Languages, Search, X } from "@lucide/vue";
+import { Brain, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Languages, Layers, Search, X } from "@lucide/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { parentPath, remapNotePath, type NoteMoveItem, type NotePathChange } from "../domain/notePaths";
-import { documentTitleOf, isWordGroupPath } from "../domain/documentKind";
+import { documentTitleOf, isCardDeckPath, isWordGroupPath } from "../domain/documentKind";
 import type { NoteSummary } from "../domain/types";
 import type { CreatingKind } from "./fileTree/useTreeEditing";
 import FileTreeMenu from "./fileTree/FileTreeMenu.vue";
@@ -28,6 +28,8 @@ const emit = defineEmits<{
   "select-note": [path: string];
   "note-created": [folder: string, title: string];
   "word-group-created": [folder: string, title: string];
+  "card-deck-created": [folder: string, title: string];
+  "import-word-list": [folder: string];
   "folder-created": [path: string];
   "rename-note": [oldPath: string, newPath: string, done: (error?: string) => void];
   "delete-note": [path: string];
@@ -158,10 +160,12 @@ function beginCreating(kind: CreatingKind, parent: string | null): void {
   closeMenu();
 }
 
-/** 行内新建输入框占位文案：三种入口各自的名称提示。 */
+/** 行内新建输入框占位文案：四种入口各自的名称提示。 */
 function createPlaceholder(kind: CreatingKind): string {
   if (kind === "folder") return "文件夹名称";
-  return kind === "wordGroup" ? "单词组名称" : "笔记名称";
+  if (kind === "wordGroup") return "单词组名称";
+  if (kind === "cardDeck") return "卡组名称";
+  return "笔记名称";
 }
 
 /** 进入重命名模式（同时关闭菜单）。 */
@@ -177,10 +181,12 @@ function beginRenaming(kind: "folder" | "note", key: string): void {
   closeMenu();
 }
 
-/** 提交新建：转换为对应 emit；单词组交给壳层建 .qword，不生成 .md。 */
+/** 提交新建：转换为对应 emit；单词组建 .qword、卡组建 .qdeck，不生成 .md。 */
 function submitCreate(kind: CreatingKind, parent: string | null, value: string): void {
   if (kind === "wordGroup") {
     emit("word-group-created", parent ?? "", value);
+  } else if (kind === "cardDeck") {
+    emit("card-deck-created", parent ?? "", value);
   } else if (kind === "folder") {
     emit("folder-created", parent ? `${parent}/${value}` : value);
   } else {
@@ -363,6 +369,7 @@ function handleTreeKeydown(event: KeyboardEvent): void {
           >
             <span v-if="!searchTerm" class="w-4 shrink-0" />
             <Languages v-if="isWordGroupPath(row.note.path)" :size="13" :stroke-width="1.6" class="shrink-0" aria-label="单词组" />
+            <Layers v-else-if="isCardDeckPath(row.note.path)" :size="13" :stroke-width="1.6" class="shrink-0" aria-label="独立卡组" />
             <FileText v-else :size="13" :stroke-width="1.6" class="shrink-0" />
             <span class="min-w-0 flex-1">
               <span class="block truncate">{{ row.note.title }}</span>
@@ -390,6 +397,8 @@ function handleTreeKeydown(event: KeyboardEvent): void {
       :context="context"
       @create-note="(parent) => beginCreating('note', parent ?? resolveActiveFolder())"
       @create-word-group="(parent) => beginCreating('wordGroup', parent ?? resolveActiveFolder())"
+      @create-card-deck="(parent) => beginCreating('cardDeck', parent ?? resolveActiveFolder())"
+      @import-word-list="(parent) => { closeMenu(); emit('import-word-list', parent ?? resolveActiveFolder() ?? ''); }"
       @create-folder="(parent) => beginCreating('folder', parent)"
       @rename="beginRenaming"
       @remove="removeEntry"

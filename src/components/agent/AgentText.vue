@@ -2,8 +2,9 @@
 import { computed, watch } from "vue";
 import { useTypingText } from "../../composables/useTypingText";
 import { listMarker, parseNoteBlocks } from "../../markdown/model";
-import type { NoteBlock } from "../../markdown/types";
+import type { HeadingLevel, NoteBlock } from "../../markdown/types";
 import { latinWords } from "../../domain/phonetic";
+import HighlightedCodeBlock from "../markdown/HighlightedCodeBlock.vue";
 import AgentMarkdownTable from "./AgentMarkdownTable.vue";
 import RichText from "./RichText.vue";
 const props = defineProps<{ text: string; animate?: boolean }>();
@@ -35,6 +36,18 @@ const fallbackWords = computed(() => {
   }
   return result;
 });
+/** 按标题级数区分字号层级，保持与主编辑器一致的视觉梯度。 */
+function headingLevelClass(level: HeadingLevel): string {
+  const scales: Record<HeadingLevel, string> = {
+    1: "text-[1.4em] font-bold text-ink",
+    2: "text-[1.22em] font-bold text-ink",
+    3: "text-[1.08em] font-semibold text-ink",
+    4: "text-[1.02em] font-semibold text-ink",
+    5: "text-[0.98em] font-semibold text-ink",
+    6: "text-[0.94em] font-semibold text-ink-2",
+  };
+  return scales[level];
+}
 /** 站内笔记跳转由 AgentText 统一发出；行内链接只负责报告点击目标。 */
 function openNote(path: string): void {
   emit("note", path);
@@ -65,11 +78,14 @@ watch(displayed, () => emit("progress"), { flush: "post" });
           <span class="min-w-0 flex-1"><RichText :text="item.text" :fallback-word="fallbackWords[index]" @link="openNote" /></span>
         </li>
       </ul>
-      <pre v-else-if="block.type === 'code'" class="max-w-full overflow-x-auto rounded-xl border border-hairline bg-code-bg p-4 text-[13px] leading-6">{{ block.text }}</pre>
+      <HighlightedCodeBlock v-else-if="block.type === 'code'" :code="block.text" :language="block.language" />
       <div
         v-else
         class="whitespace-pre-wrap"
-        :class="{ 'font-semibold text-ink': block.type === 'heading', 'border-l-2 border-accent pl-3': block.type === 'quote' }"
+        :class="[
+          block.type === 'heading' ? headingLevelClass(block.level) : '',
+          block.type === 'quote' ? 'border-l-2 border-accent pl-3 text-ink-2 italic' : '',
+        ]"
       >
         <RichText :text="block.text" :fallback-word="fallbackWords[index]" @link="openNote" />
       </div>

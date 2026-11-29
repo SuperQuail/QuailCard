@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     error::CommandError,
-    models::{AiEvaluationContext, ReviewProgress, StudyStats, SubmitReviewInput},
+    models::{
+        AiEvaluationContext, OverrideReviewRatingInput, ReviewProgress, StudyStats,
+        SubmitReviewInput, UndoReviewInput,
+    },
     scheduler::{self, ReviewState},
 };
 
@@ -60,23 +63,11 @@ impl Storage {
                 ));
             }
             let now = now_timestamp();
+            let prev_state = card.review.clone();
             let current = to_scheduler_state(&card.review);
             let progress = scheduler::calculate_next_state(&current, input.rating, now);
             let scheduled_due_at = card.review.due_at;
-            card.review = ReviewStateRecord {
-                due_at: progress.due_at,
-                interval_days: progress.interval_days,
-                repetitions: progress.repetitions,
-                lapses: progress.lapses,
-                total_reviews: progress.total_reviews,
-                last_result: Some(input.rating.as_str().to_string()),
-                version: progress.version,
-                stability: progress.stability,
-                difficulty: progress.difficulty,
-                last_review_at: Some(now),
-                scheduler_phase: progress.scheduler_phase.clone(),
-                learning_step: scheduler::next_learning_step(&current, input.rating),
-            };
+            card.review = build_review_state(&current, &progress, input.rating, now);
             card.updated_at = now;
             card.history.push(HistoryRecord {
                 id: Uuid::now_v7().to_string(),
@@ -85,6 +76,7 @@ impl Storage {
                 reviewed_at: now,
                 idempotency_key: input.idempotency_key.clone(),
                 ai_evaluation: evaluation_json.and_then(|json| serde_json::from_str(json).ok()),
+                prev_state: Some(prev_state),
             });
             progress
         };
@@ -93,6 +85,110 @@ impl Storage {
             .insert(input.idempotency_key.clone(), input.card_id.clone());
         let cards = state.notes.get(&note_path).cloned().unwrap_or_default();
         persist_cards(&root, &note_path, &cards)?;
+        Ok(progress)
+    }
+
+    /// 撤回卡片最近一次匹配幂等键的复习提交，恢复提交前调度快照并释放幂等键。
+    pub async fn undo_last_review(
+        &self,
+        input: UndoReviewInput,
+    ) -> Result<ReviewProgress, CommandError> {
+        validate_card_key(&input.card_id, &input.idempotency_key)?;
+        let mut state = lock_write(&self.inner.cards.state)?;
+        let root = require_root(&state)?;
+        let Some(note_path) = state.card_note.get(&input.card_id).cloned() else {
+            return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+        };
+        let restored = {
+            let Some(cards) = state.notes.get_mut(&note_path) else {
+                return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+            };
+            let Some(card) = cards.iter_mut().find(|card| card.id == input.card_id) else {
+                return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+            };
+            let matches_last = card
+                .history
+                .last()
+                .is_some_and(|record| record.idempotency_key == input.idempotency_key);
+            if !matches_last {
+                return Err(CommandError::new(
+                    "REVIEW_UNDO_UNAVAILABLE",
+                    "只能撤回最近一次复习记录",
+                ));
+            }
+            let Some(prev_state) = card
+                .history
+                .last()
+                .and_then(|record| record.prev_state.clone())
+            else {
+                return Err(CommandError::new(
+                    "REVIEW_UNDO_UNAVAILABLE",
+                    "该记录缺少撤回快照",
+                ));
+            };
+            card.history.pop();
+            card.review = prev_state;
+            card.updated_at = now_timestamp();
+            card.to_progress()
+        };
+        state.idempotency.remove(&input.idempotency_key);
+        let cards = state.notes.get(&note_path).cloned().unwrap_or_default();
+        persist_cards(&root, &note_path, &cards)?;
+        Ok(restored)
+    }
+
+    /// 调整卡片最近一次复习评分：按提交前快照重算调度，保留原幂等键与 AI 判定记录。
+    pub async fn override_last_review_rating(
+        &self,
+        input: OverrideReviewRatingInput,
+    ) -> Result<ReviewProgress, CommandError> {
+        validate_card_key(&input.card_id, &input.idempotency_key)?;
+        let mut state = lock_write(&self.inner.cards.state)?;
+        let root = require_root(&state)?;
+        let Some(note_path) = state.card_note.get(&input.card_id).cloned() else {
+            return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+        };
+        let (changed, progress) = {
+            let Some(cards) = state.notes.get_mut(&note_path) else {
+                return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+            };
+            let Some(card) = cards.iter_mut().find(|card| card.id == input.card_id) else {
+                return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
+            };
+            let Some(last) = card.history.last_mut() else {
+                return Err(CommandError::new(
+                    "REVIEW_UNDO_UNAVAILABLE",
+                    "没有可调整的复习记录",
+                ));
+            };
+            if last.idempotency_key != input.idempotency_key {
+                return Err(CommandError::new(
+                    "REVIEW_UNDO_UNAVAILABLE",
+                    "只能调整最近一次复习评分",
+                ));
+            }
+            if last.result == input.rating.as_str() {
+                (false, card.to_progress())
+            } else {
+                let Some(prev_state) = last.prev_state.as_ref() else {
+                    return Err(CommandError::new(
+                        "REVIEW_UNDO_UNAVAILABLE",
+                        "该记录缺少重算快照",
+                    ));
+                };
+                let base = to_scheduler_state(prev_state);
+                let reviewed_at = last.reviewed_at;
+                let progress = scheduler::calculate_next_state(&base, input.rating, reviewed_at);
+                last.result = input.rating.as_str().to_string();
+                card.review = build_review_state(&base, &progress, input.rating, reviewed_at);
+                card.updated_at = now_timestamp();
+                (true, progress)
+            }
+        };
+        if changed {
+            let cards = state.notes.get(&note_path).cloned().unwrap_or_default();
+            persist_cards(&root, &note_path, &cards)?;
+        }
         Ok(progress)
     }
 
@@ -247,11 +343,37 @@ fn to_scheduler_state(record: &ReviewStateRecord) -> ReviewState {
     }
 }
 
+/// 根据调度器计算结果构造待持久化的调度状态。
+fn build_review_state(
+    current: &ReviewState,
+    progress: &ReviewProgress,
+    rating: crate::models::ReviewRating,
+    reviewed_at: i64,
+) -> ReviewStateRecord {
+    ReviewStateRecord {
+        due_at: progress.due_at,
+        interval_days: progress.interval_days,
+        repetitions: progress.repetitions,
+        lapses: progress.lapses,
+        total_reviews: progress.total_reviews,
+        last_result: Some(rating.as_str().to_string()),
+        version: progress.version,
+        stability: progress.stability,
+        difficulty: progress.difficulty,
+        last_review_at: Some(reviewed_at),
+        scheduler_phase: progress.scheduler_phase.clone(),
+        learning_step: scheduler::next_learning_step(current, rating),
+    }
+}
+
 /// 校验评分输入中的幂等键和卡片标识。
 fn validate_review_input(input: &SubmitReviewInput) -> Result<(), CommandError> {
-    if input.card_id.trim().is_empty()
-        || input.idempotency_key.trim().is_empty()
-        || input.idempotency_key.len() > 200
+    validate_card_key(&input.card_id, &input.idempotency_key)
+}
+
+/// 校验卡片标识与幂等键非空且在允许长度内。
+fn validate_card_key(card_id: &str, idempotency_key: &str) -> Result<(), CommandError> {
+    if card_id.trim().is_empty() || idempotency_key.trim().is_empty() || idempotency_key.len() > 200
     {
         return Err(CommandError::validation("卡片 ID 和幂等键不能为空"));
     }
@@ -394,5 +516,81 @@ mod tests {
         let stats = storage.get_study_stats().await.expect("查询统计失败");
         assert_eq!(stats.weekly_completed_count, 1);
         assert!(stats.weekly_completion_rate.is_some());
+    }
+
+    #[tokio::test]
+    /// 撤回最近一次提交会恢复提交前调度快照、版本并释放幂等键，允许重新评分。
+    async fn undo_last_review_restores_state_and_releases_key() {
+        let (storage, _config, _vault) = testutil::test_storage().await;
+        let card = storage.save_card(test_card()).await.expect("保存卡片失败");
+        let submitted = storage
+            .submit_review(review_input(&card.id, 0, "undo-key"))
+            .await
+            .expect("首次提交失败");
+        assert_eq!(submitted.version, 1);
+        assert_eq!(submitted.total_reviews, 1);
+
+        let restored = storage
+            .undo_last_review(UndoReviewInput {
+                card_id: card.id.clone(),
+                idempotency_key: "undo-key".to_string(),
+            })
+            .await
+            .expect("撤回复习失败");
+        assert_eq!(restored.version, 0);
+        assert_eq!(restored.total_reviews, 0);
+        assert_eq!(restored.scheduler_phase, "new");
+
+        // 幂等键已释放，重新使用同键与恢复后的版本再次提交应成功。
+        let resubmitted = storage
+            .submit_review(SubmitReviewInput {
+                card_id: card.id.clone(),
+                rating: ReviewRating::Hard,
+                expected_version: restored.version,
+                idempotency_key: "undo-key".to_string(),
+            })
+            .await
+            .expect("撤回后重新提交失败");
+        assert_eq!(resubmitted.version, 1);
+        assert_eq!(resubmitted.total_reviews, 1);
+    }
+
+    #[tokio::test]
+    /// AI 判定后协同改档会按原快照重算调度，并完整保留原 AI 判定 JSON。
+    async fn override_last_review_rating_recomputes_and_keeps_evaluation() {
+        let (storage, _config, _vault) = testutil::test_storage().await;
+        let card = storage.save_card(test_card()).await.expect("保存卡片失败");
+        let evaluation = r#"{"isCorrect":false,"feedback":"漏了一个要点","missingPoints":["边界条件"],"suggestedAnswer":"答案","progress":null}"#;
+        let first = storage
+            .submit_review_with_evaluation(
+                SubmitReviewInput {
+                    card_id: card.id.clone(),
+                    rating: ReviewRating::Again,
+                    expected_version: 0,
+                    idempotency_key: "ai-override-key".to_string(),
+                },
+                Some(evaluation),
+            )
+            .await
+            .expect("提交 AI 判定失败");
+        assert_eq!(first.lapses, 1);
+
+        let adjusted = storage
+            .override_last_review_rating(OverrideReviewRatingInput {
+                card_id: card.id.clone(),
+                idempotency_key: "ai-override-key".to_string(),
+                rating: ReviewRating::Hard,
+            })
+            .await
+            .expect("调整评分失败");
+        assert_eq!(adjusted.lapses, 0);
+        assert_eq!(adjusted.version, 1);
+        assert_eq!(adjusted.interval_days, 1);
+
+        let recorded = storage
+            .get_recorded_ai_evaluation("ai-override-key", &card.id)
+            .await
+            .expect("读取 AI 判定失败");
+        assert!(recorded.is_some());
     }
 }

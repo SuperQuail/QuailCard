@@ -1,6 +1,7 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { MarkdownConfig, MarkdownParser } from "@lezer/markdown";
 import { frontmatterMarkdown } from "./frontmatter";
+import { highlightExtension } from "./highlight";
 import { mathExtension } from "./math";
 import { wikilinkMarkdown } from "./wikilink";
 
@@ -10,6 +11,7 @@ import { wikilinkMarkdown } from "./wikilink";
  */
 export const markdownExtensions: readonly MarkdownConfig[] = [
   mathExtension,
+  highlightExtension,
   frontmatterMarkdown,
   wikilinkMarkdown,
 ];
@@ -24,7 +26,7 @@ export const markdownParser: MarkdownParser = (markdownLanguage.parser as Markdo
   .configure([...markdownExtensions]);
 
 /** 编辑器语言与显示侧共用的扩展：新增语法时只在这里登记一次。 */
-export { frontmatterMarkdown, mathExtension, wikilinkMarkdown };
+export { frontmatterMarkdown, highlightExtension, mathExtension, wikilinkMarkdown };
 
 /** 语法树节点类型：随解析器推导，避免到处写 @lezer/common 的导入。 */
 export type MarkdownNode = ReturnType<typeof markdownParser.parse>["topNode"];

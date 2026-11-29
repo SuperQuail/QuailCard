@@ -9,16 +9,21 @@ pub(crate) const MARKDOWN_EXTENSION: &str = ".md";
 /// 单词组文件的规范扩展名（小写、含点）。
 pub(crate) const WORD_GROUP_EXTENSION: &str = ".qword";
 
+/// 独立卡组文件的规范扩展名（小写、含点）。
+pub(crate) const CARD_DECK_EXTENSION: &str = ".qdeck";
+
 /// Vault 中受支持的文档类型。
 ///
-/// 单词组是 JSON 文档，只物化为卡片；它没有 frontmatter、不参与双链，
-/// 因此需要与 Markdown 在索引、链接解析等处区分处理。
+/// 单词组（.qword）与独立卡组（.qdeck）均为结构化 JSON 文档，只物化为卡片；
+/// 它们没有 frontmatter、不参与双链，因此在索引、链接解析等处与 Markdown 区分处理。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentKind {
     /// Markdown 笔记：参与标签、双链与全文搜索。
     Markdown,
     /// 单词组：按页写词，保存时物化为听写卡。
     WordGroup,
+    /// 独立卡组：不依赖笔记，按页维护问答/填空卡片。
+    CardDeck,
 }
 
 impl DocumentKind {
@@ -33,6 +38,8 @@ impl DocumentKind {
         }
         if extension.eq_ignore_ascii_case("qword") {
             Some(Self::WordGroup)
+        } else if extension.eq_ignore_ascii_case("qdeck") {
+            Some(Self::CardDeck)
         } else if extension.eq_ignore_ascii_case("md") {
             Some(Self::Markdown)
         } else {
@@ -45,10 +52,11 @@ impl DocumentKind {
         match self {
             Self::Markdown => MARKDOWN_EXTENSION,
             Self::WordGroup => WORD_GROUP_EXTENSION,
+            Self::CardDeck => CARD_DECK_EXTENSION,
         }
     }
 
-    /// 是否为 Markdown 笔记；单词组不参与标签与双链。
+    /// 是否为 Markdown 笔记；单词组与卡组不参与标签与双链。
     pub(crate) fn is_markdown(self) -> bool {
         self == Self::Markdown
     }
@@ -67,7 +75,10 @@ pub(crate) fn strip_known_extension(name: &str) -> &str {
     if stem.is_empty() {
         return name;
     }
-    if extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("qword") {
+    if extension.eq_ignore_ascii_case("md")
+        || extension.eq_ignore_ascii_case("qword")
+        || extension.eq_ignore_ascii_case("qdeck")
+    {
         stem
     } else {
         name

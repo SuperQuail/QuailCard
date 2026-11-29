@@ -40,14 +40,50 @@ impl VaultState {
         if normalize_mime(&input.mime_type)? != actual_mime {
             return Err(CommandError::validation("图片类型与文件内容不匹配"));
         }
-        let stem = safe_file_stem(&input.file_name)?;
+        self.write_imported_image(&root, &note_relative, &input.file_name, actual_mime, &bytes)
+    }
+
+    /// 将已校验字节的图片导入 Vault 附件目录（供本机文件选择对话框直接调用）。
+    pub fn import_note_attachment_bytes(
+        &self,
+        note_path: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<ImportedAttachment, CommandError> {
+        let root = self.require_root()?;
+        let note_relative = sanitize_relative(note_path)?;
+        let note = root
+            .join(&note_relative)
+            .canonicalize()
+            .map_err(|_| CommandError::new("NOTE_NOT_FOUND", "笔记文件不存在"))?;
+        ensure_contained(&root, &note)?;
+        if !note.is_file() {
+            return Err(CommandError::new("NOTE_NOT_FOUND", "笔记文件不存在"));
+        }
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+            return Err(CommandError::validation("图片不能超过 10 MiB"));
+        }
+        let actual_mime = detect_image(bytes)?;
+        self.write_imported_image(&root, &note_relative, file_name, actual_mime, bytes)
+    }
+
+    /// 按检测出的真实 MIME 写入附件目录并返回笔记相对路径。
+    fn write_imported_image(
+        &self,
+        root: &Path,
+        note_relative: &Path,
+        file_name: &str,
+        actual_mime: &'static str,
+        bytes: &[u8],
+    ) -> Result<ImportedAttachment, CommandError> {
+        let stem = safe_file_stem(file_name)?;
         let extension = extension_for_mime(actual_mime);
         let folder = normalize_attachment_folder(&self.get_config()?.attachment_folder)?;
-        let directory = create_contained_directories(&root, &folder)?;
-        let file_name = format!("{stem}-{}.{}", Uuid::now_v7(), extension);
-        let target = directory.join(&file_name);
-        write_new_file(&target, &bytes, "保存图片附件失败")?;
-        let target_relative = Path::new(&folder).join(file_name);
+        let directory = create_contained_directories(root, &folder)?;
+        let unique_name = format!("{stem}-{}.{}", Uuid::now_v7(), extension);
+        let target = directory.join(&unique_name);
+        write_new_file(&target, bytes, "保存图片附件失败")?;
+        let target_relative = Path::new(&folder).join(unique_name);
         Ok(ImportedAttachment {
             markdown_path: relative_markdown_path(
                 note_relative.parent().unwrap_or_else(|| Path::new("")),
@@ -144,9 +180,11 @@ pub(super) fn detect_image(bytes: &[u8]) -> Result<&'static str, CommandError> {
         Ok("image/jpeg")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Ok("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Ok("image/gif")
     } else {
         Err(CommandError::validation(
-            "仅支持有效的 PNG、JPEG 或 WebP 图片",
+            "仅支持有效的 PNG、JPEG、WebP 或 GIF 图片",
         ))
     }
 }
@@ -157,7 +195,10 @@ fn normalize_mime(mime: &str) -> Result<&'static str, CommandError> {
         "image/png" => Ok("image/png"),
         "image/jpeg" | "image/jpg" => Ok("image/jpeg"),
         "image/webp" => Ok("image/webp"),
-        _ => Err(CommandError::validation("仅支持 PNG、JPEG 或 WebP 图片")),
+        "image/gif" => Ok("image/gif"),
+        _ => Err(CommandError::validation(
+            "仅支持 PNG、JPEG、WebP 或 GIF 图片",
+        )),
     }
 }
 
@@ -166,6 +207,7 @@ pub(super) fn extension_for_mime(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",
+        "image/gif" => "gif",
         _ => "webp",
     }
 }

@@ -13,18 +13,20 @@ use crate::{
     error::CommandError,
     models::{
         ProviderConfig, ProviderInput, ProviderModel, ProviderSummary, VaultEnvelope,
+        DEEPSEEK_ANTHROPIC_ENDPOINT, DEEPSEEK_ENDPOINT, DEEPSEEK_PROVIDER_ID,
         MAX_MODEL_OUTPUT_TOKENS, MAX_PROVIDER_MODELS, MIN_CONTEXT_WINDOW_TOKENS,
     },
 };
 
 impl Storage {
-    /// 查询全部供应商非敏感摘要，按创建时间与名称排序。
+    /// 查询全部供应商非敏感摘要：内置 DeepSeek 固定排首位，其余按创建时间与名称排序。
     pub async fn list_providers(&self) -> Result<Vec<ProviderSummary>, CommandError> {
         let file = self.inner.providers.lock().await;
         let mut records: Vec<&ProviderRecord> = file.providers.iter().collect();
         records.sort_by(|left, right| {
-            left.created_at
-                .cmp(&right.created_at)
+            (left.id != DEEPSEEK_PROVIDER_ID)
+                .cmp(&(right.id != DEEPSEEK_PROVIDER_ID))
+                .then_with(|| left.created_at.cmp(&right.created_at))
                 .then_with(|| left.name.cmp(&right.name))
         });
         Ok(records.into_iter().map(summary_of).collect())
@@ -86,6 +88,18 @@ impl Storage {
         vault_envelope: Option<&VaultEnvelope>,
     ) -> Result<ProviderSummary, CommandError> {
         validate_provider(input)?;
+        if provider_id == DEEPSEEK_PROVIDER_ID {
+            let expected = if input.protocol.trim() == "Anthropic Messages" {
+                DEEPSEEK_ANTHROPIC_ENDPOINT
+            } else {
+                DEEPSEEK_ENDPOINT
+            };
+            if input.base_url.trim().trim_end_matches('/') != expected {
+                return Err(CommandError::validation(
+                    "内置 DeepSeek 供应商的 API 地址固定为官方端点，不可修改",
+                ));
+            }
+        }
         validate_credential_metadata(secret_ref, auth_type, oauth_account_id)?;
         if let Some(envelope_value) = vault_envelope {
             self.save_vault_envelope(envelope_value).await?;
@@ -213,6 +227,9 @@ impl Storage {
         provider_id: &str,
         envelope_value: Option<&VaultEnvelope>,
     ) -> Result<(), CommandError> {
+        if provider_id == DEEPSEEK_PROVIDER_ID {
+            return Err(CommandError::validation("内置 DeepSeek 供应商不可删除"));
+        }
         if let Some(envelope_value) = envelope_value {
             self.save_vault_envelope(envelope_value).await?;
         }

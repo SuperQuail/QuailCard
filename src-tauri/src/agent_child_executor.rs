@@ -65,6 +65,7 @@ impl ChildExecutor for Executor {
                 app: app.clone(),
                 provider_id,
                 owner: format!("agent:{}", session.id),
+                require_provider_vision: true,
             };
             let cards = crate::agent_cards::CardsAdapter { app: app.clone() };
             let word_groups = crate::agent_word_groups::WordGroupsAdapter { app: app.clone() };
@@ -139,6 +140,7 @@ pub(crate) async fn execute_root(
         app: app.clone(),
         provider_id: input.provider_id.clone(),
         owner: format!("agent:{}", session.id),
+        require_provider_vision: true,
     };
     let cards = crate::agent_cards::CardsAdapter { app: app.clone() };
     let word_groups = crate::agent_word_groups::WordGroupsAdapter { app: app.clone() };

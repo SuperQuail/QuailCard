@@ -237,4 +237,30 @@ describe("打字背诵会话", () => {
       vi.useRealTimers();
     }
   });
+
+  test("本轮打错过的词会被收集，支持只重练错词并在调整设置时恢复完整词池", async () => {
+    const flow = session("note");
+    await flow.load();
+    flow.start();
+    // 第一个词（ephemeral）第一遍故意打错，第二遍完美；第二个词（contemplate）两遍全对。
+    for (const ch of "ephemexal") flow.typeKey(ch);
+    flow.finishWord();
+    for (const ch of "ephemeral") flow.typeKey(ch);
+    flow.finishWord();
+    for (const ch of "contemplate") flow.typeKey(ch);
+    flow.finishWord();
+    for (const ch of "contemplate") flow.typeKey(ch);
+    flow.finishWord();
+
+    expect(flow.phase.value).toBe("finished");
+    expect(flow.wrongWords.value.map((word) => word.word)).toEqual(["ephemeral"]);
+
+    flow.restartWrongWords();
+    expect(flow.phase.value).toBe("drill");
+    expect(flow.words.value.map((word) => word.word)).toEqual(["ephemeral"]);
+
+    flow.restoreFullPool();
+    expect(flow.phase.value).toBe("setup");
+    expect(flow.words.value).toHaveLength(2);
+  });
 });

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     error::CommandError,
-    vaultfs::documents::{MARKDOWN_EXTENSION, WORD_GROUP_EXTENSION},
+    vaultfs::documents::{CARD_DECK_EXTENSION, MARKDOWN_EXTENSION, WORD_GROUP_EXTENSION},
 };
 
 #[cfg(test)]
@@ -36,6 +36,9 @@ pub(crate) const CARDS_DIR_NAME: &str = ".quailcard";
 /// .quailcard/wordgroups/<去 .qword>.json（保留子目录），隔离区因此自动是
 /// .quailcard/.detached/wordgroups/...。
 pub(crate) const WORD_GROUPS_DIR_NAME: &str = "wordgroups";
+
+/// 独立卡组（.qdeck）卡片在 .quailcard 内的独立命名空间。
+pub(crate) const CARD_DECKS_DIR_NAME: &str = "decks";
 
 /// 卡片文件损坏时直接拒开，绝不自动重置（不可再生数据）。
 const CARDS_CORRUPT: CorruptPolicy = CorruptPolicy::Reject {
@@ -137,12 +140,15 @@ pub(super) fn derive_note_path(relative: &str) -> String {
     if let Some(rest) = trimmed.strip_prefix(&format!("{WORD_GROUPS_DIR_NAME}/")) {
         return format!("{rest}{WORD_GROUP_EXTENSION}");
     }
+    if let Some(rest) = trimmed.strip_prefix(&format!("{CARD_DECKS_DIR_NAME}/")) {
+        return format!("{rest}{CARD_DECK_EXTENSION}");
+    }
     format!("{trimmed}.md")
 }
 
 /// 计算笔记路径对应的镜像卡片文件相对路径。
 ///
-/// 单词组写入 wordgroups/ 命名空间，其余文档（Markdown）保持原来的镜像目录树。
+/// 单词组写入 wordgroups/、独立卡组写入 decks/，Markdown 保持原来的镜像目录树。
 pub(super) fn card_relative_path(note_path: &str) -> Result<PathBuf, CommandError> {
     let sanitized = crate::vaultfs::sanitize_relative(note_path)?;
     let name = sanitized.to_string_lossy().to_string();
@@ -152,6 +158,12 @@ pub(super) fn card_relative_path(note_path: &str) -> Result<PathBuf, CommandErro
         let stem = &name[..name.len() - WORD_GROUP_EXTENSION.len()];
         return Ok(Path::new(CARDS_DIR_NAME)
             .join(WORD_GROUPS_DIR_NAME)
+            .join(format!("{stem}.json")));
+    }
+    if lower.ends_with(CARD_DECK_EXTENSION) {
+        let stem = &name[..name.len() - CARD_DECK_EXTENSION.len()];
+        return Ok(Path::new(CARDS_DIR_NAME)
+            .join(CARD_DECKS_DIR_NAME)
             .join(format!("{stem}.json")));
     }
     let mut name = name;

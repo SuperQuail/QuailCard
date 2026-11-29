@@ -1,8 +1,16 @@
 import { syntaxTree } from "@codemirror/language";
-import { StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { readingMode, readingModeChanged } from "../editor/readingMode";
 import { FRONTMATTER } from "./frontmatter";
+
+/** 切换编辑态 frontmatter 折叠/展开状态的效果。 */
+const toggleFrontmatterFold = StateEffect.define<void>();
+
+/** frontmatter 视图可选回调：点击 tags chip 时联动左侧标签筛选。 */
+export interface FrontmatterViewOptions {
+  onTagClick?: (tag: string) => void;
+}
 
 /** frontmatter 的一行属性；无法识别成键值的行按原文放在 text 里。 */
 export interface FrontmatterEntry {
@@ -71,24 +79,40 @@ export function parseFrontmatterEntries(source: string): FrontmatterEntry[] {
   return entries;
 }
 
-/** 阅读态属性块：标签/别名用 chip，其余键值原样展示。 */
+/** 阅读态属性块与编辑态折叠属性块：标签/别名用 chip，tags 支持点击联动筛选。 */
 class FrontmatterWidget extends WidgetType {
-  constructor(private readonly source: string) {
+  constructor(
+    private readonly source: string,
+    private readonly collapsible: boolean,
+    private readonly onTagClick?: (tag: string) => void,
+  ) {
     super();
   }
 
   /** 内容不变就不重建 DOM，避免每次光标移动都重排整块。 */
   eq(other: FrontmatterWidget): boolean {
-    return other.source === this.source;
+    return other.source === this.source && other.collapsible === this.collapsible;
   }
 
   /** 全部用 textContent 构造，笔记里的 HTML/YAML 标签不会被执行。 */
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const section = document.createElement("section");
     section.className = "qc-frontmatter-props";
     const header = section.appendChild(document.createElement("div"));
     header.className = "qc-frontmatter-props-header";
-    header.textContent = "属性";
+    const title = header.appendChild(document.createElement("span"));
+    title.textContent = "属性";
+    if (this.collapsible) {
+      const expand = header.appendChild(document.createElement("button"));
+      expand.type = "button";
+      expand.className = "qc-frontmatter-toggle";
+      expand.textContent = "展开源码";
+      expand.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        view.dispatch({ effects: toggleFrontmatterFold.of(undefined) });
+      });
+    }
     const entries = parseFrontmatterEntries(this.source);
     if (entries.length === 0) {
       const empty = section.appendChild(document.createElement("div"));
@@ -104,10 +128,20 @@ class FrontmatterWidget extends WidgetType {
       key.textContent = entry.key || "—";
       const value = row.appendChild(document.createElement("span"));
       value.className = "qc-frontmatter-value";
+      const isTagKey = entry.key.toLowerCase() === "tags" || entry.key.toLowerCase() === "tag";
       if (entry.chips && entry.chips.length > 0) {
         for (const chip of entry.chips) {
-          const item = value.appendChild(document.createElement("span"));
-          item.className = "qc-frontmatter-chip";
+          const item = value.appendChild(document.createElement(isTagKey && this.onTagClick ? "button" : "span"));
+          if (item instanceof HTMLButtonElement) {
+            item.type = "button";
+            item.title = `筛选标签 #${chip}`;
+            item.addEventListener("click", (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              this.onTagClick?.(chip);
+            });
+          }
+          item.className = isTagKey && this.onTagClick ? "qc-frontmatter-chip is-clickable" : "qc-frontmatter-chip";
           item.textContent = chip;
         }
       } else {
@@ -123,16 +157,44 @@ class FrontmatterWidget extends WidgetType {
   }
 }
 
-/** 编辑态给 frontmatter 每行挂弱化样式；阅读态整块替换成属性块。 */
-function buildDecorations(state: EditorState): DecorationSet {
+/** 编辑态首行尾部的折叠小按钮：默认保持源码展开，点击后折叠成属性卡片。 */
+class FrontmatterFoldButtonWidget extends WidgetType {
+  eq(): boolean {
+    return true;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "qc-frontmatter-fold-btn";
+    button.textContent = "折叠属性";
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      view.dispatch({ effects: toggleFrontmatterFold.of(undefined) });
+    });
+    return button;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** 编辑态默认展开（保持弱化行样式），点击折叠或进入阅读态时整块替换成属性块。 */
+function buildDecorations(
+  state: EditorState,
+  foldedInEdit: boolean,
+  options: FrontmatterViewOptions,
+): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const reading = state.facet(readingMode);
   syntaxTree(state).iterate({
     enter(node) {
       if (node.name !== FRONTMATTER) return;
-      if (reading) {
+      if (reading || foldedInEdit) {
         ranges.push(Decoration.replace({
-          widget: new FrontmatterWidget(state.doc.sliceString(node.from, node.to)),
+          widget: new FrontmatterWidget(state.doc.sliceString(node.from, node.to), !reading, options.onTagClick),
           block: true,
         }).range(node.from, node.to));
         return false;
@@ -142,6 +204,9 @@ function buildDecorations(state: EditorState): DecorationSet {
       for (let number = first; number <= last; number++) {
         ranges.push(Decoration.line({ class: "qc-frontmatter-line" }).range(state.doc.line(number).from));
       }
+      ranges.push(
+        Decoration.widget({ widget: new FrontmatterFoldButtonWidget(), side: 1 }).range(state.doc.line(first).to),
+      );
       return false;
     },
   });
@@ -167,9 +232,34 @@ const frontmatterTheme = EditorView.theme({
     lineHeight: "1.7",
   },
   ".qc-frontmatter-props-header": {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: "4px",
     color: "var(--qc-ink-3)",
     letterSpacing: "0.08em",
+  },
+  ".qc-frontmatter-toggle, .qc-frontmatter-fold-btn": {
+    marginLeft: "8px",
+    padding: "0 6px",
+    border: "none",
+    borderRadius: "4px",
+    backgroundColor: "transparent",
+    color: "var(--qc-ink-3)",
+    fontFamily: "var(--font-ui)",
+    fontSize: "11px",
+    cursor: "pointer",
+  },
+  ".qc-frontmatter-toggle:hover, .qc-frontmatter-fold-btn:hover": {
+    backgroundColor: "var(--qc-bg-hover)",
+    color: "var(--qc-ink)",
+  },
+  ".qc-frontmatter-chip.is-clickable": {
+    cursor: "pointer",
+  },
+  ".qc-frontmatter-chip.is-clickable:hover": {
+    borderColor: "var(--qc-accent)",
+    color: "var(--qc-accent-strong)",
   },
   ".qc-frontmatter-prop": {
     display: "flex",
@@ -201,24 +291,29 @@ const frontmatterTheme = EditorView.theme({
   },
 });
 
-/**
- * 阅读态的整块替换属于块级装饰，只能由 StateField 提供（ViewPlugin 不允许块装饰）；
- * 编辑态的行样式与它放在同一个字段里，保证两种模式切换时原子替换。
- */
-const frontmatterDecorations = StateField.define<DecorationSet>({
-  create: buildDecorations,
-  /** 文档、阅读模式或后台解析变化后重新判断折叠范围。 */
-  update(value, transaction) {
-    return transaction.docChanged
-      || readingModeChanged(transaction.startState, transaction.state)
-      || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
-      ? buildDecorations(transaction.state)
-      : value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
-
-/** frontmatter 视图扩展：编辑态弱化显示原文，阅读态折叠成"属性"块。 */
-export function frontmatterExtension(): Extension {
-  return [frontmatterDecorations, frontmatterTheme];
+/** frontmatter 视图扩展：编辑态支持按需折叠，阅读态自动折叠成属性块并支持点击标签筛选。 */
+export function frontmatterExtension(options: FrontmatterViewOptions = {}): Extension {
+  const foldedField = StateField.define<boolean>({
+    create: () => false,
+    update(value, transaction) {
+      for (const effect of transaction.effects) {
+        if (effect.is(toggleFrontmatterFold)) return !value;
+      }
+      return value;
+    },
+  });
+  const decorationsField = StateField.define<DecorationSet>({
+    create: (state) => buildDecorations(state, false, options),
+    update(value, transaction) {
+      const toggled = transaction.effects.some((effect) => effect.is(toggleFrontmatterFold));
+      return toggled
+        || transaction.docChanged
+        || readingModeChanged(transaction.startState, transaction.state)
+        || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
+        ? buildDecorations(transaction.state, transaction.state.field(foldedField), options)
+        : value;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+  return [foldedField, decorationsField, frontmatterTheme];
 }

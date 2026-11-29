@@ -6,7 +6,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{envelope, Storage};
-use crate::{error::CommandError, models::PracticeSettings, paths, video::models::VideoSettings};
+use crate::{
+    error::CommandError,
+    models::{McpSettings, PracticeSettings, ReviewLimits, VoiceSettings},
+    paths,
+    video::models::VideoSettings,
+};
 
 /// 设置文件名，位于应用配置目录。
 pub(crate) const FILE_NAME: &str = "settings.toml";
@@ -15,6 +20,17 @@ pub(crate) const FILE_NAME: &str = "settings.toml";
 const SUPPORTED_FONT_SIZES: [&str; 4] = ["compact", "standard", "comfortable", "large"];
 /// 界面字号缺失或损坏时的默认档位。
 const DEFAULT_FONT_SIZE: &str = "comfortable";
+/// 编辑器行宽支持的两种合法档位：护眼窄栏（comfortable）或宽屏（wide）。
+const SUPPORTED_LINE_WIDTHS: [&str; 2] = ["comfortable", "wide"];
+/// 编辑器行宽默认档位：护眼舒适行宽。
+const DEFAULT_LINE_WIDTH: &str = "comfortable";
+/// 编辑器正文字体支持的两种合法档位：衬线（serif）或无衬线（sans）。
+const SUPPORTED_FONT_FAMILIES: [&str; 2] = ["serif", "sans"];
+/// 编辑器正文字体默认档位：沿用既有衬线排版。
+const DEFAULT_FONT_FAMILY: &str = "serif";
+/// 单词卡默认复习模式：dictation（听写拼写）或 recognition（看英想中认词）。
+const SUPPORTED_VOCAB_REVIEW_MODES: [&str; 2] = ["dictation", "recognition"];
+const DEFAULT_VOCAB_REVIEW_MODE: &str = "dictation";
 /// 历史打开 Vault 的最大记录数量。
 const MAX_RECENT_VAULTS: usize = 10;
 
@@ -35,6 +51,12 @@ pub(crate) struct SettingsFile {
     pub(crate) agent: crate::agent_execution_settings::AgentExecutionSettings,
     /// 打字背诵偏好。
     pub(crate) practice: PracticeSettings,
+    /// 每日复习上限偏好。
+    pub(crate) review: ReviewLimits,
+    /// 语音识别与模拟面试设置。
+    pub(crate) voice: VoiceSettings,
+    /// 本机 MCP 服务配置。
+    pub(crate) mcp: McpSettings,
 }
 
 impl Default for SettingsFile {
@@ -48,26 +70,38 @@ impl Default for SettingsFile {
             video: VideoSettings::default(),
             agent: crate::agent_execution_settings::AgentExecutionSettings::default(),
             practice: PracticeSettings::default(),
+            review: ReviewLimits::default(),
+            voice: VoiceSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }
 
-/// 界面小节：字号与 AI 评分开关。
+/// 界面小节：字号、排版偏好、AI 评分开关与单词复习模式。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct UiSettings {
     /// 界面字号档位。
     pub(crate) font_size: String,
+    /// 编辑器行宽档位：comfortable / wide。
+    pub(crate) editor_line_width: String,
+    /// 编辑器正文字体：serif / sans。
+    pub(crate) editor_font_family: String,
     /// 问答卡是否启用 AI 判分。
     pub(crate) ai_grading_enabled: bool,
+    /// 单词卡默认复习模式：dictation / recognition。
+    pub(crate) vocab_review_mode: String,
 }
 
 impl Default for UiSettings {
-    /// 缺省使用舒适字号、关闭 AI 判分。
+    /// 缺省使用舒适字号、护眼行宽、衬线字体、关闭 AI 判分、单词默认走听写模式。
     fn default() -> Self {
         Self {
             font_size: DEFAULT_FONT_SIZE.to_string(),
+            editor_line_width: DEFAULT_LINE_WIDTH.to_string(),
+            editor_font_family: DEFAULT_FONT_FAMILY.to_string(),
             ai_grading_enabled: false,
+            vocab_review_mode: DEFAULT_VOCAB_REVIEW_MODE.to_string(),
         }
     }
 }
@@ -130,6 +164,60 @@ impl Storage {
         self.persist_settings(&settings)
     }
 
+    /// 读取持久化的编辑器行宽档位，非法值安全回退护眼窄栏。
+    pub async fn get_editor_line_width(&self) -> String {
+        let stored = self
+            .inner
+            .settings
+            .lock()
+            .await
+            .ui
+            .editor_line_width
+            .clone();
+        if SUPPORTED_LINE_WIDTHS.contains(&stored.as_str()) {
+            stored
+        } else {
+            DEFAULT_LINE_WIDTH.to_string()
+        }
+    }
+
+    /// 校验并持久化编辑器行宽档位。
+    pub async fn set_editor_line_width(&self, width: &str) -> Result<(), CommandError> {
+        if !SUPPORTED_LINE_WIDTHS.contains(&width) {
+            return Err(CommandError::validation("不支持的编辑器行宽档位"));
+        }
+        let mut settings = self.inner.settings.lock().await;
+        settings.ui.editor_line_width = width.to_string();
+        self.persist_settings(&settings)
+    }
+
+    /// 读取持久化的编辑器正文字体档位，非法值安全回退衬线体。
+    pub async fn get_editor_font_family(&self) -> String {
+        let stored = self
+            .inner
+            .settings
+            .lock()
+            .await
+            .ui
+            .editor_font_family
+            .clone();
+        if SUPPORTED_FONT_FAMILIES.contains(&stored.as_str()) {
+            stored
+        } else {
+            DEFAULT_FONT_FAMILY.to_string()
+        }
+    }
+
+    /// 校验并持久化编辑器正文字体档位。
+    pub async fn set_editor_font_family(&self, family: &str) -> Result<(), CommandError> {
+        if !SUPPORTED_FONT_FAMILIES.contains(&family) {
+            return Err(CommandError::validation("不支持的正文字体档位"));
+        }
+        let mut settings = self.inner.settings.lock().await;
+        settings.ui.editor_font_family = family.to_string();
+        self.persist_settings(&settings)
+    }
+
     /// 读取"使用问答时启用 AI 评分"设置，默认关闭。
     pub async fn get_ai_grading_enabled(&self) -> Result<bool, CommandError> {
         Ok(self.inner.settings.lock().await.ui.ai_grading_enabled)
@@ -139,6 +227,33 @@ impl Storage {
     pub async fn set_ai_grading_enabled(&self, enabled: bool) -> Result<(), CommandError> {
         let mut settings = self.inner.settings.lock().await;
         settings.ui.ai_grading_enabled = enabled;
+        self.persist_settings(&settings)
+    }
+
+    /// 读取单词卡默认复习模式，缺失或非法时回退听写模式。
+    pub async fn get_vocab_review_mode(&self) -> String {
+        let stored = self
+            .inner
+            .settings
+            .lock()
+            .await
+            .ui
+            .vocab_review_mode
+            .clone();
+        if SUPPORTED_VOCAB_REVIEW_MODES.contains(&stored.as_str()) {
+            stored
+        } else {
+            DEFAULT_VOCAB_REVIEW_MODE.to_string()
+        }
+    }
+
+    /// 校验并持久化单词卡复习模式，非法值拒绝写入。
+    pub async fn set_vocab_review_mode(&self, mode: &str) -> Result<(), CommandError> {
+        if !SUPPORTED_VOCAB_REVIEW_MODES.contains(&mode) {
+            return Err(CommandError::validation("不支持的单词复习模式"));
+        }
+        let mut settings = self.inner.settings.lock().await;
+        settings.ui.vocab_review_mode = mode.to_string();
         self.persist_settings(&settings)
     }
 
@@ -158,6 +273,63 @@ impl Storage {
         let mut current = self.inner.settings.lock().await;
         let mut next = current.clone();
         next.practice = settings.clone();
+        self.persist_settings(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// 读取每日复习上限设置（越界值自动钳制）。
+    pub async fn get_review_limits(&self) -> ReviewLimits {
+        self.inner.settings.lock().await.review.clamped()
+    }
+
+    /// 校验并持久化每日复习上限设置。
+    pub async fn set_review_limits(&self, limits: &ReviewLimits) -> Result<(), CommandError> {
+        if !limits.is_valid() {
+            return Err(CommandError::validation("每日上限超出允许范围（0-9999）"));
+        }
+        let mut current = self.inner.settings.lock().await;
+        let mut next = current.clone();
+        next.review = limits.clone();
+        self.persist_settings(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// 读取语音识别与模拟面试设置（异常值自动归一化回默认引擎）。
+    pub async fn get_voice_settings(&self) -> VoiceSettings {
+        self.inner.settings.lock().await.voice.normalized()
+    }
+
+    /// 校验并持久化语音识别与模拟面试设置。
+    pub async fn set_voice_settings(&self, voice: &VoiceSettings) -> Result<(), CommandError> {
+        if !voice.is_valid() {
+            return Err(CommandError::validation("语音识别设置无效"));
+        }
+        let normalized = voice.normalized();
+        let mut current = self.inner.settings.lock().await;
+        let mut next = current.clone();
+        next.voice = normalized;
+        self.persist_settings(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// 读取本机 MCP 服务设置（异常端口自动归一化回默认端口）。
+    pub async fn get_mcp_settings(&self) -> McpSettings {
+        self.inner.settings.lock().await.mcp.normalized()
+    }
+
+    /// 校验并持久化本机 MCP 服务设置；非法端口拒绝写入且不改变既有值。
+    pub async fn set_mcp_settings(&self, mcp: &McpSettings) -> Result<(), CommandError> {
+        if !mcp.is_valid() {
+            return Err(CommandError::validation(
+                "MCP 端口必须在 1024 到 65535 之间",
+            ));
+        }
+        let mut current = self.inner.settings.lock().await;
+        let mut next = current.clone();
+        next.mcp = mcp.clone();
         self.persist_settings(&next)?;
         *current = next;
         Ok(())
@@ -409,5 +581,87 @@ mod tests {
             storage.get_recent_vaults().await.unwrap(),
             vec![r"C:\vault".to_string()]
         );
+    }
+
+    #[tokio::test]
+    /// 语音模拟面试设置持久化且拒绝非法引擎值。
+    async fn persists_and_validates_voice_settings() {
+        let (storage, config, _vault) = testutil::test_storage().await;
+        assert_eq!(storage.get_voice_settings().await, VoiceSettings::default());
+
+        let invalid = VoiceSettings {
+            asr_engine: "unknown".into(),
+            ..VoiceSettings::default()
+        };
+        assert_eq!(
+            storage.set_voice_settings(&invalid).await.unwrap_err().code,
+            "VALIDATION_ERROR"
+        );
+
+        let custom = VoiceSettings {
+            asr_engine: "local_whisper".into(),
+            asr_provider_id: Some("deepseek".into()),
+            auto_submit_after_voice: true,
+            tts_enabled: true,
+        };
+        storage.set_voice_settings(&custom).await.unwrap();
+        let reopened = Storage::open(config.path()).unwrap();
+        assert_eq!(reopened.get_voice_settings().await, custom);
+    }
+
+    #[tokio::test]
+    /// MCP 设置持久化且拒绝特权端口。
+    async fn persists_and_validates_mcp_settings() {
+        let (storage, config, _vault) = testutil::test_storage().await;
+        assert_eq!(storage.get_mcp_settings().await, McpSettings::default());
+
+        let invalid = McpSettings {
+            port: 80,
+            ..McpSettings::default()
+        };
+        assert_eq!(
+            storage.set_mcp_settings(&invalid).await.unwrap_err().code,
+            "VALIDATION_ERROR"
+        );
+
+        let custom = McpSettings {
+            auto_start: false,
+            port: 28123,
+            require_auth: false,
+        };
+        storage.set_mcp_settings(&custom).await.unwrap();
+        let reopened = Storage::open(config.path()).unwrap();
+        assert_eq!(reopened.get_mcp_settings().await, custom);
+    }
+
+    #[tokio::test]
+    /// 编辑器行宽与字体档位持久化且拒绝非法值。
+    async fn persists_and_validates_editor_typography() {
+        let (storage, config, _vault) = testutil::test_storage().await;
+        assert_eq!(storage.get_editor_line_width().await, "comfortable");
+        assert_eq!(storage.get_editor_font_family().await, "serif");
+
+        assert_eq!(
+            storage
+                .set_editor_line_width("ultra")
+                .await
+                .unwrap_err()
+                .code,
+            "VALIDATION_ERROR"
+        );
+        assert_eq!(
+            storage
+                .set_editor_font_family("comic")
+                .await
+                .unwrap_err()
+                .code,
+            "VALIDATION_ERROR"
+        );
+
+        storage.set_editor_line_width("wide").await.unwrap();
+        storage.set_editor_font_family("sans").await.unwrap();
+        let reopened = Storage::open(config.path()).unwrap();
+        assert_eq!(reopened.get_editor_line_width().await, "wide");
+        assert_eq!(reopened.get_editor_font_family().await, "sans");
     }
 }

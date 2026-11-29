@@ -35,6 +35,45 @@ pub fn import_note_attachment(
     vault.import_note_attachment(input)
 }
 
+/// 弹出系统文件选择对话框导入图片附件；用户取消返回 None。
+///
+/// 路径仅由本机系统对话框产生，前端只提交笔记相对路径，不接触本地绝对路径。
+#[tauri::command]
+pub async fn pick_and_import_note_image(
+    app: tauri::AppHandle,
+    vault: State<'_, VaultState>,
+    note_path: String,
+) -> Result<Option<ImportedAttachment>, CommandError> {
+    let app_handle = app.clone();
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        app_handle
+            .dialog()
+            .file()
+            .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|error| {
+        eprintln!("PICK_IMAGE_TASK_ERROR(detail): {error}");
+        CommandError::new("FILE_ERROR", "选择图片失败")
+    })?;
+    let Some(file_path) = chosen else {
+        return Ok(None);
+    };
+    let source = file_path.into_path().map_err(|error| {
+        eprintln!("PICK_IMAGE_PATH_ERROR(detail): {error}");
+        CommandError::validation("所选图片路径无效")
+    })?;
+    let bytes = read_attachment_bytes(&source)?;
+    let file_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "image.png".to_string());
+    let imported = vault.import_note_attachment_bytes(&note_path, &file_name, &bytes)?;
+    Ok(Some(imported))
+}
+
 /// 读取并验证笔记引用的 Vault 内图片。
 #[tauri::command]
 pub fn read_note_attachment(

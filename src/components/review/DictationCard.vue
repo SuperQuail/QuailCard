@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { Check, Volume2, X } from "@lucide/vue";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { Check, Lightbulb, Volume2, X } from "@lucide/vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { buildWordHint, maskWordInExample } from "../../domain/dictationHint";
 import { checkDictation, synthesizeSpeech } from "../../services/stores/reviewStore";
 import { resolveError } from "../../utils/errorMessage";
 import type { ReviewCard } from "../../domain/types";
 import RatingRow from "./RatingRow.vue";
 
 /**
- * 单词听写卡：后端权威判定拼写，支持朗读（后端合成回退浏览器 TTS）。
- * 本地状态（作答、判定结果、揭示）随卡片 :key 重建自动重置。
+ * 单词听写卡：后端权威判定拼写，支持例句挖空防同义词撞车、Tab 渐进提示与朗读。
+ * 本地状态（作答、判定结果、提示级别、揭示）随卡片 :key 重建自动重置。
  */
 const props = defineProps<{
   card: ReviewCard;
@@ -26,6 +27,18 @@ const correct = ref<boolean | null>(null);
 const expected = ref("");
 const revealed = ref(false);
 const speaking = ref(false);
+const hintLevel = ref(0);
+
+const exampleSegments = computed(() => maskWordInExample(props.card.example, props.card.back, props.card.aliases));
+/** 只有例句真正命中并挖空目标词时，才在揭示前展示挖空例句，防止不规则变形意外泄题。 */
+const hasMaskedExample = computed(() => exampleSegments.value.some((seg) => seg.masked));
+const hintText = computed(() => buildWordHint(props.card.back, hintLevel.value));
+
+/** 展开下一级字母提示。 */
+function showNextHint(): void {
+  if (revealed.value) return;
+  hintLevel.value += 1;
+}
 
 /** 提交听写答案（后端权威判定）。 */
 async function check(): Promise<void> {
@@ -78,9 +91,14 @@ async function speak(): Promise<void> {
   window.speechSynthesis.speak(utterance);
 }
 
-/** 听写卡键盘：空格提交/揭示，1/2/3 自评；输入框内不拦截。 */
+/** 听写卡键盘：未揭示时 Tab 展开提示，空格提交/揭示，揭示后 1/2/3 自评。 */
 function handleKeydown(event: KeyboardEvent): void {
   if (props.suspended || props.busy) return;
+  if (event.key === "Tab" && !revealed.value) {
+    event.preventDefault();
+    showNextHint();
+    return;
+  }
   const target = event.target as HTMLElement | null;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
     return;
@@ -109,14 +127,39 @@ onBeforeUnmount(() => {
     <p class="text-[11px] tracking-wide text-ink-3 uppercase">听写</p>
     <h2 class="note-title mt-4">{{ card.front }}</h2>
     <p v-if="card.detail" class="mt-2 font-mono text-[13px] text-ink-3">{{ card.detail }}</p>
-    <button type="button" class="ghost-btn mx-auto mt-3" :disabled="speaking" @click="speak">
-      <Volume2 :size="14" />{{ speaking ? "朗读中…" : "听发音" }}
-    </button>
+
+    <!-- 揭示前展示自动挖空例句，靠语境避免同义词撞车 -->
+    <p
+      v-if="!revealed && hasMaskedExample"
+      class="mx-auto mt-3 max-w-[520px] rounded-lg bg-bg-side/70 px-4 py-2.5 font-serif text-[14px] leading-6 text-ink-2 italic"
+    >
+      <template v-for="(seg, idx) in exampleSegments" :key="idx">
+        <span
+          v-if="seg.masked"
+          class="mx-1 inline-block min-w-14 border-b-2 border-accent/70 align-baseline not-italic"
+          aria-label="待填写单词"
+        >&nbsp;</span>
+        <template v-else>{{ seg.text }}</template>
+      </template>
+    </p>
+
+    <div class="mt-3 flex items-center justify-center gap-2">
+      <button type="button" class="ghost-btn" :disabled="speaking" @click="speak">
+        <Volume2 :size="14" />{{ speaking ? "朗读中…" : "听发音" }}
+      </button>
+      <button v-if="!revealed" type="button" class="ghost-btn" @click="showNextHint">
+        <Lightbulb :size="14" />提示 <kbd class="kbd ml-0.5">Tab</kbd>
+      </button>
+    </div>
+
+    <p v-if="!revealed && hintText" class="mt-2.5 font-mono text-[14px] tracking-wider text-accent-strong">
+      {{ hintText }}
+    </p>
   </div>
 
-  <div class="mt-8">
+  <div class="mt-7">
     <div class="flex items-center gap-2 rounded-lg border bg-bg-paper p-1.5 transition" :class="correct === true ? 'border-success' : correct === false ? 'border-danger' : 'border-hairline focus-within:border-accent'">
-      <input v-model="answer" class="h-10 min-w-0 flex-1 bg-transparent px-2.5 text-center text-[16px] tracking-wide outline-none" :disabled="revealed" placeholder="输入单词" @keyup.enter="check" />
+      <input v-model="answer" class="h-10 min-w-0 flex-1 bg-transparent px-2.5 text-center text-[16px] tracking-wide !outline-none focus:!outline-none focus-visible:!outline-none" :disabled="revealed" placeholder="输入单词" @keyup.enter="check" />
       <span v-if="correct !== null" class="grid size-8 shrink-0 place-items-center rounded-md text-white" :class="correct ? 'bg-success' : 'bg-danger'">
         <Check v-if="correct" :size="14" />
         <X v-else :size="14" />
@@ -126,7 +169,12 @@ onBeforeUnmount(() => {
     <div v-if="revealed" class="mt-4 rounded-lg bg-bg-side p-4 text-center">
       <p class="text-[10px] text-ink-3">正确答案</p>
       <p class="mt-1 text-[20px] font-semibold text-accent-strong">{{ expected }}</p>
-      <p v-if="card.example" class="mt-2 font-serif text-[13px] leading-6 text-ink-2 italic">{{ card.example }}</p>
+      <p v-if="exampleSegments.length > 0" class="mt-2 font-serif text-[13px] leading-6 text-ink-2 italic">
+        <template v-for="(seg, idx) in exampleSegments" :key="idx">
+          <span v-if="seg.masked" class="rounded bg-accent/15 px-1 font-semibold not-italic text-accent-strong">{{ seg.text }}</span>
+          <template v-else>{{ seg.text }}</template>
+        </template>
+      </p>
     </div>
 
     <div v-if="!revealed" class="mt-5 flex justify-center gap-2">

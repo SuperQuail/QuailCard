@@ -1,4 +1,4 @@
-import type { BootstrapData, PracticeSettings } from "../../domain/types";
+import type { BootstrapData, InterviewFollowUpInput, McpSettings, McpStatus, PracticeSettings, ReviewLimits, ReviewQueueFilter, VoiceSettings } from "../../domain/types";
 import * as cardsDomain from "./cards";
 import * as attachmentsDomain from "./attachments";
 import * as notesDomain from "./notes";
@@ -6,8 +6,12 @@ import * as providersDomain from "./providers";
 import { generationCommands } from "./generation";
 import {
   aiGradingEnabled,
+  editorFontFamily,
+  editorLineWidth,
   ensureSeeded,
   fontSize,
+  mcpRunning,
+  mcpSettings,
   mockActiveProviderId,
   mockProviders,
   notes,
@@ -15,17 +19,27 @@ import {
   recentVaults,
   updateLinksOnRename,
   practiceSettings,
+  reviewLimits,
   setAiGradingEnabled,
+  setEditorFontFamily,
+  setEditorLineWidth,
+  setVocabReviewMode,
   setFontSize,
+  setMcpRunning,
+  setMcpSettings,
   setPermanentDelete,
   setPracticeSettings,
+  setReviewLimits,
   setUpdateLinksOnRename,
   setVaultLocked,
   setVaultPath,
   setVaultProtection,
+  setVoiceSettings,
   vaultLocked,
   vaultPath,
   vaultProtection,
+  vocabReviewMode,
+  voiceSettings,
 } from "./state";
 
 /**
@@ -50,24 +64,38 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
         activeProviderId: mockActiveProviderId,
         studyStats: cardsDomain.getStudyStats(now),
         fontSize: fontSize as BootstrapData["fontSize"],
+        editorLineWidth,
+        editorFontFamily,
         vaultPath,
         recentVaults: [...recentVaults],
         aiGradingEnabled,
+        vocabReviewMode,
         permanentDelete,
         updateLinksOnRename,
         practiceSettings: { ...practiceSettings },
+        reviewLimits: { ...reviewLimits },
+        voiceSettings: { ...voiceSettings },
+        mcpSettings: { ...mcpSettings },
       };
       return data as T;
     }
     case "open_vault": {
       const openedPath = String(args?.path ?? "");
       setVaultPath(openedPath);
+      if (mcpSettings.autoStart) {
+        setMcpRunning(true);
+      }
       const index = recentVaults.indexOf(openedPath);
       if (index >= 0) {
         recentVaults.splice(index, 1);
       }
       recentVaults.unshift(openedPath);
       return openedPath as T;
+    }
+    case "close_vault": {
+      setMcpRunning(false);
+      setVaultPath(null);
+      return undefined as T;
     }
     case "get_recent_vaults":
       return [...recentVaults] as T;
@@ -79,6 +107,9 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       return attachmentsDomain.setAttachmentFolder(String(args?.attachmentFolder ?? "")) as T;
     case "import_note_attachment":
       return attachmentsDomain.importNoteAttachment(args?.input as Parameters<typeof attachmentsDomain.importNoteAttachment>[0]) as T;
+    case "pick_and_import_note_image":
+      // 浏览器演示环境无原生文件对话框，返回 null 模拟取消。
+      return null as T;
     case "read_note_attachment": {
       const input = args?.input as { notePath: string; source: string };
       return attachmentsDomain.readNoteAttachment(input.notePath, input.source) as T;
@@ -106,6 +137,14 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       return notesDomain.createNoteFile(String(args?.folder ?? ""), String(args?.title ?? "")) as T;
     case "create_word_group":
       return notesDomain.createWordGroup(String(args?.folder ?? ""), String(args?.title ?? "")) as T;
+    case "create_card_deck":
+      return notesDomain.createCardDeck(String(args?.folder ?? ""), String(args?.title ?? "")) as T;
+    case "import_word_list":
+      return notesDomain.importWordList(String(args?.folder ?? "")) as T;
+    case "append_word_group_entry": {
+      const input = args?.input as Parameters<typeof notesDomain.appendWordGroupEntry>[0];
+      return notesDomain.appendWordGroupEntry(input) as T;
+    }
     case "lookup_dictionary_word":
       return notesDomain.lookupDictionaryWord(String(args?.word ?? "")) as T;
     case "create_folder":
@@ -140,6 +179,10 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
         Boolean(args?.includeAll),
         now,
       ) as T;
+    case "get_filtered_review_queue":
+      return cardsDomain.getFilteredReviewQueue(args?.filter as ReviewQueueFilter, now) as T;
+    case "get_study_dashboard":
+      return cardsDomain.getStudyDashboard(now) as T;
     case "check_dictation": {
       const input = args?.input as { cardId: string; answer: string };
       return cardsDomain.checkDictation(input.cardId, input.answer) as T;
@@ -148,19 +191,78 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       const input = args?.input as { cardId: string; rating: string };
       return cardsDomain.submitReview(input.cardId, input.rating) as T;
     }
+    case "undo_last_review": {
+      const input = args?.input as { cardId: string };
+      return cardsDomain.undoLastReview(input.cardId) as T;
+    }
+    case "override_last_review_rating": {
+      const input = args?.input as { cardId: string; rating: string };
+      return cardsDomain.overrideLastReviewRating(input.cardId, input.rating) as T;
+    }
     case "evaluate_answer": {
-      const input = args?.input as { cardId: string; userAnswer: string };
-      return cardsDomain.evaluateAnswerCommand(input.cardId, input.userAnswer) as T;
+      const input = args?.input as { cardId: string; userAnswer: string; practice?: boolean };
+      return cardsDomain.evaluateAnswerCommand(input.cardId, input.userAnswer, Boolean(input.practice)) as T;
+    }
+    case "transcribe_voice":
+      return {
+        text: "演示环境语音转写示例：MVCC 通过 ReadView 与 Undo Log 版本链实现非阻塞快照读。",
+        durationMs: 3200,
+        engine: voiceSettings.asrEngine,
+      } as T;
+    case "synthesize_interview_speech":
+    case "synthesize_text_speech":
+      return providersDomain.synthesizeSpeech() as T;
+    case "open_external_url": {
+      const url = String(args?.url ?? "");
+      if (typeof window !== "undefined" && /^https?:|^mailto:/i.test(url)) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      return undefined as T;
+    }
+    case "interview_follow_up": {
+      const input = args?.input as InterviewFollowUpInput;
+      if (input.followUpAnswer) {
+        return {
+          mode: "feedback",
+          followUpQuestion: "",
+          focusPoint: "",
+          feedback: "演示环境点评：抓住了核心机制，如果补充边界场景会更完整。",
+          isSolid: true,
+          suggestedAnswer: "补充说明隔离级别与并发冲突时的处理策略即可完整作答。",
+        } as T;
+      }
+      return {
+        mode: "question",
+        followUpQuestion: "如果高并发下出现热点行更新，你刚才提到的机制会产生什么性能瓶颈？如何缓解？",
+        focusPoint: "边界与调优",
+        feedback: "",
+        isSolid: null,
+        suggestedAnswer: "",
+      } as T;
+    }
+    case "set_voice_settings": {
+      const input = args?.input as VoiceSettings;
+      setVoiceSettings({ ...input });
+      return { ...voiceSettings } as T;
     }
     case "get_study_stats":
       return cardsDomain.getStudyStats(now) as T;
     case "set_font_size":
       // 演示环境允许就地改字号并回显，未持久化。
-      setFontSize(String(args?.fontSize ?? "comfortable") as "compact" | "standard" | "comfortable");
+      setFontSize(String(args?.fontSize ?? "comfortable") as "compact" | "standard" | "comfortable" | "large");
       return fontSize as T;
+    case "set_editor_line_width":
+      setEditorLineWidth(args?.width === "wide" ? "wide" : "comfortable");
+      return editorLineWidth as T;
+    case "set_editor_font_family":
+      setEditorFontFamily(args?.family === "sans" ? "sans" : "serif");
+      return editorFontFamily as T;
     case "set_ai_grading_enabled":
       setAiGradingEnabled(Boolean(args?.enabled));
       return aiGradingEnabled as T;
+    case "set_vocab_review_mode":
+      setVocabReviewMode(args?.mode === "recognition" ? "recognition" : "dictation");
+      return vocabReviewMode as T;
     case "set_permanent_delete":
       // 演示环境就地保存开关并回显，未持久化。
       setPermanentDelete(Boolean(args?.enabled));
@@ -173,6 +275,11 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       const input = args?.input as PracticeSettings;
       setPracticeSettings({ repeatsPerWord: input.repeatsPerWord, wordsPerPage: input.wordsPerPage });
       return { ...practiceSettings } as T;
+    }
+    case "set_review_limits": {
+      const input = args?.input as ReviewLimits;
+      setReviewLimits({ dailyNewLimit: input.dailyNewLimit, dailyReviewLimit: input.dailyReviewLimit });
+      return { ...reviewLimits } as T;
     }
     case "get_backlinks":
       return notesDomain.backlinks(String(args?.path ?? "")) as T;
@@ -221,6 +328,46 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       } as T;
     case "reveal_data_folder":
       // 浏览器演示无法打开本地文件夹，静默成功即可。
+      return undefined as T;
+    case "get_mcp_status": {
+      const status: McpStatus = {
+        running: mcpRunning,
+        endpoint: mcpRunning ? `http://127.0.0.1:${mcpSettings.port}/mcp` : null,
+        boundVault: vaultPath,
+        authEnabled: mcpSettings.requireAuth,
+        error: null,
+      };
+      return status as T;
+    }
+    case "set_mcp_settings": {
+      const input = args?.input as McpSettings;
+      setMcpSettings({ ...input });
+      return { ...mcpSettings } as T;
+    }
+    case "start_mcp_server": {
+      setMcpRunning(true);
+      const status: McpStatus = {
+        running: true,
+        endpoint: `http://127.0.0.1:${mcpSettings.port}/mcp`,
+        boundVault: vaultPath,
+        authEnabled: mcpSettings.requireAuth,
+        error: null,
+      };
+      return status as T;
+    }
+    case "stop_mcp_server": {
+      setMcpRunning(false);
+      const status: McpStatus = {
+        running: false,
+        endpoint: null,
+        boundVault: vaultPath,
+        authEnabled: mcpSettings.requireAuth,
+        error: null,
+      };
+      return status as T;
+    }
+    case "regenerate_mcp_token":
+    case "copy_mcp_client_config":
       return undefined as T;
     default:
       throw new Error(`演示环境不支持命令：${command}`);

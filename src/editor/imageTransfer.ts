@@ -3,7 +3,7 @@ import { EditorSelection, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { importImageAttachment } from "../services/attachmentService";
 
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_COUNT = 8;
 let transferSequence = 0;
@@ -20,21 +20,24 @@ const addUploadMarker = StateEffect.define<UploadMarkerSpec>({
 });
 const removeUploadMarkers = StateEffect.define<Set<string>>();
 
-/** 不产生可见内容的上传位置标记，随 CodeMirror 事务自动移动。 */
+/** 粘贴/拖入图片期间显示轻量占位芯片，导入完成后随标记自动移除。 */
 class UploadMarkerWidget extends WidgetType {
-  constructor(readonly id: string) {
+  constructor(readonly id: string, readonly visibleLabel: boolean) {
     super();
   }
 
-  /** 相同上传标记可以复用空 DOM。 */
+  /** 相同上传标记可以复用 DOM。 */
   eq(other: UploadMarkerWidget): boolean {
-    return other.id === this.id;
+    return other.id === this.id && other.visibleLabel === this.visibleLabel;
   }
 
-  /** 标记只用于定位，不干扰编辑器排版。 */
+  /** 首端标记展示加载芯片，尾端标记保持空节点用于区间定位。 */
   toDOM(): HTMLElement {
     const marker = document.createElement("span");
-    marker.className = "qc-upload-marker";
+    marker.className = this.visibleLabel ? "qc-upload-marker qc-upload-chip" : "qc-upload-marker";
+    if (this.visibleLabel) {
+      marker.textContent = "正在导入图片…";
+    }
     return marker;
   }
 }
@@ -48,7 +51,9 @@ const uploadMarkers = StateField.define<DecorationSet>({
     for (const effect of transaction.effects) {
       if (effect.is(addUploadMarker)) {
         const { id, position, side } = effect.value;
-        next = next.update({ add: [Decoration.widget({ widget: new UploadMarkerWidget(id), side }).range(position)] });
+        next = next.update({
+          add: [Decoration.widget({ widget: new UploadMarkerWidget(id, side === 1), side }).range(position)],
+        });
       } else if (effect.is(removeUploadMarkers)) {
         next = next.update({
           filter: (_from, _to, decoration) => {

@@ -16,6 +16,10 @@ import {
   type WikiLinkSpan,
 } from "../markdown/wikilink";
 import { readingMode, readingModeChanged } from "./readingMode";
+import { isLocalRelativeImageSource } from "./markdownImages";
+
+/** 内嵌图片扩展名：交由 markdownImages 插件预览，双链插件不再重复替换以免装饰区间冲突。 */
+const EMBED_IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
 
 /** 打开双链时回传的原始目标：保留 #标题，由宿主决定跳转到哪篇笔记的哪一行。 */
 export type WikiLinkOpenHandler = (target: string) => void;
@@ -82,6 +86,9 @@ function buildDecorations(state: EditorState, options: WikiLinkOptions): Decorat
     enter(node) {
       if (node.name !== WIKILINK) return;
       const span = wikiLinkSpan(node.node, content);
+      if (span.embed && EMBED_IMAGE_EXT.test(span.target) && isLocalRelativeImageSource(span.target)) {
+        return false;
+      }
       // 解析只针对笔记部分：# 之后是笔记内标题锚点，不参与笔记存在性判断。
       const resolved = options.isResolved(splitWikiTarget(span.target).note);
       if (reading) {

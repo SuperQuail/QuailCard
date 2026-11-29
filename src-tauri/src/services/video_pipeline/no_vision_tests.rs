@@ -80,7 +80,7 @@ async fn no_vision_skips_every_external_port() {
             asr: &unused,
         },
         notes: &unused,
-        model: &unused,
+        model: Some(&unused),
         budget: &crate::services::video_budget::VideoBudget::default(),
         model_label: "test".into(),
         supports_vision: false,

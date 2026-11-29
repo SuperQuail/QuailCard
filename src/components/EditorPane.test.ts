@@ -4,6 +4,7 @@ import { captureCardSource } from "../domain/cardSource";
 import type { NoteCard } from "../domain/types";
 import { importImageAttachment } from "../services/attachmentService";
 import { copyAttachmentImage, revealAttachment, saveAttachmentAs } from "../services/attachmentActions";
+import { speakSelectedText } from "../services/textSpeech";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import EditorPane from "./EditorPane.vue";
@@ -18,6 +19,14 @@ vi.mock("../services/attachmentActions", () => ({
   saveAttachmentAs: vi.fn().mockResolvedValue(null),
   revealAttachment: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("../services/textSpeech", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/textSpeech")>();
+  return {
+    ...actual,
+    speakSelectedText: vi.fn().mockResolvedValue(undefined),
+  };
+});
 const mounted: ReturnType<typeof mount>[] = [];
 /** 清理编辑器实例与全局选区监听，避免后续测试收到残留事件。 */
 afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); });
@@ -208,5 +217,25 @@ test("右键图片弹出菜单并复制图片", async () => {
   expect(document.body.querySelector('[role="menu"]')).toBeNull();
   expect(saveAttachmentAs).not.toHaveBeenCalled();
   expect(revealAttachment).not.toHaveBeenCalled();
+});
+
+/** 选中正文右键应弹出通用菜单，并可触发 DeepSeek 朗读选中文本。 */
+test("选中正文右键菜单触发 DeepSeek 朗读", async () => {
+  const wrapper = editor();
+  const view = current(wrapper);
+  view.dispatch({ selection: { anchor: 6, head: 10 } });
+  wrapper.get(".cm-content").element.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 90 }),
+  );
+  await flushPromises();
+  const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="编辑器操作"]');
+  expect(menu).not.toBeNull();
+  const speakBtn = Array.from(menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    .find((button) => button.textContent?.includes("朗读选中文本"));
+  expect(speakBtn).toBeTruthy();
+  speakBtn!.click();
+  await flushPromises();
+  expect(speakSelectedText).toHaveBeenCalledWith("测试正文", expect.any(Object));
+  expect(document.body.querySelector('[role="menu"][aria-label="编辑器操作"]')).toBeNull();
 });
 

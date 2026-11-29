@@ -1,8 +1,8 @@
 import { nextTick, ref } from "vue";
 import { documentExtensionOf, MARKDOWN_EXTENSION, stripDocumentExtension } from "../../domain/documentKind";
 
-/** 树内新建的文档类型：笔记、文件夹与单词组走同一套行内输入框。 */
-export type CreatingKind = "note" | "folder" | "wordGroup";
+/** 树内新建的文档类型：笔记、文件夹、单词组与独立卡组走同一套行内输入框。 */
+export type CreatingKind = "note" | "folder" | "wordGroup" | "cardDeck";
 
 /** 新建中的条目：parent 为 null 表示根级。 */
 export interface CreatingState {

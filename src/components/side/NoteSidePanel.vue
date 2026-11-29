@@ -23,6 +23,8 @@ const props = defineProps<{
   backlinks: Backlink[];
   /** 当前打开的是单词组：页签只保留「单词」，卡片区只读。 */
   wordGroup?: boolean;
+  /** 当前打开的是独立卡组：页签只保留「卡片」，卡片区只读。 */
+  cardDeck?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -36,17 +38,21 @@ const emit = defineEmits<{
   "open-backlink": [path: string, line: number];
 }>();
 
-/** 页签定义：单词组没有 Markdown 大纲与双链，只保留单词页签。 */
-const tabs = computed(() => props.wordGroup
-  ? [{ id: "cards", label: "单词" }]
-  : [
+const isStandalone = computed(() => Boolean(props.wordGroup || props.cardDeck));
+
+/** 页签定义：独立单词组和独立卡组没有 Markdown 大纲与双链，只保留卡片页签。 */
+const tabs = computed(() => {
+  if (props.wordGroup) return [{ id: "cards", label: "单词" }];
+  if (props.cardDeck) return [{ id: "cards", label: "卡片" }];
+  return [
     { id: "cards", label: "卡片" },
     { id: "outline", label: "大纲" },
     { id: "backlinks", label: "反链" },
-  ]);
+  ];
+});
 
-/** 单词组强制停在单词页签，避免沿用 Markdown 笔记记住的大纲/反链栏位。 */
-const activeTab = computed(() => (props.wordGroup ? "cards" : sidePanelTab.value));
+/** 独立卡组/单词组强制停在卡片页签，避免沿用 Markdown 笔记记住的大纲/反链栏位。 */
+const activeTab = computed(() => (isStandalone.value ? "cards" : sidePanelTab.value));
 
 /** 大纲随正文变化重算；解析成本与正文长度线性相关，仅在右侧栏可见时才有消费者。 */
 const outline = computed(() => buildOutline(props.content));
@@ -84,6 +90,7 @@ function selectTab(id: string): void {
         :cards="cards"
         :active-card-id="activeCardId"
         :word-group="wordGroup"
+        :card-deck="cardDeck"
         @edit-card="emit('edit-card', $event)"
         @delete-card="emit('delete-card', $event)"
         @add-card="emit('add-card')"

@@ -74,8 +74,14 @@ class CodeBlockWidget extends WidgetType {
       button.addEventListener("click", () => action(button));
     };
     addButton("复制", (button) => {
-      void navigator.clipboard.writeText(this.block.code).then(() => { button.textContent = "已复制"; })
-        .catch(() => { button.textContent = "复制失败，请选中复制"; });
+      void navigator.clipboard.writeText(this.block.code).then(() => {
+        button.textContent = "已复制";
+        window.setTimeout(() => {
+          if (button.isConnected && button.textContent === "已复制") {
+            button.textContent = "复制";
+          }
+        }, 1800);
+      }).catch(() => { button.textContent = "复制失败，请选中复制"; });
     });
     addButton("自动换行", (button) => {
       const wrap = pre.classList.toggle("is-wrapped");

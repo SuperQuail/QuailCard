@@ -63,6 +63,13 @@ impl CardStore {
         Ok(())
     }
 
+    /// 关闭当前 Vault，清空内存卡片缓存与根目录。
+    pub(crate) fn clear_root(&self) -> Result<(), CommandError> {
+        let mut state = lock_write(&self.state)?;
+        *state = CardState::default();
+        Ok(())
+    }
+
     /// 保存或更新单张卡片并写透磁盘，返回面板模型。
     pub(crate) fn save_card(&self, input: CardInput) -> Result<NoteCard, CommandError> {
         validate_card_input(&input)?;
@@ -396,9 +403,9 @@ impl Storage {
     }
 }
 
-/// 校验单张卡片的通用约束。
+/// 校验单张卡片的通用约束（放行 vocabulary / qa / cloze；填空卡答案内嵌于正面，允许背面解析为空）。
 pub(super) fn validate_card_input(input: &CardInput) -> Result<(), CommandError> {
-    if !matches!(input.kind.as_str(), "vocabulary" | "qa") {
+    if !matches!(input.kind.as_str(), "vocabulary" | "qa" | "cloze") {
         return Err(CommandError::validation("卡片类型无效"));
     }
     if input.note_path.trim().is_empty() || input.note_path.chars().count() > 512 {
@@ -409,7 +416,16 @@ pub(super) fn validate_card_input(input: &CardInput) -> Result<(), CommandError>
     if front.is_empty() || front.chars().count() > 2000 {
         return Err(CommandError::validation("卡片正面长度必须为 1-2000 个字符"));
     }
-    if back.is_empty() || back.chars().count() > 8000 {
+    if input.kind == "cloze" {
+        if !crate::card_deck::has_cloze_blank(front) {
+            return Err(CommandError::validation(
+                "填空卡正面至少需要一处 {{c1::关键词}} 填空",
+            ));
+        }
+        if back.chars().count() > 8000 {
+            return Err(CommandError::validation("卡片解析长度不能超过 8000 个字符"));
+        }
+    } else if back.is_empty() || back.chars().count() > 8000 {
         return Err(CommandError::validation("卡片背面长度必须为 1-8000 个字符"));
     }
     Ok(())

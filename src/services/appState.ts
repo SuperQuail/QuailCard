@@ -1,4 +1,5 @@
 import * as backend from "../api/backend";
+import type { McpVaultChangedEvent } from "../domain/types";
 import * as uiStore from "./stores/uiStore";
 import * as vaultStore from "./stores/vaultStore";
 import * as noteStore from "./stores/noteStore";
@@ -6,6 +7,7 @@ import * as cardStore from "./stores/cardStore";
 import * as reviewStore from "./stores/reviewStore";
 import * as providerStore from "./stores/providerStore";
 import * as typingStore from "./stores/typingStore";
+import * as mcpStore from "./stores/mcpStore";
 import { leaveAgentVault } from "./stores/agentStore";
 
 /**
@@ -29,13 +31,20 @@ export async function initialize(): Promise<void> {
     providerStore.activeProviderId.value = data.activeProviderId;
     reviewStore.studyStats.value = data.studyStats;
     reviewStore.aiGradingEnabled.value = data.aiGradingEnabled;
+    reviewStore.vocabReviewMode.value = data.vocabReviewMode ?? "dictation";
+    if (data.reviewLimits) reviewStore.reviewLimits.value = { ...data.reviewLimits };
+    if (data.voiceSettings) reviewStore.voiceSettings.value = { ...data.voiceSettings };
+    mcpStore.applyMcpSettings(data.mcpSettings);
     uiStore.fontSize.value = data.fontSize;
+    if (data.editorLineWidth) uiStore.editorLineWidth.value = data.editorLineWidth;
+    if (data.editorFontFamily) uiStore.editorFontFamily.value = data.editorFontFamily;
     uiStore.permanentDelete.value = data.permanentDelete;
     uiStore.updateLinksOnRename.value = data.updateLinksOnRename;
     typingStore.applyPracticeSettings(data.practiceSettings);
     vaultStore.vaultStatus.value = status;
     await vaultStore.loadVaultConfig();
     await vaultStore.loadDataLocations();
+    await mcpStore.refreshMcpStatus().catch(() => {});
     uiStore.applyFontSize();
     uiStore.initialized.value = true;
   } catch (error) {
@@ -57,24 +66,57 @@ export async function openVault(path: string): Promise<void> {
     cardStore.clearActiveCards();
     await noteStore.refreshNotes();
     await vaultStore.loadDataLocations();
+    await mcpStore.refreshMcpStatus().catch(() => {});
   } catch (error) {
     uiStore.errorMessage.value = backend.resolveErrorMessage(error);
   } finally { noteStore.noteOperationBusy.value = false; }
 }
 
-/** 离开当前 Vault 回到选择页：清空各域残留状态。 */
+/** 离开当前 Vault 回到选择页：通知后端停止 MCP 并清空各域残留状态。 */
 export async function leaveVault(): Promise<void> {
   await leaveAgentVault();
   if (noteStore.noteOperationBusy.value) return;
   noteStore.noteOperationBusy.value = true;
   try {
     await noteStore.notePersistence.flushAll();
+    await backend.closeVault();
     vaultStore.clearVault();
     noteStore.resetForVaultLeave();
     cardStore.clearActiveCards();
     await vaultStore.loadDataLocations();
+    await mcpStore.refreshMcpStatus().catch(() => {});
   } catch (error) { uiStore.errorMessage.value = backend.resolveErrorMessage(error); }
   finally { noteStore.noteOperationBusy.value = false; }
+}
+
+/**
+ * 响应后端广播的 MCP 外部变更事件：刷新文件树与卡片列表；
+ * 若命中当前打开的文档，已保存则静默热重载，存在未保存草稿则保护草稿并提醒用户。
+ */
+export async function handleMcpVaultChanged(
+  event: McpVaultChangedEvent,
+  onConflictNotice?: (message: string) => void,
+): Promise<void> {
+  if (!vaultStore.vaultPath.value || event.kind === "memory") {
+    return;
+  }
+  await noteStore.refreshNotes().catch(() => {});
+  const activePath = noteStore.activeNotePath.value;
+  if (event.kind === "card") {
+    if (!event.path || activePath === event.path) {
+      await cardStore.reloadActiveCards().catch(() => {});
+    }
+    return;
+  }
+  if (event.kind === "note" && event.path && activePath === event.path) {
+    const saveState = noteStore.notePersistence.states.get(event.path);
+    if (saveState && saveState.status !== "saved") {
+      onConflictNotice?.(`MCP 已更新「${event.path}」，为保护未保存草稿暂未自动覆盖`);
+    } else {
+      await noteStore.reloadActiveContent().catch(() => {});
+    }
+    await cardStore.reloadActiveCards().catch(() => {});
+  }
 }
 
 /** 窗口聚焦时重扫 Vault：刷新笔记列表并重载当前笔记内容。 */
@@ -118,6 +160,14 @@ export async function createNoteFile(folder: string, title: string, body: string
 /** 新建单词组并打开：与新建笔记一样，打开后立即让卡片区就绪。 */
 export async function createWordGroup(folder: string, title: string): Promise<void> {
   await noteStore.createWordGroup(folder, title);
+  if (noteStore.activeNotePath.value) {
+    await cardStore.loadActiveCards(noteStore.activeNotePath.value);
+  }
+}
+
+/** 新建独立卡组（.qdeck）并打开：卡片区同步就绪。 */
+export async function createCardDeck(folder: string, title: string): Promise<void> {
+  await noteStore.createCardDeck(folder, title);
   if (noteStore.activeNotePath.value) {
     await cardStore.loadActiveCards(noteStore.activeNotePath.value);
   }

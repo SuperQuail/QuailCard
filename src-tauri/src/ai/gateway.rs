@@ -46,7 +46,7 @@ impl ProviderGateway {
         let tool = connection_tool();
         let trace_id = Uuid::now_v7().to_string();
         let arguments = self
-            .call_tool(
+            .call_api_key_tool(
                 config,
                 api_key,
                 ToolRequest {
@@ -56,9 +56,9 @@ impl ProviderGateway {
                     user_prompt: "请调用 confirm_connection，并将 ok 设置为 true。",
                     images: &[],
                     tool: &tool,
-                    max_tokens: 64,
                     timeout: Duration::from_secs(15),
                 },
+                64,
             )
             .await?;
         validate_connection_arguments(arguments)
@@ -85,7 +85,6 @@ impl ProviderGateway {
                     user_prompt: "请调用 confirm_connection，并将 ok 设置为 true。",
                     images: &[],
                     tool: &tool,
-                    max_tokens: 64,
                     timeout: Duration::from_secs(15),
                 },
             )
@@ -100,6 +99,18 @@ impl ProviderGateway {
         api_key: &str,
         tool_request: ToolRequest<'_>,
     ) -> Result<Value, CommandError> {
+        self.call_api_key_tool(config, api_key, tool_request, config.max_output_tokens())
+            .await
+    }
+
+    /// 业务请求与轻量连接测试共用传输及重试流程，每次重试使用同一输出上限。
+    async fn call_api_key_tool(
+        &self,
+        config: &ProviderConfig,
+        api_key: &str,
+        tool_request: ToolRequest<'_>,
+        max_output_tokens: u32,
+    ) -> Result<Value, CommandError> {
         if api_key.trim().is_empty() {
             return Err(CommandError::validation("API Key 不能为空"));
         }
@@ -109,7 +120,7 @@ impl ProviderGateway {
             let route = bridge::route(
                 config,
                 "api_key",
-                Some(tool_request.max_tokens),
+                Some(max_output_tokens),
                 Some(0.2),
                 false,
                 tool_request.timeout.as_millis() as u64,
@@ -176,7 +187,7 @@ impl ProviderGateway {
             let route = bridge::route(
                 config,
                 "api_key",
-                Some(request.max_tokens),
+                Some(config.max_output_tokens()),
                 Some(0.2),
                 true,
                 request.timeout.as_millis() as u64,

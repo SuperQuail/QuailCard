@@ -197,3 +197,23 @@ fn read_rejects_unsafe_sources_and_bad_magic() {
         .is_err());
     assert!(Path::new(&vault.0).is_dir());
 }
+
+#[test]
+/// GIF 签名可经原始字节入口安全导入并回读。
+fn imports_gif_via_raw_bytes() {
+    let vault = TestVault::new();
+    std::fs::write(vault.0.join("note.md"), "# Note").unwrap();
+    let state = vault.state();
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let imported = state
+        .import_note_attachment_bytes("note.md", "demo.gif", gif)
+        .unwrap();
+    assert!(imported.markdown_path.ends_with(".gif"));
+    let loaded = state
+        .read_note_attachment(ReadNoteAttachmentInput {
+            note_path: "note.md".to_string(),
+            source: imported.markdown_path,
+        })
+        .unwrap();
+    assert_eq!(loaded.mime_type, "image/gif");
+}

@@ -240,6 +240,15 @@ impl AgentRepository for AgentFiles {
                         }
                     }
                 }
+                Some(crate::vaultfs::documents::DocumentKind::CardDeck) => {
+                    match crate::card_deck::parse(&content) {
+                        Ok(document) => crate::card_deck::search_text(&document),
+                        Err(error) => {
+                            eprintln!("AGENT_SEARCH_SKIP_CARD_DECK(detail): {error} path={path}");
+                            continue;
+                        }
+                    }
+                }
                 _ => content,
             };
             if query.is_empty()

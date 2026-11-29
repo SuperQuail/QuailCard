@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[path = "generation_material.rs"]
-mod material;
+pub(crate) mod material;
 
 pub(super) struct RoundResult {
     pub history: Vec<ToolMessage>,

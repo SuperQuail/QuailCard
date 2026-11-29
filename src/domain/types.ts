@@ -1,11 +1,14 @@
 /** 卡片类型：听写、自评问答、AI 判定问答。 */
 export type { AgentSession, AgentMessage, AgentInput, AgentRun, AgentChange, AgentMemory } from "./agent";
 
-/** 卡片类型：旧数据的 ai 继续兼容，新增问答采用独立评分方式。 */
-export type CardKind = "vocabulary" | "qa" | "ai";
+/** 卡片类型：听写单词、问答、填空（旧数据 ai 继续兼容）。 */
+export type CardKind = "vocabulary" | "qa" | "cloze" | "ai";
 
 /** 复习评分。 */
 export type ReviewRating = "again" | "hard" | "good";
+
+/** 单词卡复习模式：听写拼写（中/音→英）或认词速刷（英→中）。 */
+export type VocabReviewMode = "dictation" | "recognition";
 
 /** 笔记摘要：对应 Vault 中的一个 .md 文件。 */
 export interface NoteSummary {
@@ -128,6 +131,7 @@ export interface ReviewCard {
   id: string;
   notePath: string;
   sourceRef: string;
+  source?: CardSource | null;
   kind: CardKind;
   front: string;
   back: string;
@@ -242,15 +246,147 @@ export interface BootstrapData {
   activeProviderId: string;
   studyStats: StudyStats;
   fontSize: FontSizeId;
+  /** 编辑器行宽档位：护眼窄栏或宽屏。 */
+  editorLineWidth?: EditorLineWidthId;
+  /** 编辑器正文字体：衬线或无衬线。 */
+  editorFontFamily?: EditorFontFamilyId;
   vaultPath: string | null;
   recentVaults: string[];
   aiGradingEnabled: boolean;
+  /** 单词卡默认复习模式：dictation / recognition。 */
+  vocabReviewMode: VocabReviewMode;
   /** 删除笔记时是否跳过回收站直接永久删除。 */
   permanentDelete: boolean;
   /** 改名/移动笔记时是否自动改写其他笔记里的双链。 */
   updateLinksOnRename: boolean;
   /** 打字背诵偏好：每词重复遍数与每页单词数。 */
   practiceSettings: PracticeSettings;
+  /** 每日复习上限偏好（0 表示不限制）。 */
+  reviewLimits: ReviewLimits;
+  /** 语音识别与模拟面试偏好。 */
+  voiceSettings: VoiceSettings;
+  /** 本机 MCP 服务配置。 */
+  mcpSettings?: McpSettings;
+}
+
+/** 本机 MCP 服务配置。 */
+export interface McpSettings {
+  autoStart: boolean;
+  port: number;
+  requireAuth: boolean;
+}
+
+/** 本机 MCP 服务运行态快照（不含任何 Token 明文）。 */
+export interface McpStatus {
+  running: boolean;
+  endpoint: string | null;
+  boundVault: string | null;
+  authEnabled: boolean;
+  error: string | null;
+}
+
+/** 一键复制到剪贴板的外部客户端配置格式目标。 */
+export type McpClientConfigTarget = "generic" | "claude_code" | "endpoint_only";
+
+/** 后端广播的 MCP Vault 外部修改事件载荷。 */
+export interface McpVaultChangedEvent {
+  kind: "note" | "card" | "memory";
+  path?: string | null;
+}
+
+/** 语音识别引擎策略枚举。 */
+export type AsrEngineId = "deepseek" | "local_whisper";
+
+/** 语音口述与模拟面试偏好。 */
+export interface VoiceSettings {
+  asrEngine: AsrEngineId;
+  asrProviderId: string | null;
+  autoSubmitAfterVoice: boolean;
+  ttsEnabled: boolean;
+}
+
+/** 语音转文字输入。 */
+export interface TranscribeVoiceInput {
+  audioBase64: string;
+  mimeType: string;
+  hintPrompt?: string | null;
+}
+
+/** 语音转文字结果。 */
+export interface TranscribeVoiceResult {
+  text: string;
+  durationMs: number | null;
+  engine: string;
+}
+
+/** 一轮已完成的面试官追问历史（仅内存态）。 */
+export interface InterviewFollowUpTurn {
+  question: string;
+  userAnswer: string;
+  feedback: string;
+}
+
+/** 发起或回答面试官追问的输入。 */
+export interface InterviewFollowUpInput {
+  cardId: string;
+  initialAnswer: string;
+  missingPoints: string[];
+  history: InterviewFollowUpTurn[];
+  followUpAnswer?: string | null;
+  currentFollowUpQuestion?: string | null;
+}
+
+/** 面试官追问或追问点评结果。 */
+export interface InterviewFollowUpResult {
+  mode: "question" | "feedback" | string;
+  followUpQuestion: string;
+  focusPoint: string;
+  feedback: string;
+  isSolid: boolean | null;
+  suggestedAnswer: string;
+}
+
+/** 每日复习上限偏好：0 表示关闭限制。 */
+export interface ReviewLimits {
+  dailyNewLimit: number;
+  dailyReviewLimit: number;
+}
+
+/** 复习队列筛选模式：今日到期 / 顽固错题 / 考前突击全刷。 */
+export type ReviewQueueMode = "due" | "wrong" | "cram";
+
+/** 组卷筛选条件。 */
+export interface ReviewQueueFilter {
+  folder?: string | null;
+  tag?: string | null;
+  notePath?: string | null;
+  kinds?: string[];
+  mode: ReviewQueueMode;
+  applyDailyLimits?: boolean;
+  tzOffsetMinutes?: number;
+}
+
+/** 热力图单日记录。 */
+export interface HeatmapDay {
+  date: string;
+  count: number;
+}
+
+/** 学习看板与 12 周热力图汇总。 */
+export interface StudyDashboard {
+  dueCount: number;
+  totalCards: number;
+  todayReviewed: number;
+  todayNewLearned: number;
+  streakDays: number;
+  newCount: number;
+  learningCount: number;
+  youngCount: number;
+  matureCount: number;
+  wrongCount: number;
+  dailyNewLimit: number;
+  dailyReviewLimit: number;
+  heatmap: HeatmapDay[];
 }
 
 /** 当前 Vault 的文件级配置。 */
@@ -280,6 +416,15 @@ export interface AttachmentImage {
 /** 界面字号档位。 */
 export type FontSizeId = "compact" | "standard" | "comfortable" | "large";
 
+/** 编辑器行宽档位：护眼舒适窄栏（comfortable）或宽屏（wide）。 */
+export type EditorLineWidthId = "comfortable" | "wide";
+
+/** 编辑器正文字体档位：衬线（serif）或无衬线（sans）。 */
+export type EditorFontFamilyId = "serif" | "sans";
+
+/** 编辑器视图模式：即时预览、纯源码或只读阅读模式。 */
+export type EditorViewMode = "live" | "source" | "reading";
+
 /** 数据位置信息：Vault 内卡片目录与应用配置目录。 */
 export interface DataLocations {
   cardsDir: string | null;
@@ -288,6 +433,33 @@ export interface DataLocations {
 
 /** 可在文件管理器中打开的数据目录目标。 */
 export type DataFolderTarget = "cards" | "config";
+
+/** 外部词表批量导入生成单词组的结果摘要。 */
+export interface WordListImportResult {
+  path: string;
+  title: string;
+  importedCount: number;
+  enrichedCount: number;
+  skippedDuplicates: number;
+}
+
+/** 向指定（或默认「生词本.qword」）单词组安全追加单个词条的输入。 */
+export interface AppendWordGroupEntryInput {
+  targetPath?: string | null;
+  folder?: string;
+  word: string;
+  phonetic?: string;
+  meaning?: string;
+  example?: string;
+}
+
+/** 向单词组追加单个词条的结果。 */
+export interface AppendWordGroupResult {
+  path: string;
+  title: string;
+  added: boolean;
+  duplicate: boolean;
+}
 
 /** 主题。 */
 export type ThemeId = "light" | "dark";

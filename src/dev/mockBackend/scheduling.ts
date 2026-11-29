@@ -76,6 +76,7 @@ export function toReviewCard(card: MockCard): ReviewCard {
     id: card.id,
     notePath: card.notePath,
     sourceRef: card.sourceRef,
+    source: card.source,
     kind: card.kind,
     front: card.front,
     back: card.back,

@@ -15,7 +15,7 @@ export interface AiSplitPorts {
   showToast(message: string): void;
 }
 
-const modes = { vocabulary: "dictation", qa: "ai-review", ai: "ai-review" } as const;
+const modes = { vocabulary: "dictation", qa: "ai-review", cloze: "self-review", ai: "ai-review" } as const;
 
 /** 一个用例实例管理一个窗口任务，停止保留草稿，关闭废弃当前会话。 */
 export function createAiSplitService(ports: AiSplitPorts) {

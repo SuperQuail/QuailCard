@@ -11,10 +11,17 @@ import VaultSecuritySettings from "./settings/VaultSecuritySettings.vue";
 import type {
   DataFolderTarget,
   DataLocations,
+  EditorFontFamilyId,
+  EditorLineWidthId,
   FontSizeId,
+  McpClientConfigTarget,
+  McpSettings,
+  McpStatus,
   ProviderSummary,
+  ReviewLimits,
   ThemeId,
   VaultStatus,
+  VoiceSettings,
 } from "../domain/types";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
 
@@ -22,12 +29,19 @@ import VirtualScrollbar from "./VirtualScrollbar.vue";
 defineProps<{
   theme: ThemeId;
   fontSize: FontSizeId;
+  editorLineWidth?: EditorLineWidthId;
+  editorFontFamily?: EditorFontFamilyId;
   vaultPath: string;
   recentVaults: string[];
   providers: ProviderSummary[];
   activeProviderId: string;
   vaultStatus: VaultStatus | null;
   aiGradingEnabled: boolean;
+  reviewLimits?: ReviewLimits;
+  voiceSettings?: VoiceSettings;
+  mcpSettings?: McpSettings;
+  mcpStatus?: McpStatus;
+  mcpBusy?: boolean;
   permanentDelete: boolean;
   updateLinksOnRename: boolean;
   attachmentFolder: string;
@@ -40,11 +54,20 @@ const emit = defineEmits<{
   close: [];
   "update-theme": [theme: ThemeId];
   "update-font-size": [size: FontSizeId];
+  "update-editor-line-width": [width: EditorLineWidthId];
+  "update-editor-font-family": [family: EditorFontFamilyId];
   "change-vault": [];
   "open-recent-vault": [path: string];
   "set-active-provider": [providerId: string];
   "set-vault-password": [password: string];
   "update-ai-grading": [enabled: boolean];
+  "save-review-limits": [limits: ReviewLimits];
+  "save-voice-settings": [settings: VoiceSettings];
+  "save-mcp-settings": [settings: McpSettings];
+  "start-mcp": [];
+  "stop-mcp": [];
+  "regenerate-mcp-token": [];
+  "copy-mcp-config": [target: McpClientConfigTarget];
   "update-permanent-delete": [enabled: boolean];
   "update-links-on-rename": [enabled: boolean];
   "save-attachment-folder": [attachmentFolder: string];
@@ -96,6 +119,12 @@ const tabs: Array<{ id: TabId; label: string; icon: typeof Monitor }> = [
             :vault-path="vaultPath"
             :recent-vaults="recentVaults"
             :ai-grading-enabled="aiGradingEnabled"
+            :review-limits="reviewLimits"
+            :voice-settings="voiceSettings"
+            :mcp-settings="mcpSettings"
+            :mcp-status="mcpStatus"
+            :mcp-busy="mcpBusy"
+            :providers="providers"
             :permanent-delete="permanentDelete"
             :update-links-on-rename="updateLinksOnRename"
             :attachment-folder="attachmentFolder"
@@ -105,6 +134,13 @@ const tabs: Array<{ id: TabId; label: string; icon: typeof Monitor }> = [
             @change-vault="emit('change-vault')"
             @open-recent-vault="emit('open-recent-vault', $event)"
             @update-ai-grading="emit('update-ai-grading', $event)"
+            @save-review-limits="emit('save-review-limits', $event)"
+            @save-voice-settings="emit('save-voice-settings', $event)"
+            @save-mcp-settings="emit('save-mcp-settings', $event)"
+            @start-mcp="emit('start-mcp')"
+            @stop-mcp="emit('stop-mcp')"
+            @regenerate-mcp-token="emit('regenerate-mcp-token')"
+            @copy-mcp-config="emit('copy-mcp-config', $event)"
             @update-permanent-delete="emit('update-permanent-delete', $event)"
             @update-links-on-rename="emit('update-links-on-rename', $event)"
             @save-attachment-folder="emit('save-attachment-folder', $event)"
@@ -114,8 +150,12 @@ const tabs: Array<{ id: TabId; label: string; icon: typeof Monitor }> = [
             v-else-if="tab === 'appearance'"
             :theme="theme"
             :font-size="fontSize"
+            :editor-line-width="editorLineWidth"
+            :editor-font-family="editorFontFamily"
             @update-theme="emit('update-theme', $event)"
             @update-font-size="emit('update-font-size', $event)"
+            @update-editor-line-width="emit('update-editor-line-width', $event)"
+            @update-editor-font-family="emit('update-editor-font-family', $event)"
           />
           <ModelSettings
             v-else-if="tab === 'model'"

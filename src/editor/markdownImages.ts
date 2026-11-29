@@ -2,8 +2,9 @@ import { syntaxTree } from "@codemirror/language";
 import type { Extension, Range } from "@codemirror/state";
 import { StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { WIKILINK, wikiLinkSpan } from "../markdown/wikilink";
 import { focusSourceOnClick } from "./sourceOnClick";
-import { readingModeChanged, sourceSelectionTouches } from "./readingMode";
+import { readingMode, readingModeChanged, sourceSelectionTouches } from "./readingMode";
 
 /** 可展示的本地 Markdown 图片引用。 */
 export interface MarkdownImageReference {
@@ -13,14 +14,27 @@ export interface MarkdownImageReference {
   source: string;
 }
 
-/** 图片预览的可选交互钩子：编辑器只上报引用与事件，菜单形态由壳层决定。 */
+/** 灯箱放大预览载荷：只向宿主传递已解码的本地 Data URL 与说明文字。 */
+export interface MarkdownImagePreviewPayload {
+  dataUrl: string;
+  alt: string;
+  source: string;
+}
+
+/** 图片预览的可选交互钩子：编辑器只上报引用与事件，菜单与灯箱形态由壳层决定。 */
 export interface MarkdownImageOptions {
   /** 右键已加载图片时回调；不提供则保留原生菜单，编辑模式不吞掉用户默认操作。 */
   onContextMenu?: (image: MarkdownImageReference, event: MouseEvent) => void;
+  /** 阅读态单击或编辑态双击已加载图片时打开灯箱放大查看。 */
+  onPreview?: (image: MarkdownImagePreviewPayload) => void;
 }
 
 /** 插件构造期创建的右键派发函数，身份稳定，可安全交给会被复用的 widget。 */
 type ContextMenuDispatcher = (image: MarkdownImageReference, event: MouseEvent) => void;
+type PreviewDispatcher = (image: MarkdownImagePreviewPayload) => void;
+
+/** 支持内嵌双链预览的图片扩展名白名单。 */
+const EMBED_IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
 
 type ImageState =
   | { status: "loading" }
@@ -47,17 +61,29 @@ function parseImageNode(text: string): Pick<MarkdownImageReference, "alt" | "sou
   return match && isLocalRelativeImageSource(source) ? { alt: match[1], source } : null;
 }
 
-/** 遍历 Markdown 语法树，只返回真正的本地 Image 节点。 */
+/** 遍历 Markdown 语法树，返回标准本地 Image 与 `![[本地图片]]` 内嵌节点。 */
 export function collectMarkdownImages(state: Parameters<typeof syntaxTree>[0]): MarkdownImageReference[] {
   const images: MarkdownImageReference[] = [];
+  const fullText = state.doc.toString();
   syntaxTree(state).iterate({
     enter(node) {
-      if (node.name !== "Image") {
+      if (node.name === "Image") {
+        const parsed = parseImageNode(state.doc.sliceString(node.from, node.to));
+        if (parsed) {
+          images.push({ from: node.from, to: node.to, ...parsed });
+        }
         return;
       }
-      const parsed = parseImageNode(state.doc.sliceString(node.from, node.to));
-      if (parsed) {
-        images.push({ from: node.from, to: node.to, ...parsed });
+      if (node.name === WIKILINK) {
+        const span = wikiLinkSpan(node.node, fullText);
+        if (span.embed && EMBED_IMAGE_EXT.test(span.target) && isLocalRelativeImageSource(span.target)) {
+          images.push({
+            from: node.from,
+            to: node.to,
+            alt: span.label ?? span.target,
+            source: span.target,
+          });
+        }
       }
     },
   });
@@ -74,6 +100,7 @@ class MarkdownImageWidget extends WidgetType {
     private readonly source: string,
     private readonly imageState: ImageState,
     private readonly dispatchContextMenu: ContextMenuDispatcher | undefined,
+    private readonly dispatchPreview: PreviewDispatcher | undefined,
   ) {
     super();
   }
@@ -90,19 +117,35 @@ class MarkdownImageWidget extends WidgetType {
       && JSON.stringify(other.imageState) === JSON.stringify(this.imageState);
   }
 
-  /** 安全构造图片 DOM，不解析任意 HTML。 */
+  /** 安全构造图片 DOM，不解析任意 HTML；阅读态单击或编辑态双击可灯箱放大。 */
   toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement("span");
     wrapper.className = `qc-image-preview is-${this.imageState.status}`;
     if (this.imageState.status === "loaded") {
+      const dataUrl = this.imageState.dataUrl;
       const image = document.createElement("img");
       // 图片解码前后高度差很大，而解码不会产生 DOM 变动；不通知重新测绘，
       // CodeMirror 的高度表会一直停留在占位高度，之后所有点击的落点都会整体偏移。
       image.addEventListener("load", () => view.requestMeasure());
-      image.src = this.imageState.dataUrl;
+      image.src = dataUrl;
       image.alt = this.alt;
-      image.title = this.source;
+      image.title = view.state.facet(readingMode)
+        ? `${this.alt || this.source}（点击放大）`
+        : `${this.source}（双击放大，单击编辑源码）`;
       wrapper.append(image);
+      if (this.dispatchPreview) {
+        image.addEventListener("click", (event) => {
+          if (!view.state.facet(readingMode)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          this.dispatchPreview?.({ dataUrl, alt: this.alt, source: this.source });
+        });
+        image.addEventListener("dblclick", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.dispatchPreview?.({ dataUrl, alt: this.alt, source: this.source });
+        });
+      }
       // 只有解码成功的图片才有可复制/定位的文件；加载中与失败态预览不响应菜单。
       if (this.dispatchContextMenu) {
         wrapper.addEventListener("contextmenu", (event) => {
@@ -116,7 +159,7 @@ class MarkdownImageWidget extends WidgetType {
     } else {
       wrapper.textContent = this.imageState.status === "loading" ? "正在载入图片…" : `图片无法显示：${this.alt || this.source}`;
     }
-    // 点图片回到源码，便于直接改路径或删除。
+    // 编辑态单击图片回到源码，便于直接改路径或删除。
     focusSourceOnClick(wrapper, view, () => this.from);
     return wrapper;
   }
@@ -132,13 +175,13 @@ export function markdownImagePreview(
     decorations: DecorationSet = Decoration.none;
     private readonly states = new Map<string, ImageState>();
     /**
-     * 插件实例内唯一的右键派发函数。
-     *
-     * 原因：widget.eq 只比较可序列化载荷，函数身份无法比较；若每个 widget 各自
-     * 捕获闭包，DOM 复用后会继续用旧 options。这里每个插件只建一次，widget 复用安全。
+     * 插件实例内唯一的派发函数，避免 widget DOM 复用后引用旧闭包。
      */
     private readonly dispatchContextMenu: ContextMenuDispatcher | undefined = options.onContextMenu
       ? (image, event) => { options.onContextMenu?.(image, event); }
+      : undefined;
+    private readonly dispatchPreview: PreviewDispatcher | undefined = options.onPreview
+      ? (image) => { options.onPreview?.(image); }
       : undefined;
     private active = true;
 
@@ -196,7 +239,7 @@ export function markdownImagePreview(
           continue;
         }
         const widget = new MarkdownImageWidget(image.from, image.to, image.alt, image.source,
-          this.stateFor(image.source), this.dispatchContextMenu);
+          this.stateFor(image.source), this.dispatchContextMenu, this.dispatchPreview);
         ranges.push(Decoration.replace({ widget }).range(image.from, image.to));
       }
       return Decoration.set(ranges, true);
