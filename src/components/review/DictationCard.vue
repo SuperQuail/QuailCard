@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Lightbulb, Volume2, X } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { buildWordHint, maskWordInExample } from "../../domain/dictationHint";
 import { checkDictation, synthesizeSpeech } from "../../services/stores/reviewStore";
 import { resolveError } from "../../utils/errorMessage";
@@ -23,6 +23,7 @@ const emit = defineEmits<{
 }>();
 
 const answer = ref("");
+const answerInput = ref<HTMLInputElement | null>(null);
 const correct = ref<boolean | null>(null);
 const expected = ref("");
 const revealed = ref(false);
@@ -91,22 +92,34 @@ async function speak(): Promise<void> {
   window.speechSynthesis.speak(utterance);
 }
 
-/** 听写卡键盘：未揭示时 Tab 展开提示，空格提交/揭示，揭示后 1/2/3 自评。 */
+/** 输入框回车检查答案：忽略输入法组合期，避免中文输入法回车误提交。 */
+function handleInputEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  void check();
+}
+
+/** 听写卡键盘：未揭示时 Tab 展开提示（不劫持外部输入框），空格提交/揭示，揭示后 1/2/3 自评。 */
 function handleKeydown(event: KeyboardEvent): void {
   if (props.suspended || props.busy) return;
-  if (event.key === "Tab" && !revealed.value) {
+  const target = event.target as HTMLElement | null;
+  const inOtherInput = (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+    && target !== answerInput.value;
+  if (event.key === "Tab" && !revealed.value && !inOtherInput) {
     event.preventDefault();
     showNextHint();
     return;
   }
-  const target = event.target as HTMLElement | null;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
     return;
   }
   if (event.key === " ") {
     event.preventDefault();
     if (!revealed.value) {
-      void check();
+      if (answer.value.trim()) {
+        void check();
+      } else {
+        reveal();
+      }
     }
     return;
   }
@@ -115,7 +128,12 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => window.addEventListener("keydown", handleKeydown));
+onMounted(() => {
+  window.addEventListener("keydown", handleKeydown);
+  if (!props.suspended) {
+    void nextTick(() => answerInput.value?.focus());
+  }
+});
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleKeydown);
   window.speechSynthesis?.cancel();
@@ -159,7 +177,7 @@ onBeforeUnmount(() => {
 
   <div class="mt-7">
     <div class="flex items-center gap-2 rounded-lg border bg-bg-paper p-1.5 transition" :class="correct === true ? 'border-success' : correct === false ? 'border-danger' : 'border-hairline focus-within:border-accent'">
-      <input v-model="answer" class="h-10 min-w-0 flex-1 bg-transparent px-2.5 text-center text-[16px] tracking-wide !outline-none focus:!outline-none focus-visible:!outline-none" :disabled="revealed" placeholder="输入单词" @keyup.enter="check" />
+      <input ref="answerInput" v-model="answer" class="h-10 min-w-0 flex-1 bg-transparent px-2.5 text-center text-[16px] tracking-wide !outline-none focus:!outline-none focus-visible:!outline-none" :disabled="revealed" placeholder="输入单词" @keydown.enter="handleInputEnter" />
       <span v-if="correct !== null" class="grid size-8 shrink-0 place-items-center rounded-md text-white" :class="correct ? 'bg-success' : 'bg-danger'">
         <Check v-if="correct" :size="14" />
         <X v-else :size="14" />

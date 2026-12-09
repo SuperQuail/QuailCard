@@ -3,7 +3,7 @@ import { Trophy } from "@lucide/vue";
 import { computed } from "vue";
 import type { PracticeSettings } from "../../domain/types";
 
-/** 结算页：展示本轮成绩，并给出再来一轮 / 调整设置 / 返回三个出口。 */
+/** 结算页：展示本轮成绩，并提供只重练错词 / 再来一轮 / 调整设置 / 返回出口。 */
 const props = defineProps<{
   wordCount: number;
   pageCount: number;

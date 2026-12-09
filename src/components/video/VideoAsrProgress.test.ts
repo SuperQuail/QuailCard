@@ -17,7 +17,6 @@ describe("Whisper 实测进度", () => {
     expect(wrapper.text()).toContain("Whisper 50%");
     expect(wrapper.text()).toContain("音频约 01:00 / 02:00");
     expect(wrapper.text()).toContain("平均约 2.00×");
-    expect(wrapper.text()).toContain("非实时瞬时速度");
     expect(wrapper.get("progress").attributes("value")).toBe("50");
     expect(wrapper.text()).not.toContain("剩余");
     wrapper.unmount();

@@ -68,7 +68,7 @@ describe("FileTree 工作区入口", () => {
   /** 搜索可以直接输入，不再弹出命令面板或误触发笔记跳转。 */
   test("标题数量下显示可输入的搜索框", async () => {
     const wrapper = mountTree({ notes: [testNote("笔记.md")], folderNames: [], activeNotePath: null, dueCount: 3 });
-    expect(wrapper.get("header").text()).toContain("1 篇笔记");
+    expect(wrapper.get("header").text()).toContain("1 项文档");
     const search = wrapper.get('input[aria-label="搜索笔记"]');
     expect(search.attributes("type")).toBe("search");
     expect(wrapper.get(".tree-search").findComponent(Search).exists()).toBe(true);
@@ -100,11 +100,11 @@ describe("FileTree 工作区入口", () => {
     }
     await wrapper.get('header button[title="新建笔记"]').trigger("click");
     await wrapper.get("input.tree-input").setValue("新笔记");
-    await wrapper.get("input.tree-input").trigger("keyup.enter");
+    await wrapper.get("input.tree-input").trigger("keydown.enter");
     expect(wrapper.emitted("note-created")).toEqual([["英语", "新笔记"]]);
     await wrapper.get('header button[title="新建文件夹"]').trigger("click");
     await wrapper.get("input.tree-input").setValue("新目录");
-    await wrapper.get("input.tree-input").trigger("keyup.enter");
+    await wrapper.get("input.tree-input").trigger("keydown.enter");
     expect(wrapper.emitted("folder-created")).toEqual([["新目录"]]);
   });
 
@@ -421,19 +421,19 @@ describe("FileTree 单词组入口", () => {
     const input = wrapper.get("input.tree-input");
     expect(input.attributes("placeholder")).toBe("单词组名称");
     await input.setValue("核心词");
-    await input.trigger("keyup.enter");
+    await input.trigger("keydown.enter");
     expect(wrapper.emitted("word-group-created")).toEqual([["英语", "核心词"]]);
   });
 
-  /** 右键空白处：新建单词组落到当前笔记所在目录。 */
-  test("右键空白处新建单词组使用当前笔记目录", async () => {
+  /** 右键空白处：新建单词组显式落到根目录，不被当前打开的子目录劫持。 */
+  test("右键空白处新建单词组落到根目录", async () => {
     const wrapper = mountTree({ notes: [testNote("英语/单词.md")], folderNames: ["英语"], activeNotePath: "英语/单词.md", dueCount: 0 });
     await wrapper.get(".file-tree").trigger("contextmenu", { clientX: 300, clientY: 300 });
     [...document.body.querySelectorAll("button")].find((button) => button.textContent?.trim() === "新建单词组")!.click();
     await wrapper.vm.$nextTick();
     await wrapper.get("input.tree-input").setValue("核心词");
-    await wrapper.get("input.tree-input").trigger("keyup.enter");
-    expect(wrapper.emitted("word-group-created")).toEqual([["英语", "核心词"]]);
+    await wrapper.get("input.tree-input").trigger("keydown.enter");
+    expect(wrapper.emitted("word-group-created")).toEqual([["", "核心词"]]);
   });
 
   /** 组行图标使用 Languages，Markdown 笔记保持文件图标。 */
@@ -461,7 +461,7 @@ describe("FileTree 单词组入口", () => {
     const input = wrapper.get("input.tree-input");
     expect((input.element as HTMLInputElement).value).toBe("核心词");
     await input.setValue("高频词");
-    await input.trigger("keyup.enter");
+    await input.trigger("keydown.enter");
     const event = wrapper.emitted("rename-note")![0] as [string, string, (error?: string) => void];
     expect(event[0]).toBe("英语/核心词.qword");
     expect(event[1]).toBe("英语/高频词.qword");

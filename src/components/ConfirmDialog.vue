@@ -1,7 +1,3 @@
-<!----------------------------------------------------------------
- 通用危险操作确认框：只渲染标题、正文与两个选择按钮，
- 不含业务状态；是否危险、是否展示由调用方决定。
----------------------------------------------------------------->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 
@@ -52,6 +48,7 @@ function handleKeydown(event: KeyboardEvent): void {
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
+    event.stopImmediatePropagation();
     emit("cancel");
     return;
   }
@@ -60,6 +57,7 @@ function handleKeydown(event: KeyboardEvent): void {
   }
   event.preventDefault();
   event.stopPropagation();
+  event.stopImmediatePropagation();
   // 只按「是否聚焦取消按钮」分流：其余焦点位置（确认按钮、对话框、窗口）都视为确认。
   if (event.target === cancelButton.value) {
     emit("cancel");
@@ -68,9 +66,9 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
-// 监听挂在 window 上：焦点即使临时跑到按钮之外，键盘操作依然可用。
-onMounted(() => window.addEventListener("keydown", handleKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
+// 捕获阶段挂在 window 上：确保确认框始终优先消费 Esc/Enter，避免底层弹窗同帧被关。
+onMounted(() => window.addEventListener("keydown", handleKeydown, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown, true));
 </script>
 
 <template>

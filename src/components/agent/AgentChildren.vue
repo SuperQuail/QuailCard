@@ -21,9 +21,6 @@ const VIEWPORT_HEIGHT = 320;
 const INDENT_STEP = 16;
 const INDENT_BASE = 12;
 const STATUS_LABELS: Record<string, string> = { running: "运行中", idle: "空闲", ready: "可恢复" };
-/** 长句只作为面板栏 title：正文里一句话够用，不再占一行。 */
-const PANEL_HINT = "空闲或可恢复不代表任务已完成；接收也不等于执行完成。";
-/** 孙级操作区只留短词，完整解释进 title，避免每行再堆一行说明。 */
 const CHILD_HINT = "追加要求请通过直接父任务协调";
 
 /** 虚拟列表实例：浮层要拿它内部的滚动容器，因此与列表同级渲染。 */
@@ -77,15 +74,14 @@ watch(() => props.rootId, closeTarget);
 
 <template>
   <div class="children-panel" aria-label="子 Agent 任务树">
-    <!-- 面板栏：左侧摘要，右侧刷新；说明句只进 title，不占正文行。 -->
-    <div class="panel-bar" :title="PANEL_HINT">
+    <div class="panel-bar">
       <span class="summary">{{ summary }}</span>
       <button type="button" class="panel-action" aria-label="刷新子任务" title="刷新子任务" :disabled="disabled" @click="emit('refreshChildren')">
         <RefreshCw :size="13" />
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="!rows.length" class="hint">暂无子任务。任务派生后会显示在这里。</p>
+    <p v-if="!rows.length" class="hint">暂无子任务</p>
     <AgentVirtualList v-else ref="list" :count="rows.length" :item-height="ROW_HEIGHT" :viewport-height="VIEWPORT_HEIGHT" aria-label="子任务列表">
       <template #default="{ index }">
         <div class="row" :data-agent-id="rowAt(index).child.agentId" :data-depth="rowAt(index).depth" :style="{ paddingInlineStart: rowIndent(rowAt(index).depth) }">
@@ -113,7 +109,7 @@ watch(() => props.rootId, closeTarget);
       <textarea v-model="draft" class="field-textarea" aria-label="给子任务追加消息" rows="3" placeholder="补充要求或继续委派（最多 16000 字符 / UTF-8 16 KiB）" />
       <p v-if="validation" class="error" role="alert">{{ validation }}</p>
       <div class="compose-foot">
-        <span class="hint">{{ [...draft].length }}/16000 · 接收不等于执行完成</span>
+        <span class="hint">{{ [...draft].length }}/16000</span>
         <button type="submit" class="panel-action" :disabled="disabled">发送追加消息</button>
         <button type="button" class="panel-action" @click="closeTarget">取消</button>
       </div>

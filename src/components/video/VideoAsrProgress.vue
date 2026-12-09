@@ -17,7 +17,6 @@ const metrics = computed(() => asrMeasurements(props.progress));
       <progress class="h-1.5 w-full accent-accent-strong" aria-label="当前分 P Whisper 转写进度" :value="metrics.percent" max="100" />
       <p>Whisper {{ metrics.percent }}%<template v-if="metrics.processed !== null && metrics.total !== null"> · 音频约 {{ formatDuration(metrics.processed) }} / {{ formatDuration(metrics.total) }}</template></p>
       <p>本次观测耗时 {{ formatDuration(metrics.elapsed) }}<template v-if="metrics.speed !== null"> · 平均约 {{ metrics.speed.toFixed(2) }}×（音频秒/秒）</template></p>
-      <p class="text-ink-3">按组件进度更新；音频量与平均速度由视频时长估算，非实时瞬时速度。</p>
     </template>
   </div>
 </template>

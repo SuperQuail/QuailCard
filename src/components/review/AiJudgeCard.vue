@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AlertCircle, ChevronDown, ChevronUp, CircleCheck, LoaderCircle, Sparkles, Square, Volume2, X } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import * as backend from "../../api/backend";
 import { evaluateAnswer, voiceSettings } from "../../services/stores/reviewStore";
 import { registerExternalSpeechStop, stopTextSpeech } from "../../services/textSpeech";
@@ -34,6 +34,7 @@ const emit = defineEmits<{
 
 type AiState = "idle" | "checking" | "correct" | "incorrect";
 const answer = ref("");
+const answerInput = ref<HTMLTextAreaElement | null>(null);
 const state = ref<AiState>("idle");
 const feedback = ref("");
 const suggested = ref("");
@@ -198,10 +199,22 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
+/** 快捷键 Ctrl/Cmd+Enter 提交，避免中文输入法选词回车或换行误提交。 */
+function handleAnswerKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    void submit();
+  }
+}
+
 let unregisterSpeechStop: (() => void) | null = null;
 onMounted(() => {
   window.addEventListener("keydown", handleKeydown);
   unregisterSpeechStop = registerExternalSpeechStop(stopTts);
+  if (!props.suspended) {
+    void nextTick(() => answerInput.value?.focus());
+  }
 });
 onBeforeUnmount(() => {
   unregisterSpeechStop?.();
@@ -236,11 +249,12 @@ onBeforeUnmount(() => {
 
   <div class="mt-6">
     <textarea
+      ref="answerInput"
       v-model="answer"
       class="field-textarea !min-h-24 !text-[14px] !leading-6"
       :disabled="state === 'checking' || state === 'correct' || state === 'incorrect'"
-      placeholder="在这里写下你的回答，或点击下方语音口述…"
-      @keydown.enter.exact.prevent="submit"
+      placeholder="在这里写下你的回答（Ctrl+Enter 提交），或点击下方语音口述…"
+      @keydown="handleAnswerKeydown"
     />
     <VoiceInputBar
       v-if="state === 'idle'"

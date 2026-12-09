@@ -27,8 +27,8 @@ beforeEach(() => {
 describe("左栏页签", () => {
   test("默认显示文件树", () => {
     const wrapper = mountSidebar();
-    expect(wrapper.find("file-tree-stub").exists()).toBe(true);
-    expect(wrapper.find("tag-panel-stub").exists()).toBe(false);
+    expect(wrapper.find("file-tree-stub").isVisible()).toBe(true);
+    expect(wrapper.find("tag-panel-stub").isVisible()).toBe(false);
     wrapper.unmount();
   });
 
@@ -36,8 +36,8 @@ describe("左栏页签", () => {
     const wrapper = mountSidebar();
     await wrapper.get('[role="tab"][aria-selected="false"]').trigger("click");
     expect(leftSidebarTab.value).toBe("tags");
-    expect(wrapper.find("tag-panel-stub").exists()).toBe(true);
-    expect(wrapper.find("file-tree-stub").exists()).toBe(false);
+    expect(wrapper.find("tag-panel-stub").isVisible()).toBe(true);
+    expect(wrapper.find("file-tree-stub").isVisible()).toBe(false);
     wrapper.unmount();
   });
 

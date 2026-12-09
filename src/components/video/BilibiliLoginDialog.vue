@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { LogIn, RotateCw, TriangleAlert, X } from "@lucide/vue";
+import { onBeforeUnmount, onMounted } from "vue";
 import type { VideoLoginStatus } from "../../domain/video";
 
 defineProps<{ login: VideoLoginStatus | null }>();
@@ -9,10 +10,22 @@ const emit = defineEmits<{ close: []; retry: [] }>();
 function broken(state: string): boolean {
   return ["expired", "timeout", "failed"].includes(state);
 }
+
+/** 捕获 Esc 关闭登录弹窗，防止穿透关闭底层视频工作区。 */
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+  emit("close");
+}
+
+onMounted(() => window.addEventListener("keydown", handleKeydown, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown, true));
 </script>
 
 <template>
-  <div class="fixed inset-0 z-80 grid place-items-center bg-ink/30 px-4" role="dialog" aria-label="扫码登录 B 站">
+  <div class="fixed inset-0 z-80 grid place-items-center bg-ink/30 px-4" role="dialog" aria-label="扫码登录 B 站" @click.self="emit('close')">
     <section class="w-full max-w-[340px] space-y-3 rounded-2xl border border-hairline bg-bg-paper p-5 text-center">
       <header class="flex items-center justify-between">
         <p class="flex items-center gap-2 text-[13px] font-medium"><LogIn :size="15" :stroke-width="1.8" />扫码登录 B 站</p>
@@ -26,13 +39,9 @@ function broken(state: string): boolean {
       </p>
 
       <p class="text-[12px] text-ink-2">{{ login?.message ?? "请使用 B 站客户端扫码" }}</p>
-      <p v-if="login && broken(login.state)" class="flex items-center justify-center gap-1 text-[12px] text-ink-2">
-        <TriangleAlert :size="13" />可重新获取二维码
-      </p>
       <button v-if="login && broken(login.state)" class="primary-btn mx-auto" @click="emit('retry')">
         <RotateCw :size="14" />重新获取
       </button>
-      <p class="text-[11px] text-ink-3">Cookie 只保存在本机加密保险库，不会写入日志或上传。</p>
     </section>
   </div>
 </template>

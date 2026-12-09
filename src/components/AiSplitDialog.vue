@@ -4,7 +4,6 @@ import { computed, ref } from "vue";
 import type { AiSplitState } from "../services/aiSplitTypes";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
 
-/** 草稿列表滚动容器：浮层滚动条与它同级。 */
 const draftsScroll = ref<HTMLElement | null>(null);
 
 const props = defineProps<{ state: AiSplitState; providerConfigured: boolean }>();
@@ -17,10 +16,17 @@ const emit = defineEmits<{
 const selectionText = computed(() => props.state.snapshot?.selection?.excerpt ?? "");
 const phases = { preparing: "正在准备笔记…", planning: "正在规划考点清单…", generating: "正在生成记忆卡片…", lookup: "正在查询词典…", validating: "正在校验草稿…" };
 const progressText = computed(() => `${props.state.stopping ? "正在停止生成…" : phases[props.state.phase]} 已生成 ${props.state.generatedCount} 张有效草稿`);
+/** 仅在选范围阶段允许点遮罩关闭，避免生成中或草稿就绪时误点外部丢稿。 */
+function handleBackdropClose(): void {
+  if (props.state.saving || props.state.step === "running" || (props.state.step === "drafts" && props.state.drafts.length > 0)) {
+    return;
+  }
+  emit("close");
+}
 </script>
 
 <template>
-  <div class="overlay-backdrop flex items-start justify-center pt-20" @click.self="emit('close')">
+  <div class="overlay-backdrop flex items-start justify-center pt-20" @click.self="handleBackdropClose">
     <div class="modal-panel w-full max-w-[480px] p-5">
       <header class="mb-4 flex items-center justify-between">
         <h2 class="flex items-center gap-2 text-[14px] font-semibold">
@@ -39,7 +45,6 @@ const progressText = computed(() => `${props.state.stopping ? "正在停止生�
         <div class="mb-3 grid grid-cols-2 gap-2">
           <button type="button" class="rounded-lg border p-3 text-left transition" :class="state.scope === 'note' ? 'border-accent bg-bg-active/40' : 'border-hairline hover:border-accent/50'" @click="emit('scope', 'note')">
             <p class="text-[12px] font-medium">整篇笔记</p>
-            <p class="mt-0.5 text-[10px] text-ink-3">通读全文提炼知识点</p>
           </button>
           <button type="button" class="rounded-lg border p-3 text-left transition" :class="state.scope === 'selection' ? 'border-accent bg-bg-active/40' : 'border-hairline hover:border-accent/50'" :disabled="!selectionText" @click="emit('scope', 'selection')">
             <p class="text-[12px] font-medium">选中段落</p>

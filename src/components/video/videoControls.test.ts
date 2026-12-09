@@ -102,7 +102,7 @@ describe("视频链接控件", () => {
     /** 截图复选框按标签文本定位，禁用契约只取决于输出模式。 */
     const screenshot = () => wrapper.findAll("label").find(label => label.text().includes("生成关键画面截图"))!.get('input[type="checkbox"]');
     /** 字幕单选同样按标签文本定位，避免依赖 DOM 顺序。 */
-    const transcript = () => wrapper.findAll("label").find(label => label.text().includes("字幕："))!.get('input[type="radio"]');
+    const transcript = () => wrapper.findAll("label").find(label => label.text().includes("时间轴字幕稿"))!.get('input[type="radio"]');
     expect(screenshot().attributes("disabled")).toBeUndefined();
     await transcript().setValue();
     await wrapper.setProps({ mode: "transcript" });

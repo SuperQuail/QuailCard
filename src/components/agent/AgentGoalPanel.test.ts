@@ -56,7 +56,7 @@ test("目标证据可展开完整安全来源信息", async () => {
   const wrapper = mount(AgentGoalPanel, { props: { ...props(), goal: { ...goal(), acceptanceCriteria: [], evidence: [{ criterionIndex: 2, goalRevision: 9, sourceVersion: "source-v3", receiptRef: '<a href="javascript:evil()">receipt</a>' }] } } });
   const details = wrapper.get(".agent-evidence"); expect(details.attributes("open")).toBeUndefined();
   (details.element as HTMLDetailsElement).open = true; await details.trigger("toggle");
-  for (const value of ["criterionIndex", "2", "goalRevision", "9", "sourceVersion", "source-v3", "receiptRef", "receipt"]) expect(details.text()).toContain(value);
+  for (const value of ["验收条件", "2", "目标版本", "9", "来源版本", "source-v3", "收据引用", "receipt"]) expect(details.text()).toContain(value);
   expect(wrapper.find("a").exists()).toBe(false);
 });
 

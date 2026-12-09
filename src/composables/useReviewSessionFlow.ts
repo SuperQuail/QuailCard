@@ -51,22 +51,13 @@ export function useReviewSessionFlow(options: { showToast: (message: string) => 
     };
   }
 
-  /** 工作区入口优先恢复正在进行的会话，首次进入展示学习看板与组卷启动页。 */
+  /** 全库复习入口：已有全库会话时继续，避免被挂起的单篇复习劫持复习中心。 */
   function startTodayReview(): void {
-    if (reviewSession.value.id) {
+    if (reviewSession.value.id && !reviewSession.value.notePath) {
       reviewSession.value.open = true;
       return;
     }
-    reviewSession.value = {
-      id: crypto.randomUUID(),
-      open: true,
-      title: "复习中心",
-      notePath: null,
-      includeAll: false,
-      launcher: true,
-      filter: null,
-      practiceOnly: false,
-    };
+    openReviewLauncher();
   }
 
   /** 从组卷启动页按筛选条件启动新一轮复习。 */

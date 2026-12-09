@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CircleCheck, LoaderCircle, MessageSquarePlus, Send, X } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as backend from "../../api/backend";
 import type { InterviewFollowUpTurn } from "../../domain/types";
 import { resolveError } from "../../utils/errorMessage";
@@ -36,6 +36,7 @@ const turns = ref<DisplayTurn[]>([]);
 const currentQuestion = ref("");
 const currentFocus = ref("");
 const draftAnswer = ref("");
+const draftInput = ref<HTMLTextAreaElement | null>(null);
 const loading = ref(false);
 const errorMessage = ref("");
 
@@ -43,6 +44,20 @@ const canAskMore = computed(() => !loading.value && !currentQuestion.value && tu
 const hasActiveDialog = computed(() => Boolean(currentQuestion.value || loading.value));
 
 watch(hasActiveDialog, (active) => emit("active-change", active), { immediate: true });
+watch(currentQuestion, (question) => {
+  if (question && !props.suspended) {
+    void nextTick(() => draftInput.value?.focus());
+  }
+});
+
+/** 仅允许 Ctrl/Cmd+Enter 提交追问，避免中文输入法选词回车或换行误提交。 */
+function handleFollowUpKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    void submitFollowUpAnswer();
+  }
+}
 
 /** 请求面试官生成下一道针对性二层追问。 */
 async function askFollowUp(): Promise<void> {
@@ -155,7 +170,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
       </div>
     </div>
 
-    <!-- 当前待作答的追问 -->
     <div v-if="currentQuestion" class="rounded-lg border border-accent/50 bg-bg-side/70 p-4">
       <div class="flex items-center justify-between gap-2">
         <span class="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent-strong">
@@ -169,11 +183,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
         <CardMarkdown :text="currentQuestion" size="compact" />
       </div>
       <textarea
+        ref="draftInput"
         v-model="draftAnswer"
         class="field-textarea mt-3 !min-h-18 !text-[13px] !leading-5"
         :disabled="loading"
-        placeholder="用自己的话回应追问（支持下方语音口述）…"
-        @keydown.enter.exact.prevent="void submitFollowUpAnswer()"
+        placeholder="用自己的话回应追问（Ctrl+Enter 提交）…"
+        @keydown="handleFollowUpKeydown"
       />
       <VoiceInputBar
         :disabled="loading"
@@ -195,7 +210,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
       </div>
     </div>
 
-    <!-- 触发按钮（空闲且未达 2 轮上限） -->
     <div v-else-if="canAskMore" class="flex items-center justify-center">
       <button
         type="button"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { X } from "@lucide/vue";
 import type { AgentChange } from "../../domain/agent";
 import { agentDiff } from "../../domain/agentDiff";
@@ -15,6 +15,17 @@ const labels: Record<string, string> = { applied: "已应用", undone: "已撤�
 const pageLabels: Record<string, string> = { added: "新增", removed: "删除", changed: "修改" };
 const pageTone: Record<string, string> = { added: "text-success", removed: "text-danger", changed: "text-ink-2" };
 const title = computed(() => (wordGroupChanges.value ? "Agent 单词组差异" : "Agent 笔记差异"));
+
+/** 按 Esc 关闭差异弹窗，避免因容器不可聚焦导致键盘无法退出。 */
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  emit("close");
+}
+
+onMounted(() => window.addEventListener("keydown", handleKeydown, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown, true));
 </script>
 <template>
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-6" @click.self="emit('close')">
@@ -41,7 +52,7 @@ const title = computed(() => (wordGroupChanges.value ? "Agent 单词组差异" :
       <div v-else class="min-h-0 overflow-auto py-3 font-mono text-[12px] leading-6">
         <pre v-for="(line, index) in lines" :key="index" class="whitespace-pre-wrap break-all px-4" :class="{ 'bg-success/10 text-success': line.kind === 'add', 'bg-danger/10 text-danger': line.kind === 'remove' }">{{ line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' ' }} {{ line.text }}</pre>
       </div>
-      <footer class="flex flex-wrap items-center gap-3 border-t border-hairline p-4 text-[11px] text-ink-3"><span class="flex-1">撤销前会检查后续编辑；新建{{ wordGroupChanges ? "单词组" : "笔记" }}撤销后保留回收副本。</span><button class="ghost-btn" @click="emit('note', change.path)">{{ wordGroupChanges ? "打开单词组" : "打开笔记" }}</button><button class="primary-btn" :disabled="busy || change.state !== 'applied'" @click="emit('undo', change.id)">撤销此改动</button></footer>
+      <footer class="flex flex-wrap items-center gap-3 border-t border-hairline p-4 text-[11px] text-ink-3"><span class="flex-1">撤销前会自动核对后续改动。</span><button class="ghost-btn" @click="emit('note', change.path)">{{ wordGroupChanges ? "打开单词组" : "打开笔记" }}</button><button class="primary-btn" :disabled="busy || change.state !== 'applied'" @click="emit('undo', change.id)">撤销此改动</button></footer>
     </section>
   </div>
 </template>

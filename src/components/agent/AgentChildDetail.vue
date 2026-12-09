@@ -60,8 +60,7 @@ function interrupt(): void { if (!props.disabled && child.value?.status === "run
       <p v-if="loading" role="status">正在加载子任务历史…</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="managementError && managementError !== error" role="alert">{{ managementError }}</p>
-      <p v-if="!validRun && validSession" class="hint">当前无实时轮次，显示已保存历史；不影响父任务。</p>
-      <p v-if="!validSession && !validRun && !loading" class="hint">暂无可查看的子任务记录。</p>
+      <p v-if="!validSession && !validRun && !loading" class="hint">暂无子任务记录。</p>
       <AgentTranscript v-if="validSession || validRun" :id="id" :session="validSession" :run="validRun" @open-child="emit('openChild', $event)" />
     </div>
     <VirtualScrollbar :target="detailScroll" />
@@ -70,9 +69,8 @@ function interrupt(): void { if (!props.disabled && child.value?.status === "run
       <textarea id="child-detail-message" v-model="draft" class="field-textarea" aria-label="详情追加消息" :disabled="disabled" rows="2" />
       <p v-if="validation" role="alert">{{ validation }}</p>
       <button type="submit" class="primary-btn" :disabled="disabled">追加消息</button>
-      <p class="hint">只发送给该子任务，不替换父会话草稿。</p>
     </form>
-    <p v-else class="relation-hint">仅可给直接子任务追加消息；后代任务请通过直接父任务协调。</p>
+    <p v-else class="relation-hint">仅可给直接子任务追加消息</p>
   </aside>
 </template>
 <style scoped>

@@ -152,7 +152,6 @@ watch(() => props.session?.id, () => { selectedReview.value = ""; follow.value =
         <div v-if="empty" class="pb-1 text-center">
           <div class="mx-auto mb-5 grid size-12 place-items-center rounded-2xl bg-bg-side text-accent-strong"><Bot :size="26" /></div>
           <h1 class="text-[24px] font-medium tracking-tight sm:text-[28px]">今天想学点什么？</h1>
-          <p class="mt-3 text-[14px] leading-6 text-ink-2">从你的笔记出发，理解、整理，再记牢。</p>
           <div class="mt-6 flex flex-wrap justify-center gap-2">
             <button v-for="suggestion in suggestions" :key="suggestion.text" class="rounded-full border border-hairline px-4 py-2 text-[13px] text-ink-2 transition-colors hover:bg-bg-side disabled:cursor-default disabled:opacity-40" :disabled="!ready || running || loading" @click="emit('send', suggestion.text)">{{ suggestion.label }}</button>
           </div>

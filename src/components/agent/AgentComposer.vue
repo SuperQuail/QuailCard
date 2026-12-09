@@ -54,17 +54,23 @@ function resizeInput(): void {
   element.style.height = `${Math.min(200, Math.max(48, element.scrollHeight))}px`;
   element.style.overflowY = element.scrollHeight > 200 ? "auto" : "hidden";
 }
-/** 输入 @ 时保留草稿，同时显示明确的资料范围选择。 */
+/** 仅在开头或非邮箱字符后输入 @ 时展开资料范围选择，兼容中文后直接 @ 且避免邮箱误触发。 */
 function input(event: Event): void {
   const value = (event.target as HTMLTextAreaElement).value;
   emit("draft", value);
-  if (value.endsWith("@")) scopeOpen.value = true;
+  if (/(?:^|[^A-Za-z0-9._+-])@$/.test(value)) scopeOpen.value = true;
   resizeInput();
 }
 /** 点击与键盘发送共用条件，避免空白或加载中的请求。 */
 function send(): void { if (canSend.value) emit("send", props.draft); }
-/** 中文候选确认和带修饰键的换行保留浏览器行为。 */
+/** Esc 关闭范围选择；中文候选确认和带修饰键的换行保留浏览器行为。 */
 function keydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && scopeOpen.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    scopeOpen.value = false;
+    return;
+  }
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
   event.preventDefault();
   send();
@@ -135,7 +141,6 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
         <button v-else class="composer-action grid size-9 shrink-0 place-items-center rounded-full transition-colors" aria-label="发送" title="发送" :disabled="!canSend" @click="send"><ArrowUp :size="20" :stroke-width="2.25" /><span class="sr-only">发送</span></button>
       </div>
     </div>
-    <p class="px-2 text-center text-[11px] leading-5 text-ink-2"><span class="hidden sm:inline">Enter 发送 · Shift+Enter 换行 · </span>修改直接保存，可查看差异并撤销</p>
   </div>
 </template>
 

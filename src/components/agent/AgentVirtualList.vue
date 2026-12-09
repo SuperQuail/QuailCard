@@ -5,7 +5,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
  * 通用窗口化列表（虚拟滚动）：行高固定，只渲染可视窗口 ± overscan 的行，
  * 窗口之外用上下两个 aria-hidden spacer 撑起高度，滚动条长度与真实内容一致。
  * 纯展示组件：不认识任何业务字段，行内容由父级 scoped slot 按 index 渲染。
- * 做法参考 DSH TrajectoryTable：估算行高 + overscan + 上下 spacer 撑高。
  */
 const props = withDefaults(
   defineProps<{

@@ -1,7 +1,3 @@
-<!----------------------------------------------------------------
- 本机 MCP 服务设置区：展示监听状态与端点、自动启动/端口/鉴权开关，
- 以及通过后端直接写入剪贴板的客户端配置复制与 Token 轮换入口。
- ---------------------------------------------------------------->
 <script setup lang="ts">
 import { Copy, Play, RefreshCw, Save, Square, Terminal } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
@@ -62,8 +58,8 @@ function savePort(): void {
 </script>
 
 <template>
-  <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">MCP 服务（外部 Agent 接入）</p>
+  <section id="mcp-settings-section" class="mt-6">
+    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">MCP 服务</p>
 
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
@@ -78,7 +74,6 @@ function savePort(): void {
         </div>
         <p class="mt-1 truncate font-mono text-[11px] text-ink-2" :title="displayEndpoint">{{ displayEndpoint }}</p>
         <p v-if="status.error" class="mt-1 text-[11px] text-danger">{{ status.error }}</p>
-        <p v-else class="mt-1 text-[11px] text-ink-3">仅监听本机 127.0.0.1 回环地址，供 Claude Code、Cursor、Codex 等外部客户端读写当前知识库与卡片</p>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">
         <button
@@ -103,10 +98,7 @@ function savePort(): void {
     </div>
 
     <div class="setting-row">
-      <div>
-        <p class="text-[12px] font-medium">打开文件夹时自动启动 MCP</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">选择或切换知识库后自动监听并原地热切换，离开知识库时自动停止</p>
-      </div>
+      <p class="text-[12px] font-medium">打开知识库时自动启动 MCP</p>
       <button
         type="button"
         role="switch"
@@ -122,7 +114,6 @@ function savePort(): void {
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <label for="mcp-port-input" class="text-[12px] font-medium">本机监听端口</label>
-        <p class="mt-0.5 text-[11px] text-ink-3">范围 1024–65535；服务运行中保存新端口会自动平滑重启</p>
         <div class="mt-2 flex items-center gap-2">
           <input
             id="mcp-port-input"
@@ -150,7 +141,6 @@ function savePort(): void {
     <div class="setting-row">
       <div class="min-w-0 flex-1 pr-3">
         <p class="text-[12px] font-medium">要求 Bearer Token 鉴权</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">推荐保持开启；Token 独立存于本机配置目录，复制配置时由后端直接写入剪贴板</p>
       </div>
       <div class="flex shrink-0 items-center gap-2">
         <button
@@ -178,8 +168,7 @@ function savePort(): void {
 
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
-        <p class="text-[12px] font-medium">快速复制外部客户端配置</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">自动包含当前端口与 Bearer Token，直接粘贴到目标客户端即可使用</p>
+        <p class="text-[12px] font-medium">快速复制客户端配置</p>
         <div class="mt-2.5 flex flex-wrap gap-2">
           <button type="button" class="ghost-btn border border-hairline" @click="emit('copy-config', 'generic')">
             <Copy :size="11" />复制通用 JSON 配置

@@ -41,6 +41,12 @@ const selectedTarget = ref(props.wordGroups[0]?.path ?? "");
 const addedMessage = ref("");
 let disposed = false;
 
+/** 切换目标单词组时重置已加入提示，允许将同一词收入多个单词组。 */
+watch(selectedTarget, () => {
+  addedMessage.value = "";
+  error.value = "";
+});
+
 const phonetic = computed(() => normalizePhonetic(entry.value?.phonetic ?? ""));
 const dictMeaning = computed(() => formatDictionaryMeaning(entry.value?.translation));
 const badges = computed(() => extractDictionaryBadges(entry.value));

@@ -39,7 +39,7 @@ watch(loggedIn, value => { if (!value) userMenuOpen.value = false; });
     <header class="flex h-14 shrink-0 items-center gap-1 px-3 sm:gap-2 sm:px-5">
       <span class="shrink-0 text-[15px] font-medium">视频转笔记</span>
       <span class="min-w-0 flex-1 truncate px-2 text-[12px] text-ink-2">
-        {{ flow.state.probe?.title ?? "粘贴 B 站链接，生成结构化笔记或字幕稿" }}
+        {{ flow.state.probe?.title ?? "" }}
       </span>
       <div v-if="loggedIn" class="relative">
         <button
@@ -130,11 +130,6 @@ watch(loggedIn, value => { if (!value) userMenuOpen.value = false; });
           @open-note="(path: string) => emit('open-note', path)"
           @restart="flow.retry"
         />
-
-        <p v-if="!task" class="px-1 text-[12px] leading-6 text-ink-3">
-          提示：有字幕的视频直接读取 B 站字幕（登录后可取 AI 字幕）；没有字幕时用本地 Whisper 转写。
-          截图默认开启，可在设置中关闭或调整清晰度。
-        </p>
       </div>
     </div>
     <VirtualScrollbar :target="bodyScroll" />

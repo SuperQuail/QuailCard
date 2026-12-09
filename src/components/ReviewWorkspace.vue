@@ -134,9 +134,10 @@ async function handleEditSave(draft: { kind: CardKind; front: string; back: stri
   }
 }
 
-/** 会话级键盘：Esc 逐层关闭弹窗/抽屉/复习页；Ctrl+Z 撤回；O 切换原文；E 现场改卡。 */
+/** 会话级键盘：Esc 逐层关闭弹窗/抽屉/复习页（输入态先失焦，避免输入法取消误退出）；Ctrl+Z 撤回；O 切换原文；E 现场改卡。 */
 function handleKeydown(event: KeyboardEvent): void {
-  if (props.suspended) return;
+  if (props.suspended || event.isComposing || event.keyCode === 229) return;
+  const target = event.target as HTMLElement | null;
   if (event.key === "Escape") {
     if (editingOpen.value) {
       if (!savingEdit.value) editingOpen.value = false;
@@ -146,11 +147,14 @@ function handleKeydown(event: KeyboardEvent): void {
       contextOpen.value = false;
       return;
     }
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      target.blur();
+      return;
+    }
     emit("close");
     return;
   }
   if (props.launcher) return;
-  const target = event.target as HTMLElement | null;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
     return;
   }

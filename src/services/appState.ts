@@ -54,11 +54,12 @@ export async function initialize(): Promise<void> {
   }
 }
 
-/** 选择 Vault：打开后加载笔记与统计。 */
-export async function openVault(path: string): Promise<void> {
+/** 选择 Vault：打开后加载笔记与统计，返回是否成功。 */
+export async function openVault(path: string): Promise<boolean> {
   await leaveAgentVault();
-  if (noteStore.noteOperationBusy.value) return;
+  if (noteStore.noteOperationBusy.value) return false;
   noteStore.noteOperationBusy.value = true;
+  uiStore.errorMessage.value = "";
   try {
     await noteStore.notePersistence.flushAll();
     await vaultStore.openVault(path);
@@ -67,8 +68,10 @@ export async function openVault(path: string): Promise<void> {
     await noteStore.refreshNotes();
     await vaultStore.loadDataLocations();
     await mcpStore.refreshMcpStatus().catch(() => {});
+    return true;
   } catch (error) {
     uiStore.errorMessage.value = backend.resolveErrorMessage(error);
+    return false;
   } finally { noteStore.noteOperationBusy.value = false; }
 }
 
@@ -173,10 +176,12 @@ export async function createCardDeck(folder: string, title: string): Promise<voi
   }
 }
 
-/** 删除笔记：当前笔记被删时回退并同步卡片区；`permanent` 由用例层按设置显式传入。 */
+/** 删除笔记：当前笔记被删时从磁盘完整载入回退笔记，避免空白内容覆盖原文件。 */
 export async function deleteNoteFile(path: string, permanent: boolean): Promise<void> {
-  await noteStore.deleteNoteFile(path, permanent);
-  if (noteStore.activeNotePath.value) {
+  const fallbackPath = await noteStore.deleteNoteFile(path, permanent);
+  if (fallbackPath) {
+    await selectNote(fallbackPath);
+  } else if (noteStore.activeNotePath.value) {
     await cardStore.loadActiveCards(noteStore.activeNotePath.value);
   } else {
     cardStore.clearActiveCards();

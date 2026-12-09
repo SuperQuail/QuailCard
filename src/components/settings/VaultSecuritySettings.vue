@@ -8,16 +8,18 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  "set-vault-password": [password: string];
+  "set-vault-password": [password: string, done: (error?: string) => void];
 }>();
 
 const passwordFormOpen = ref(false);
 const vaultPassword = ref("");
 const vaultPasswordConfirm = ref("");
 const passwordMessage = ref("");
+const saving = ref(false);
 
-/** 提交保险库密码：长度与一致性校验通过后上抛。 */
+/** 提交保险库密码：校验通过后等待后端确认，失败时保留表单并展示原因。 */
 function applyVaultPassword(): void {
+  if (saving.value) return;
   if (vaultPassword.value.length < 8) {
     passwordMessage.value = "密码至少需要 8 位";
     return;
@@ -27,10 +29,17 @@ function applyVaultPassword(): void {
     return;
   }
   passwordMessage.value = "";
-  emit("set-vault-password", vaultPassword.value);
-  passwordFormOpen.value = false;
-  vaultPassword.value = "";
-  vaultPasswordConfirm.value = "";
+  saving.value = true;
+  emit("set-vault-password", vaultPassword.value, (error?: string) => {
+    saving.value = false;
+    if (error) {
+      passwordMessage.value = error;
+      return;
+    }
+    passwordFormOpen.value = false;
+    vaultPassword.value = "";
+    vaultPasswordConfirm.value = "";
+  });
 }
 </script>
 
@@ -55,7 +64,7 @@ function applyVaultPassword(): void {
     <div v-if="passwordFormOpen" class="flex max-w-[300px] flex-col gap-2 pt-3">
       <input v-model="vaultPassword" type="password" class="field-input" placeholder="至少 8 位" />
       <input v-model="vaultPasswordConfirm" type="password" class="field-input" placeholder="再输入一次" @keyup.enter="applyVaultPassword" />
-      <button type="button" class="primary-btn self-start" :disabled="vaultPassword.length < 8 || vaultPassword !== vaultPasswordConfirm" @click="applyVaultPassword">启用密码保护</button>
+      <button type="button" class="primary-btn self-start" :disabled="saving || vaultPassword.length < 8 || vaultPassword !== vaultPasswordConfirm" @click="applyVaultPassword">{{ saving ? "保存中…" : "启用密码保护" }}</button>
       <p v-if="passwordMessage" class="text-[11px] text-danger">{{ passwordMessage }}</p>
     </div>
   </section>

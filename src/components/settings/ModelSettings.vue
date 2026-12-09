@@ -9,7 +9,7 @@ import type { ProviderSummary } from "../../domain/types";
 import ProviderForm from "./ProviderForm.vue";
 
 /**
- * 模型设置：每个供应商是一张卡片，编辑时就地展开表单（与 DSH 的布局一致）。
+ * 模型设置：每个供应商是一张卡片，编辑时就地展开表单。
  *
  * 契约：本组件只负责列表、卡片状态与 OAuth 动作；
  * 表单字段与模型目录由 ProviderForm 拥有，活动供应商切换通过 emit 上抛。
@@ -29,6 +29,7 @@ const editingId = ref<string | null>(null);
 const creating = ref(false);
 const deletingProviderId = ref<string | null>(null);
 const listMessage = ref("");
+const listMessageIsError = ref(false);
 let deleteTimer: number | undefined;
 
 /** OAuth 登录状态。 */
@@ -75,12 +76,14 @@ function requestDeleteProvider(providerId: string): void {
     }
     deletingProviderId.value = null;
     listMessage.value = "";
+    listMessageIsError.value = false;
     void deleteProvider(providerId).then(() => {
       listMessage.value = "已删除";
       if (editingId.value === providerId) {
         editingId.value = null;
       }
     }).catch((error) => {
+      listMessageIsError.value = true;
       listMessage.value = resolveError(error);
     });
     return;
@@ -156,7 +159,6 @@ onBeforeUnmount(() => {
 
 <template>
   <h2 class="text-[16px] font-semibold">模型</h2>
-  <p class="mt-1 text-[11px] text-ink-3">填入各提供方的 API 密钥即可使用其模型；每个模型可单独设置上下文窗口与最大输出 token。</p>
 
   <section class="mt-4 flex flex-col gap-3">
     <article v-for="provider in providers" :key="provider.id" class="rounded-lg border border-hairline">
@@ -207,9 +209,8 @@ onBeforeUnmount(() => {
       </div>
     </article>
 
-    <p v-if="listMessage" class="text-[11px] text-success">{{ listMessage }}</p>
+    <p v-if="listMessage" class="text-[11px]" :class="listMessageIsError ? 'text-danger' : 'text-success'">{{ listMessage }}</p>
 
-    <!-- 新增供应商：没有既有卡片可展开，因此单独给一张表单卡片 -->
     <ProviderForm v-if="creating" :editing="null" @close="creating = false" />
     <button v-else type="button" class="ghost-btn self-start border border-hairline" @click="creating = true; editingId = null">
       <Plus :size="13" />新增供应商

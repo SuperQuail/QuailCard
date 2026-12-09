@@ -56,10 +56,7 @@ function step(field: "repeatsPerWord" | "wordsPerPage", delta: number): void {
 <template>
   <div class="mx-auto w-full max-w-[560px]">
     <section class="rounded-xl border border-hairline bg-bg-paper p-5">
-      <p class="text-[11px] tracking-wide text-ink-3 uppercase">打字背诵</p>
-      <h1 class="mt-2 text-[18px] font-semibold">看中文，把英文单词打出来</h1>
-
-      <div v-if="canSwitchScope" class="mt-4 flex gap-1 rounded-lg bg-bg-side p-1">
+      <div v-if="canSwitchScope" class="flex gap-1 rounded-lg bg-bg-side p-1">
         <button
           type="button"
           class="h-7 flex-1 rounded-md text-[12px] transition"
@@ -93,10 +90,7 @@ function step(field: "repeatsPerWord" | "wordsPerPage", delta: number): void {
           </div>
         </div>
         <div class="setting-row">
-          <div>
-            <p class="text-[12px] font-medium">每页单词数</p>
-            <p class="mt-0.5 text-[11px] text-ink-3">一页填满后自动翻页</p>
-          </div>
+          <p class="text-[12px] font-medium">每页单词数</p>
           <div class="flex items-center gap-1">
             <button type="button" class="icon-btn border border-hairline !size-7" :disabled="settings.wordsPerPage <= MIN_WORDS || saving" aria-label="减少每页单词数" @click="step('wordsPerPage', -1)">
               <Minus :size="12" />
@@ -108,10 +102,7 @@ function step(field: "repeatsPerWord" | "wordsPerPage", delta: number): void {
           </div>
         </div>
         <div class="setting-row">
-          <div>
-            <p class="text-[12px] font-medium">乱序排列</p>
-            <p class="mt-0.5 text-[11px] text-ink-3">打乱单词顺序，防止按位置机械记忆</p>
-          </div>
+          <p class="text-[12px] font-medium">乱序排列</p>
           <button
             type="button"
             role="switch"

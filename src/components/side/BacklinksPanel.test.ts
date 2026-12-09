@@ -12,7 +12,6 @@ const backlinks: Backlink[] = [
 describe("反链面板", () => {
   test("显示标题、行号与片段，点击回传路径与行号", async () => {
     const wrapper = mount(BacklinksPanel, { props: { backlinks } });
-    expect(wrapper.text()).toContain("反向链接（2）");
     expect(wrapper.text()).toContain("A");
     expect(wrapper.text()).toContain("L3");
     expect(wrapper.text()).toContain("指向");

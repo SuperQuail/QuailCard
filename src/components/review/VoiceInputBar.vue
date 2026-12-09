@@ -71,21 +71,29 @@ function handleKeyup(event: KeyboardEvent): void {
   }
 }
 
+/** 窗口失焦时兜底结束按住说话，防止系统菜单（如 Windows Alt+Space）吞掉 keyup 导致录音卡死。 */
+function handleWindowBlur(): void {
+  if (!holdingShortcut) return;
+  holdingShortcut = false;
+  if (recording.value) void stop();
+}
+
 onMounted(() => {
   window.addEventListener("keydown", handleKeydown);
   window.addEventListener("keyup", handleKeyup);
+  window.addEventListener("blur", handleWindowBlur);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleKeydown);
   window.removeEventListener("keyup", handleKeyup);
+  window.removeEventListener("blur", handleWindowBlur);
 });
 </script>
 
 <template>
   <div class="mt-2">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <!-- 空闲或转写中 -->
       <div v-if="!recording" class="flex items-center gap-2">
         <button
           type="button"
@@ -102,7 +110,6 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <!-- 录音中：实时音量波形 + 计时 + 停止/取消 -->
       <div
         v-else
         class="flex flex-1 flex-wrap items-center gap-2.5 rounded-lg border border-accent/50 bg-accent/8 px-3 py-1.5"

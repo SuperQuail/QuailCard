@@ -50,11 +50,6 @@ function kindIcon(kind: string): Component {
 
 <template>
   <div class="relative flex h-full flex-col">
-    <!-- 面板头只显示计数：收起侧栏统一由标签栏右侧按钮（Alt+B）负责，不在这里重复。 -->
-    <header class="flex items-center border-b border-hairline px-3 py-2">
-      <p class="flex items-center gap-1 text-[11px] font-medium text-ink-2">{{ wordGroup ? "单词" : "卡片" }} {{ cards.length }}</p>
-    </header>
-
     <div class="soft-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-2">
       <div v-if="cards.length === 0" class="flex flex-col items-center px-4 py-10 text-center">
         <Sparkles :size="20" class="text-ink-3" />
@@ -95,7 +90,6 @@ function kindIcon(kind: string): Component {
       </ul>
     </div>
 
-    <!-- 面板底部操作 -->
     <footer class="space-y-1.5 border-t border-hairline p-3">
       <button type="button" class="primary-btn w-full" :disabled="cards.length === 0" @click="emit('start-review')">
         <Brain :size="14" />{{ wordGroup ? "复习本组" : cardDeck ? "复习本卡组" : "复习这篇笔记" }}

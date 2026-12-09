@@ -98,7 +98,7 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
             :checked="mode === 'note'"
             @change="emit('update:mode', 'note')"
           />
-          笔记：提取并重建信息（无时间轴，可配关键画面）
+          结构化笔记（可配关键画面）
         </label>
         <label class="flex items-center gap-2 text-[12px] text-ink-2">
           <input
@@ -108,7 +108,7 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
             :checked="mode === 'transcript'"
             @change="emit('update:mode', 'transcript')"
           />
-          字幕：保留时间轴的字幕稿（不生成笔记）
+          时间轴字幕稿
         </label>
       </fieldset>
 
@@ -151,10 +151,15 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
       </p>
 
       <div v-if="multiplePages" class="space-y-1">
-        <p class="text-[12px] text-ink-2">选择要处理的分 P（可多选）</p>
+        <p class="text-[12px] text-ink-2">选择要处理的分 P</p>
         <div ref="pagesScroll" class="soft-scrollbar max-h-32 space-y-1 overflow-y-auto">
           <label v-for="page in probe.pages" :key="page.page" class="flex items-center gap-2 rounded-lg px-2 py-1 text-[12px] hover:bg-bg-hover">
-            <input type="checkbox" :checked="pages.includes(page.page)" @change="emit('toggle-page', page.page)" />
+            <input
+              type="checkbox"
+              :checked="pages.includes(page.page)"
+              :disabled="pages.length <= 1 && pages.includes(page.page)"
+              @change="emit('toggle-page', page.page)"
+            />
             <span class="min-w-0 truncate">P{{ page.page }} {{ page.title || "未命名" }}</span>
             <span class="shrink-0 text-ink-3">{{ formatDuration(page.duration) }}</span>
           </label>
@@ -165,7 +170,7 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
       <button class="primary-btn" :disabled="!canStart" @click="emit('start')">
         <RotateCw v-if="starting" :size="15" class="animate-spin" />
         <Play v-else :size="15" />
-        {{ starting ? "正在开始…" : running ? "任务进行中" : "开始生成笔记" }}
+        {{ starting ? "正在开始…" : running ? "任务进行中" : transcriptMode ? "开始提取字幕" : "开始生成笔记" }}
       </button>
       <p v-if="probe.qualities.every(item => !item.available)" class="flex items-center gap-1 text-[12px] text-ink-2">
         <Zap :size="13" />当前清晰度都不可用，可能受账号权限或视频限制；请检查权限后重新解析。

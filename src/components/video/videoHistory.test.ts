@@ -17,9 +17,8 @@ function mountPanel(props: Record<string, unknown> = {}) {
 }
 
 describe("任务历史面板", () => {
-  test("说明只显示手动任务，空列表给出占位文案", () => {
+  test("空列表给出占位文案", () => {
     const wrapper = mountPanel();
-    expect(wrapper.text()).toContain("仅显示你手动发起的任务");
     expect(wrapper.text()).toContain("暂无任务记录");
     wrapper.unmount();
   });

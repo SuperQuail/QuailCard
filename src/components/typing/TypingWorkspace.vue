@@ -160,11 +160,18 @@ async function requestClose(): Promise<void> {
   close();
 }
 
-/** 全局按键：只在练习与翻页阶段消费，其余按键交还浏览器。 */
+/** 全局按键：只在练习与翻页阶段消费；若按钮抢走焦点，按字母键时自动失焦继续打字。 */
 function handleKeydown(event: KeyboardEvent): void {
   if (props.suspended || event.isComposing) return;
   const target = event.target as HTMLElement | null;
-  if (target && ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName)) return;
+  if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+  if (target?.tagName === "BUTTON") {
+    if (phase.value === "drill" && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && event.key !== " ") {
+      target.blur();
+    } else {
+      return;
+    }
+  }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "Escape") {
     event.preventDefault();
@@ -214,9 +221,6 @@ onBeforeUnmount(() => {
         <p class="min-w-0 flex-1 truncate text-center text-[12px] font-medium">{{ title }}</p>
         <span v-if="phase === 'drill'" class="shrink-0 text-[11px] tabular-nums text-ink-3">
           第 {{ pageIndex + 1 }} / {{ pages.length }} 页
-        </span>
-        <span v-else-if="phase === 'setup'" class="shrink-0 text-[11px] text-ink-3">
-          每词 {{ practiceSettings.repeatsPerWord }} 遍 · 每页 {{ practiceSettings.wordsPerPage }} 词
         </span>
         <span v-else class="w-16 shrink-0" />
       </header>

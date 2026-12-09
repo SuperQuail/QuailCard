@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { Brain, FilePlus2, FileText, Keyboard, Layers, PenLine, Search, Settings, Sparkles, SunMoon } from "@lucide/vue";
-import { onMounted, ref } from "vue";
-
-/** 结果列表滚动容器：浮层滚动条与它同级。 */
-const resultsScroll = ref<HTMLElement | null>(null);
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useAppState } from "../services/appState";
 import type { NoteSummary } from "../domain/types";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
+
+const resultsScroll = ref<HTMLElement | null>(null);
 
 const props = defineProps<{
   notes: NoteSummary[];
@@ -47,6 +46,8 @@ const query = ref("");
 const selectedIndex = ref(0);
 const results = ref<ResultItem[]>([]);
 const searching = ref(false);
+let searchRevision = 0;
+let searchTimer: number | undefined;
 
 /** 返回命令项使用的图标组件。 */
 function resolveActionIcon(actionId?: string) {
@@ -74,33 +75,55 @@ function resolveActionIcon(actionId?: string) {
   return Sparkles;
 }
 
-/** 关键词变化时更新结果：命令本地过滤，笔记/卡片走后端 FTS。 */
-async function refreshResults(): Promise<void> {
+/** 关键词变化时更新结果：命令本地即时过滤，后端检索带防抖与竞态版本号保护。 */
+function scheduleSearch(): void {
+  if (searchTimer !== undefined) {
+    window.clearTimeout(searchTimer);
+    searchTimer = undefined;
+  }
   const keyword = query.value.trim().toLocaleLowerCase();
-  const items: ResultItem[] = actions
+  const baseItems: ResultItem[] = actions
     .filter((action) => !keyword || action.label.toLocaleLowerCase().includes(keyword))
     .map((action) => ({ kind: "action" as const, id: action.id, label: action.label, hint: action.hint, actionId: action.id }));
-  results.value = items;
-  selectedIndex.value = 0;
   if (!keyword) {
+    searchRevision += 1;
+    searching.value = false;
     for (const note of props.notes.slice(0, 5)) {
-      items.push({ kind: "note", id: note.path, label: note.title, hint: note.path, notePath: note.path });
+      baseItems.push({ kind: "note", id: note.path, label: note.title, hint: note.path, notePath: note.path });
     }
+    results.value = baseItems;
+    selectedIndex.value = 0;
     return;
   }
+  results.value = baseItems;
+  selectedIndex.value = 0;
+  const revision = ++searchRevision;
   searching.value = true;
+  searchTimer = window.setTimeout(() => {
+    searchTimer = undefined;
+    void runRemoteSearch(keyword, baseItems, revision);
+  }, 120);
+}
+
+/** 执行后端全文搜索，仅当版本号仍为最新时写回结果。 */
+async function runRemoteSearch(keyword: string, baseItems: ResultItem[], revision: number): Promise<void> {
   try {
     const found = await store.search(keyword);
+    if (revision !== searchRevision) return;
+    const merged: ResultItem[] = [...baseItems];
     for (const note of found.notes) {
-      items.push({ kind: "note", id: note.path, label: note.title, hint: note.path, notePath: note.path });
+      merged.push({ kind: "note", id: note.path, label: note.title, hint: note.path, notePath: note.path });
     }
     for (const card of found.cards) {
-      items.push({ kind: "card", id: card.cardId, label: card.front, hint: card.notePath, notePath: card.notePath, cardId: card.cardId });
+      merged.push({ kind: "card", id: card.cardId, label: card.front, hint: card.notePath, notePath: card.notePath, cardId: card.cardId });
     }
+    results.value = merged;
+    selectedIndex.value = Math.min(selectedIndex.value, Math.max(0, merged.length - 1));
   } finally {
-    searching.value = false;
+    if (revision === searchRevision) {
+      searching.value = false;
+    }
   }
-  results.value = items;
 }
 
 /** 执行选中项的动作。 */
@@ -115,11 +138,14 @@ function runItem(item: ResultItem): void {
   emit("close");
 }
 
-/** 键盘导航：上下选择、回车执行。 */
+/** 键盘导航：上下选择、回车执行（忽略输入法组合期）。 */
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    selectedIndex.value = Math.min(selectedIndex.value + 1, results.value.length - 1);
+    if (results.value.length > 0) {
+      selectedIndex.value = Math.min(selectedIndex.value + 1, results.value.length - 1);
+    }
   } else if (event.key === "ArrowUp") {
     event.preventDefault();
     selectedIndex.value = Math.max(selectedIndex.value - 1, 0);
@@ -133,8 +159,15 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  void refreshResults();
+  scheduleSearch();
   document.getElementById("palette-input")?.focus();
+});
+
+onBeforeUnmount(() => {
+  if (searchTimer !== undefined) {
+    window.clearTimeout(searchTimer);
+    searchTimer = undefined;
+  }
 });
 </script>
 
@@ -149,7 +182,7 @@ onMounted(() => {
           class="palette-input h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none"
           placeholder="搜索笔记、卡片，或输入命令…"
           @keydown.esc="emit('close')"
-          @input="void refreshResults()"
+          @input="scheduleSearch"
         />
         <span v-if="searching" class="shrink-0 text-[11px] text-ink-3">搜索中…</span>
         <kbd v-else class="kbd shrink-0">Esc</kbd>

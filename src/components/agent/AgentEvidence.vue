@@ -6,10 +6,10 @@ defineProps<{ evidence: GoalEvidence[]; criteria?: string[] }>();
   <details v-if="evidence.length" class="agent-evidence">
     <summary>查看证据来源 {{ evidence.length }}</summary>
     <dl v-for="(item, index) in evidence" :key="index">
-      <dt>验收条件 · criterionIndex</dt><dd>{{ item.criterionIndex }}<template v-if="criteria?.[item.criterionIndex]"> · {{ criteria[item.criterionIndex] }}</template></dd>
-      <dt>目标版本 · goalRevision</dt><dd>{{ item.goalRevision }}</dd>
-      <dt>来源版本 · sourceVersion</dt><dd>{{ item.sourceVersion }}</dd>
-      <dt>收据引用 · receiptRef</dt><dd>{{ item.receiptRef }}</dd>
+      <dt>验收条件</dt><dd>{{ item.criterionIndex }}<template v-if="criteria?.[item.criterionIndex]"> · {{ criteria[item.criterionIndex] }}</template></dd>
+      <dt>目标版本</dt><dd>{{ item.goalRevision }}</dd>
+      <dt>来源版本</dt><dd>{{ item.sourceVersion }}</dd>
+      <dt>收据引用</dt><dd>{{ item.receiptRef }}</dd>
     </dl>
   </details>
 </template>

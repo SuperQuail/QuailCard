@@ -4,7 +4,6 @@ import type { AgentMessage } from "../../domain/agent";
 import AgentText from "./AgentText.vue";
 import VirtualScrollbar from "../VirtualScrollbar.vue";
 
-/** 通知正文滚动容器：浮层滚动条与它同级。 */
 const noticeScroll = ref<HTMLElement | null>(null);
 const props = defineProps<{ message: AgentMessage }>();
 const expanded = ref(false);
@@ -13,7 +12,7 @@ const kinds: Record<string, string> = { message: "收到追加消息", completed
 const notice = computed(() => {
   if (props.message.kind === "goal_round") {
     const round = props.message.data?.round;
-    return { title: typeof round === "number" ? "目标续轮 · 第 " + round + " 轮" : "目标继续执行", source: "", text: "这是目标的自动续轮，不是新的用户授权，也不表示目标已完成。" };
+    return { title: typeof round === "number" ? "目标续轮 · 第 " + round + " 轮" : "目标继续执行", source: "", text: "按当前目标自动进入下一轮执行。" };
   }
   const raw = props.message.data?.notification;
   const data = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
@@ -27,7 +26,7 @@ const notice = computed(() => {
 <template>
   <div class="autonomy-notice">
     <button type="button" :aria-expanded="expanded" @click="expanded = !expanded"><span>{{ expanded ? '▾' : '▸' }}</span>{{ notice.title }}<span class="hint">{{ expanded ? '收起' : '查看详情' }}</span></button>
-    <div v-if="expanded" ref="noticeScroll" class="notice-body soft-scrollbar"><p v-if="notice.source" class="hint">来源：{{ notice.source }} · 子报告不代表根目标已验收</p><AgentText :text="notice.text" /></div>
+    <div v-if="expanded" ref="noticeScroll" class="notice-body soft-scrollbar"><p v-if="notice.source" class="hint">来源：{{ notice.source }}</p><AgentText :text="notice.text" /></div>
     <VirtualScrollbar :target="noticeScroll" />
   </div>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Plus, Trash2 } from "@lucide/vue";
+import { Brain, Keyboard, Plus, Trash2 } from "@lucide/vue";
 import NoteTabs from "../NoteTabs.vue";
 import NoteToolbar from "../NoteToolbar.vue";
 import WordGroupList from "./WordGroupList.vue";
@@ -15,6 +15,8 @@ import {
   type WordEntry,
 } from "../../domain/wordGroup";
 import type { DictionaryEntry } from "../../domain/types";
+import type { ConfirmRequest } from "../../composables/useConfirm";
+import { notePersistence } from "../../services/stores/noteStore";
 
 /**
  * 单词组分页编辑器：一页一个单词，编辑即序列化整份 JSON 交给保存服务。
@@ -32,6 +34,8 @@ const props = defineProps<{
   content: string;
   panelOpen: boolean;
   readOnly?: boolean;
+  suspended?: boolean;
+  confirm?: (request: ConfirmRequest) => Promise<boolean>;
   tabs?: { path: string; title: string }[];
   tabsBusy?: boolean;
   /** 注入词典查询便于测试；缺省由页面表单走后端 ECDICT。 */
@@ -43,6 +47,8 @@ const emit = defineEmits<{
   "close-tab": [path: string];
   "toggle-panel": [];
   "save-content": [notePath: string, content: string];
+  "start-review": [];
+  "start-typing": [];
 }>();
 
 const pages = ref<WordEntry[]>([]);
@@ -56,6 +62,9 @@ const dirty = ref(false);
 
 const title = computed(() => documentTitleOf(props.notePath));
 const pageCount = computed(() => pages.value.length);
+const hasReadyWords = computed(() => pages.value.some((item) => item.word.trim() && item.meaning.trim()));
+const saveState = computed(() => notePersistence.states.get(props.notePath));
+const savingIndicator = computed(() => dirty.value || saveState.value?.status === "dirty" || saveState.value?.status === "saving");
 const currentEntry = computed<WordEntry | null>(() => pages.value[current.value] ?? null);
 const readOnly = computed(() => Boolean(props.readOnly) || parseError.value.length > 0);
 /** 能否新增页：只读与页数上限共同约束。 */
@@ -127,10 +136,21 @@ async function addPage(): Promise<void> {
   await focusWord();
 }
 
-/** 删除当前页：按钮 title 已提示会删除该页复习记录，属于显式操作故不再二次确认。 */
-function deletePage(): void {
+/** 删除当前页：有内容的页先经确认，防止误触永久销毁该词复习历史。 */
+async function deletePage(): Promise<void> {
   if (readOnly.value || pages.value.length === 0) return;
   const index = current.value;
+  const entry = pages.value[index];
+  if (entry && (entry.word.trim() || entry.meaning.trim()) && props.confirm) {
+    const label = entry.word.trim() ? `「${entry.word.trim()}」` : "当前页";
+    const confirmed = await props.confirm({
+      title: `删除${label}？`,
+      body: "该页及其复习历史会被一并删除，此操作不可恢复。",
+      confirmLabel: "删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+  }
   pages.value = pages.value.filter((_, at) => at !== index);
   current.value = Math.max(0, Math.min(index, pages.value.length - 1));
   touch();
@@ -152,20 +172,19 @@ async function focusWord(): Promise<void> {
 }
 
 /**
- * 翻页快捷键：Alt+←/→ 与 Home/End。
- * 焦点在输入框/文本域时一律让位给文本编辑（Home/End 与 Alt+方向键有原生语义）。
+ * 翻页快捷键：Alt+←/→ 在输入框内也生效；Home/End 仅在焦点不在输入控件时生效。
+ * 弹窗或覆盖层打开（suspended）时一律暂停，避免穿透翻页。
  */
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.isComposing || readOnly.value || pageCount.value === 0) return;
-  const target = event.target as HTMLElement | null;
-  // 输入框、文本域、下拉框与可编辑区都有自己的 Home/End 语义，一律不抢。
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement || target?.isContentEditable) return;
+  if (props.suspended || event.isComposing || readOnly.value || pageCount.value === 0) return;
   if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     event.preventDefault();
     goTo(event.key === "ArrowLeft" ? current.value - 1 : current.value + 1);
     return;
   }
+  const target = event.target as HTMLElement | null;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement || target?.isContentEditable) return;
   if (event.key === "Home") {
     event.preventDefault();
     goTo(0);
@@ -195,9 +214,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
     <NoteToolbar v-else :panel-open="panelOpen" :reading-enabled="false" @toggle-panel="emit('toggle-panel')" />
 
     <div class="flex min-h-0 flex-1">
-      <!-- 左栏固定显示：组内导航、添加单词都在这里，右侧不再需要分页控件。 -->
-      <aside class="w-56 shrink-0 border-r border-hairline">
-        <WordGroupList :pages="pages" :current="current" :can-add="canAdd" @select="goTo" @add="void addPage()" />
+      <aside class="flex w-56 shrink-0 flex-col border-r border-hairline">
+        <div class="min-h-0 flex-1">
+          <WordGroupList :pages="pages" :current="current" :can-add="canAdd" @select="goTo" @add="void addPage()" />
+        </div>
+        <div v-if="!readOnly" class="shrink-0 space-y-1.5 border-t border-hairline p-2.5">
+          <button type="button" class="primary-btn w-full" :disabled="!hasReadyWords" @click="emit('start-review')">
+            <Brain :size="13" />复习本组
+          </button>
+          <button type="button" class="ghost-btn w-full justify-center border border-hairline" :disabled="!hasReadyWords" @click="emit('start-typing')">
+            <Keyboard :size="13" />打字背诵
+          </button>
+        </div>
       </aside>
 
       <div class="soft-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-6">
@@ -217,10 +245,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
             :lookup-word="lookupWord"
             @update:entry="updateEntry"
           >
-            <!-- 单词行右侧只留本页操作：保存状态是瞬时的，删除作用于这一页才有必要出现在这里。 -->
             <template #actions>
-              <span v-if="dirty" class="text-[11px] text-ink-3" aria-live="polite">保存中…</span>
-              <button type="button" class="icon-btn" aria-label="删除本页" title="删除本页；该页的复习记录会一并删除" :disabled="readOnly" @click="deletePage">
+              <span v-if="savingIndicator" class="text-[11px] text-ink-3" aria-live="polite">保存中…</span>
+              <span v-else-if="saveState?.status === 'error'" class="text-[11px] text-danger" role="alert">保存失败</span>
+              <button type="button" class="icon-btn" aria-label="删除本页" title="删除本页" :disabled="readOnly" @click="void deletePage()">
                 <Trash2 :size="15" />
               </button>
             </template>

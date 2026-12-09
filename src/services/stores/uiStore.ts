@@ -28,11 +28,16 @@ export const loading = ref(false);
 export const initialized = ref(false);
 export const errorMessage = ref("");
 
+/** 设置指定主题并持久化到本地存储。 */
+export function setTheme(next: ThemeId): void {
+  theme.value = next;
+  localStorage.setItem("quailcard.theme", next);
+  applyTheme();
+}
+
 /** 切换主题并持久化到本地存储。 */
 export function toggleTheme(): void {
-  theme.value = theme.value === "light" ? "dark" : "light";
-  localStorage.setItem("quailcard.theme", theme.value);
-  applyTheme();
+  setTheme(theme.value === "light" ? "dark" : "light");
 }
 
 /** 应用主题类名到根节点。 */

@@ -58,7 +58,7 @@ function selectTab(id: string): void {
     <SideTabs :tabs="tabs" :active="leftSidebarTab" @select="selectTab" />
     <div class="min-h-0 flex-1">
       <FileTree
-        v-if="leftSidebarTab === 'files'"
+        v-show="leftSidebarTab === 'files'"
         :notes="notes"
         :folder-names="folderNames"
         :active-note-path="activeNotePath"
@@ -79,7 +79,7 @@ function selectTab(id: string): void {
         @open-review="emit('open-review')"
       />
       <TagPanel
-        v-else
+        v-show="leftSidebarTab === 'tags'"
         :notes="notes"
         :requested-tag="requestedTagFilter"
         @consumed-tag-request="requestedTagFilter = null"

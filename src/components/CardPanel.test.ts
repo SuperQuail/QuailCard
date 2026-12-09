@@ -30,7 +30,7 @@ function card(overrides: Partial<NoteCard> = {}): NoteCard {
 describe("单词组卡片区", () => {
   test("只读展示：隐藏编辑、删除、AI 拆卡与手动添加，保留复习本组", async () => {
     const wrapper = mount(CardPanel, { props: { cards: [card()], activeCardId: null, wordGroup: true } });
-    expect(wrapper.text()).toContain("单词 1");
+    expect(wrapper.find("header").exists()).toBe(false);
     expect(wrapper.find('[title="编辑卡片"]').exists()).toBe(false);
     expect(wrapper.find('[title="删除卡片"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("AI 拆卡");
@@ -63,7 +63,6 @@ describe("单词组卡片区", () => {
 
   test("Markdown 笔记保持原有卡片操作", async () => {
     const wrapper = mount(CardPanel, { props: { cards: [card({ notePath: "英语/笔记.md" })], activeCardId: null } });
-    expect(wrapper.text()).toContain("卡片 1");
     expect(wrapper.find('[title="编辑卡片"]').exists()).toBe(true);
     expect(wrapper.text()).toContain("AI 拆卡");
     expect(wrapper.text()).toContain("手动添加");

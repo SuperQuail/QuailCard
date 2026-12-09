@@ -137,18 +137,22 @@ function formInput() {
   };
 }
 
-/** 保存供应商。 */
+const messageIsError = ref(false);
+
+/** 保存供应商配置并在成功后关闭表单。 */
 async function save(): Promise<void> {
   if (!name.value.trim() || invalid.value || busy.value) {
     return;
   }
   busy.value = true;
   message.value = "";
+  messageIsError.value = false;
   try {
     const provider = await saveProvider(formInput());
     message.value = `${provider.name} 已保存`;
     emit("close");
   } catch (error) {
+    messageIsError.value = true;
     message.value = resolveError(error);
   } finally {
     busy.value = false;
@@ -162,11 +166,13 @@ async function test(): Promise<void> {
   }
   busy.value = true;
   message.value = "";
+  messageIsError.value = false;
   try {
     const result = await testProvider(formInput());
     const suffix = props.editing ? "（保存后生效）" : "";
     message.value = `连接正常 · ${result.latencyMs} ms${suffix}`;
   } catch (error) {
+    messageIsError.value = true;
     message.value = resolveError(error);
   } finally {
     busy.value = false;
@@ -218,13 +224,11 @@ async function test(): Promise<void> {
     <label class="flex items-center gap-2 text-[11px] text-ink-2">
       <input v-model="supportsVision" type="checkbox" />
       支持图片输入（视觉）
-      <span class="text-ink-3">可读图片；关闭后带图请求会被拒绝</span>
     </label>
 
     <div class="flex flex-col gap-2">
       <div class="flex items-baseline justify-between">
         <span class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">模型目录</span>
-        <span class="text-[10px] text-ink-3">选中的模型用于对话；展开可设上下文窗口与输出上限</span>
       </div>
       <ProviderModelRow
         v-for="(model, index) in models"
@@ -242,9 +246,8 @@ async function test(): Promise<void> {
       </button>
     </div>
 
-    <!-- 与 DSH 一致：取消在左、保存在右，主操作靠右收尾 -->
     <div class="flex items-center justify-end gap-2">
-      <button type="button" class="ghost-btn mr-auto border border-hairline" :disabled="busy" @click="test">
+      <button type="button" class="ghost-btn mr-auto border border-hairline" :disabled="busy || !name.trim() || invalid" @click="test">
         <LoaderCircle v-if="busy" :size="12" class="animate-spin" />测试
       </button>
       <button type="button" class="ghost-btn border border-hairline" @click="emit('close')">取消</button>
@@ -252,6 +255,6 @@ async function test(): Promise<void> {
         {{ editing ? "保存" : "保存供应商" }}
       </button>
     </div>
-    <p v-if="message" class="text-[11px] text-success">{{ message }}</p>
+    <p v-if="message" class="text-[11px]" :class="messageIsError ? 'text-danger' : 'text-success'">{{ message }}</p>
   </div>
 </template>

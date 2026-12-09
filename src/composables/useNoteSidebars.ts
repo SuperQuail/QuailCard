@@ -44,9 +44,10 @@ export function useNoteSidebars(options: NoteSidebarsOptions) {
     options.editor.value?.revealPosition(from);
   }
 
-  /** 点开反链：先切到来源笔记，再滚到链接所在行。 */
+  /** 点开反链：先切到来源笔记并等待编辑器挂载完成，再滚到链接所在行。 */
   async function openBacklink(path: string, line: number): Promise<void> {
     await options.openNote(path);
+    await nextTick();
     options.editor.value?.revealLine(line);
   }
 

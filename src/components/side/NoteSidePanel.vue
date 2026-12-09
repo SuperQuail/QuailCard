@@ -1,8 +1,3 @@
-<!--
-  右栏容器：卡片 / 大纲 / 反链三个同级页签。
-  页签集合是数据（tabs 数组），新增一栏只需加一条数据并提供一个面板组件，
-  不需要在模板里堆新的 if 分支。
--->
 <script setup lang="ts">
 import CardPanel from "../CardPanel.vue";
 import SideTabs from "./SideTabs.vue";
@@ -40,14 +35,16 @@ const emit = defineEmits<{
 
 const isStandalone = computed(() => Boolean(props.wordGroup || props.cardDeck));
 
-/** 页签定义：独立单词组和独立卡组没有 Markdown 大纲与双链，只保留卡片页签。 */
+/** 页签定义：独立单词组和独立卡组没有 Markdown 大纲与双链，只保留卡片页签，并将计数并入页签避免面板内双层标题。 */
 const tabs = computed(() => {
-  if (props.wordGroup) return [{ id: "cards", label: "单词" }];
-  if (props.cardDeck) return [{ id: "cards", label: "卡片" }];
+  const cardBadge = props.cards.length > 0 ? ` ${props.cards.length}` : "";
+  if (props.wordGroup) return [{ id: "cards", label: `单词${cardBadge}` }];
+  if (props.cardDeck) return [{ id: "cards", label: `卡片${cardBadge}` }];
+  const backlinkBadge = props.backlinks.length > 0 ? ` ${props.backlinks.length}` : "";
   return [
-    { id: "cards", label: "卡片" },
+    { id: "cards", label: `卡片${cardBadge}` },
     { id: "outline", label: "大纲" },
-    { id: "backlinks", label: "反链" },
+    { id: "backlinks", label: `反链${backlinkBadge}` },
   ];
 });
 

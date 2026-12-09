@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { BookOpen, Braces, Plus, Trash2 } from "@lucide/vue";
+import { BookOpen, Braces, Brain, Plus, Trash2 } from "@lucide/vue";
 import NoteTabs from "../NoteTabs.vue";
 import NoteToolbar from "../NoteToolbar.vue";
 import CardDeckList from "./CardDeckList.vue";
@@ -15,6 +15,8 @@ import {
   type DeckCardEntry,
   type DeckCardKind,
 } from "../../domain/cardDeck";
+import type { ConfirmRequest } from "../../composables/useConfirm";
+import { notePersistence } from "../../services/stores/noteStore";
 
 /**
  * 独立卡组分页编辑器（.qdeck）：支持问答卡与填空卡，无需依赖 Markdown 笔记。
@@ -29,6 +31,8 @@ const props = defineProps<{
   content: string;
   panelOpen: boolean;
   readOnly?: boolean;
+  suspended?: boolean;
+  confirm?: (request: ConfirmRequest) => Promise<boolean>;
   tabs?: { path: string; title: string }[];
   tabsBusy?: boolean;
 }>();
@@ -38,6 +42,7 @@ const emit = defineEmits<{
   "close-tab": [path: string];
   "toggle-panel": [];
   "save-content": [notePath: string, content: string];
+  "start-review": [];
 }>();
 
 const pages = ref<DeckCardEntry[]>([]);
@@ -50,6 +55,9 @@ const dirty = ref(false);
 
 const title = computed(() => documentTitleOf(props.notePath));
 const pageCount = computed(() => pages.value.length);
+const hasReadyCards = computed(() => pages.value.some((item) => item.front.trim().length > 0));
+const saveState = computed(() => notePersistence.states.get(props.notePath));
+const savingIndicator = computed(() => dirty.value || saveState.value?.status === "dirty" || saveState.value?.status === "saving");
 const currentEntry = computed<DeckCardEntry | null>(() => pages.value[current.value] ?? null);
 const readOnly = computed(() => Boolean(props.readOnly) || parseError.value.length > 0);
 const canAdd = computed(() => !readOnly.value && pageCount.value < CARD_DECK_MAX_PAGES);
@@ -161,10 +169,20 @@ async function addPage(kind: DeckCardKind = "qa"): Promise<void> {
   await focusFront();
 }
 
-/** 删除当前卡片页。 */
-function deletePage(): void {
+/** 删除当前卡片页：有内容时先确认，避免误触销毁复习历史。 */
+async function deletePage(): Promise<void> {
   if (readOnly.value || pages.value.length === 0) return;
   const index = current.value;
+  const entry = pages.value[index];
+  if (entry && (entry.front.trim() || entry.back.trim()) && props.confirm) {
+    const confirmed = await props.confirm({
+      title: "删除这张卡片？",
+      body: "该卡片及其复习记录会被一并删除，此操作不可恢复。",
+      confirmLabel: "删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+  }
   pages.value = pages.value.filter((_, at) => at !== index);
   current.value = Math.max(0, Math.min(index, pages.value.length - 1));
   syncRubricDraft();
@@ -186,17 +204,17 @@ async function focusFront(): Promise<void> {
   frontInput.value?.focus();
 }
 
-/** 翻页快捷键（焦点在输入控件内让位给原生编辑）。 */
+/** 翻页快捷键：Alt+←/→ 输入态亦可用；Home/End 仅非输入态生效；弹窗打开时暂停。 */
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.isComposing || readOnly.value || pageCount.value === 0) return;
-  const target = event.target as HTMLElement | null;
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement || target?.isContentEditable) return;
+  if (props.suspended || event.isComposing || readOnly.value || pageCount.value === 0) return;
   if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     event.preventDefault();
     goTo(event.key === "ArrowLeft" ? current.value - 1 : current.value + 1);
     return;
   }
+  const target = event.target as HTMLElement | null;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement || target?.isContentEditable) return;
   if (event.key === "Home") {
     event.preventDefault();
     goTo(0);
@@ -225,8 +243,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
     <NoteToolbar v-else :panel-open="panelOpen" :reading-enabled="false" @toggle-panel="emit('toggle-panel')" />
 
     <div class="flex min-h-0 flex-1">
-      <aside class="w-56 shrink-0 border-r border-hairline">
-        <CardDeckList :pages="pages" :current="current" :can-add="canAdd" @select="goTo" @add="(kind) => void addPage(kind)" />
+      <aside class="flex w-56 shrink-0 flex-col border-r border-hairline">
+        <div class="min-h-0 flex-1">
+          <CardDeckList :pages="pages" :current="current" :can-add="canAdd" @select="goTo" @add="(kind) => void addPage(kind)" />
+        </div>
+        <div v-if="!readOnly" class="shrink-0 border-t border-hairline p-2.5">
+          <button type="button" class="primary-btn w-full" :disabled="!hasReadyCards" @click="emit('start-review')">
+            <Brain :size="13" />复习本卡组
+          </button>
+        </div>
       </aside>
 
       <div class="soft-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-6">
@@ -238,7 +263,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
           </p>
 
           <div v-if="currentEntry" :key="currentEntry.id" class="flex min-h-0 flex-1 flex-col gap-4">
-            <!-- 顶行：卡型切换 + 保存态与删除 -->
             <div class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
               <div class="inline-flex rounded-lg bg-bg-side p-0.5 text-[11px]" role="group" aria-label="卡片类型">
                 <button
@@ -262,17 +286,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
               </div>
 
               <div class="flex items-center gap-2">
-                <span v-if="dirty" class="text-[11px] text-ink-3" aria-live="polite">保存中…</span>
-                <button type="button" class="icon-btn" aria-label="删除本卡" title="删除本卡；该卡的复习记录会一并删除" :disabled="readOnly" @click="deletePage">
+                <span v-if="savingIndicator" class="text-[11px] text-ink-3" aria-live="polite">保存中…</span>
+                <span v-else-if="saveState?.status === 'error'" class="text-[11px] text-danger" role="alert">保存失败</span>
+                <button type="button" class="icon-btn" aria-label="删除本卡" title="删除本卡" :disabled="readOnly" @click="void deletePage()">
                   <Trash2 :size="15" />
                 </button>
               </div>
             </div>
 
-            <!-- 题干输入 -->
             <label class="block">
               <span class="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-ink-2">
-                <span>{{ currentEntry.kind === "cloze" ? "填空题干" : "问题（支持 Markdown 与代码块）" }}</span>
+                <span>{{ currentEntry.kind === "cloze" ? "填空题干" : "问题" }}</span>
                 <button
                   v-if="currentEntry.kind === 'cloze'"
                   type="button"
@@ -295,7 +319,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
               />
             </label>
 
-            <!-- 填空实时预览 -->
             <div v-if="currentEntry.kind === 'cloze'" class="rounded-lg border border-hairline bg-bg-side/60 px-3.5 py-2.5 text-[12px]">
               <div class="mb-1 flex items-center justify-between text-[10px] text-ink-3">
                 <span>填空预览</span>
@@ -312,10 +335,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
               <p v-else class="text-[11px] text-ink-3">输入文本后选中关键词点击「设为填空」即可生成填空。</p>
             </div>
 
-            <!-- 答案 / 解析输入 -->
             <label class="block">
               <span class="mb-1.5 block text-[11px] font-medium text-ink-2">
-                {{ currentEntry.kind === "cloze" ? "补充解析（可选）" : "参考答案（支持 Markdown、代码与公式）" }}
+                {{ currentEntry.kind === "cloze" ? "补充解析（可选）" : "参考答案" }}
               </span>
               <textarea
                 :value="currentEntry.back"
@@ -327,20 +349,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
               />
             </label>
 
-            <!-- 采分点（问答卡用于 AI 判定核对） -->
             <label v-if="currentEntry.kind === 'qa'" class="block">
-              <span class="mb-1.5 block text-[11px] font-medium text-ink-2">采分点（可选，换行或顿号分隔，用于 AI 评分核对）</span>
+              <span class="mb-1.5 block text-[11px] font-medium text-ink-2">采分点（可选）</span>
               <textarea
                 :value="rubricDraft"
                 :disabled="readOnly"
                 rows="3"
                 class="field-textarea text-[12px] leading-5"
-                placeholder="例如：&#10;说明底层数据结构&#10;对比时间复杂度与适用场景"
+                placeholder="换行或顿号分隔，例如：&#10;说明底层数据结构&#10;对比时间复杂度与适用场景"
                 @input="onRubricInput(($event.target as HTMLTextAreaElement).value)"
               />
             </label>
 
-            <!-- 备注 / 来源 -->
             <label class="block">
               <span class="mb-1.5 block text-[11px] font-medium text-ink-2">备注 / 出处（可选）</span>
               <input

@@ -64,13 +64,12 @@ const summary = computed(() => order.filter(status => counts.value[status] > 0).
               <ul><li v-for="reference in step.resultRefs" :key="reference">
                 <span>{{ reference }}</span>
                 <AgentEvidence v-if="sourceEvidence(reference).length" :evidence="sourceEvidence(reference)" :criteria="criteria" />
-                <details v-else><summary>查看来源信息</summary><p>当前会话无可验证来源信息；引用仅作文本展示，不执行跳转。</p></details>
+                <details v-else><summary>查看来源信息</summary><p>无可验证来源信息</p></details>
               </li></ul>
             </details>
           </div>
         </li>
       </ol>
-      <p class="plan-hint">计划完成不代表目标已验收</p>
     </div>
   </section>
 </template>

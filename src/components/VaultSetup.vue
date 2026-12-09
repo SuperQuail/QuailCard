@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { Clock3, FolderOpen } from "@lucide/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { isTauri } from "../api/backend";
 
-defineProps<{
+const props = withDefaults(defineProps<{
   recents: string[];
-}>();
+  opening?: boolean;
+  error?: string;
+}>(), { opening: false, error: "" });
 
 const emit = defineEmits<{
   "open-vault": [path: string];
 }>();
 
 const vaultPath = ref("");
-const errorMessage = ref("");
-const busy = ref(false);
+const localError = ref("");
+const busy = computed(() => props.opening);
+const displayError = computed(() => localError.value || props.error);
 
 /** 使用系统原生对话框选择文件夹。 */
 async function pickFolder(): Promise<void> {
@@ -32,23 +35,18 @@ async function pickFolder(): Promise<void> {
   }
 }
 
-/** 提交 Vault 路径。 */
-async function submit(path?: string): Promise<void> {
+/** 校验路径非空后请求打开知识库。 */
+function submit(path?: string): void {
   const target = (path ?? vaultPath.value).trim();
   if (!target) {
-    errorMessage.value = "请输入或选择文件夹路径";
+    localError.value = "请输入或选择文件夹路径";
     return;
   }
   if (busy.value) {
     return;
   }
-  busy.value = true;
-  errorMessage.value = "";
-  try {
-    emit("open-vault", target);
-  } finally {
-    busy.value = false;
-  }
+  localError.value = "";
+  emit("open-vault", target);
 }
 </script>
 
@@ -57,9 +55,7 @@ async function submit(path?: string): Promise<void> {
     <div class="flex w-full max-w-[400px] flex-col items-center text-center">
       <span class="grid size-12 place-items-center rounded-xl bg-accent text-[20px] font-bold text-white">Q</span>
       <h1 class="mt-5 text-[22px] font-semibold tracking-tight">QuailCard</h1>
-      <p class="mt-1 text-[12px] text-ink-3">本地 Markdown 笔记 + 记忆卡片</p>
 
-      <!-- 历史 Vault -->
       <div v-if="recents.length > 0" class="mt-8 w-full text-left">
         <p class="mb-1.5 text-[11px] font-medium text-ink-2">最近打开</p>
         <div class="space-y-1">
@@ -77,7 +73,6 @@ async function submit(path?: string): Promise<void> {
         </div>
       </div>
 
-      <!-- 新建 / 打开其他文件夹 -->
       <div class="mt-6 w-full text-left">
         <p class="mb-1.5 text-[11px] font-medium text-ink-2">其他文件夹</p>
         <div class="flex items-center gap-2 rounded-lg border border-hairline bg-bg-paper px-3 py-2">
@@ -85,7 +80,7 @@ async function submit(path?: string): Promise<void> {
           <input v-model="vaultPath" class="min-w-0 flex-1 bg-transparent text-[12px] outline-none" placeholder="输入路径，或点右侧浏览" @keyup.enter="submit()" />
           <button type="button" class="ghost-btn shrink-0 border border-hairline" @click="pickFolder">浏览…</button>
         </div>
-        <p v-if="errorMessage" class="mt-1.5 text-[11px] text-danger">{{ errorMessage }}</p>
+        <p v-if="displayError" class="mt-1.5 text-[11px] text-danger">{{ displayError }}</p>
       </div>
 
       <button type="button" class="primary-btn mt-6 w-full !h-10" :disabled="!vaultPath.trim() || busy" @click="submit()">

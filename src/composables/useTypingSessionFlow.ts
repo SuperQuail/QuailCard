@@ -60,5 +60,10 @@ export function useTypingSessionFlow(options: { showToast: (message: string) => 
     typingSession.value = { id: crypto.randomUUID(), open: true, title: "打字背诵 · 全部单词", scope: "all", notePath: null };
   }
 
-  return { typingSession, startTypingFromNote, startTypingAll };
+  /** 显式退出打字工作区：销毁会话，与「放弃本次练习」确认文案保持一致。 */
+  function closeTypingSession(): void {
+    typingSession.value = { open: false, title: "", scope: "all", notePath: null };
+  }
+
+  return { typingSession, startTypingFromNote, startTypingAll, closeTypingSession };
 }

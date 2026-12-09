@@ -121,17 +121,20 @@ export async function renameNoteFile(oldPath: string, newPath: string): Promise<
   await renameEntry(oldPath, newPath, backend.renameNoteFile);
 }
 
-/** 删除笔记：若删的是当前笔记则回退到列表中另一篇；`permanent` 决定是否绕过回收站。 */
-export async function deleteNoteFile(path: string, permanent: boolean): Promise<void> {
+/** 删除笔记：若删的是当前笔记则清空当前态并返回回退路径，交由编排层重新从磁盘加载。 */
+export async function deleteNoteFile(path: string, permanent: boolean): Promise<string | null> {
   await notePersistence.flush(path);
   await backend.deleteNoteFile(path, permanent);
   notePersistence.remove(path);
+  let fallbackPath: string | null = null;
   if (activeNotePath.value === path) {
     const fallback = notes.value.find((note) => note.path !== path);
-    activeNotePath.value = fallback?.path ?? null;
+    fallbackPath = fallback?.path ?? null;
+    activeNotePath.value = null;
     activeNoteContent.value = "";
   }
   await refreshNotes();
+  return fallbackPath;
 }
 
 /** 重命名文件夹：同步记住的空文件夹与当前笔记路径。 */

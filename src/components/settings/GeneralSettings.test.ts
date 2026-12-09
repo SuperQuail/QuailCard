@@ -19,8 +19,8 @@ describe("通用设置：文件小节", () => {
   test("展示永久删除开关与不可恢复说明", () => {
     const wrapper = mount(GeneralSettings, { props: baseProps });
     expect(wrapper.text()).toContain("文件");
-    expect(wrapper.text()).toContain("永久删除（不经过回收站）");
-    expect(wrapper.text()).toContain("开启后删除无法恢复");
+    expect(wrapper.text()).toContain("永久删除");
+    expect(wrapper.text()).toContain("跳过回收站，删除后无法恢复");
     const toggle = wrapper.get('[aria-label="开启永久删除"]');
     expect(toggle.attributes("role")).toBe("switch");
     expect(toggle.attributes("aria-checked")).toBe("false");

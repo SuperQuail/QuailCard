@@ -12,7 +12,7 @@ function props() { return { id: "child", rootId: "root", session: null as AgentS
 // 加载与错误不会清除已有历史，丢失运行快照时明确回退。
 test("详情覆盖空、加载、安全错误、运行与历史回退", async () => {
   const wrapper = mount(AgentChildDetail, { props: props() });
-  expect(wrapper.text()).toContain("暂无可查看");
+  expect(wrapper.text()).toContain("暂无子任务记录");
   await wrapper.setProps({ loading: true });
   expect(wrapper.text()).toContain("正在加载");
   await wrapper.setProps({ run: run() });
@@ -23,7 +23,7 @@ test("详情覆盖空、加载、安全错误、运行与历史回退", async ()
   await wrapper.setProps({ run: run("新的实时内容") });
   expect(wrapper.text()).toContain("新的实时内容");
   await wrapper.setProps({ run: null, children: [] });
-  expect(wrapper.text()).toContain("当前无实时轮次"); expect(wrapper.text()).toContain("历史结果");
+  expect(wrapper.text()).toContain("历史结果");
   expect(wrapper.text()).toContain("状态不可用");
 });
 
@@ -39,7 +39,7 @@ test("运行中仍能刷新关闭，仅直属消息复用独立事件", async ()
   for (const event of ["session", "send", "draft", "action", "adopt", "stop"]) expect(wrapper.emitted(event)).toBeUndefined();
   await wrapper.setProps({ children: [{ ...props().children[0], parentSessionId: "other", status: "ready" }] });
   expect(wrapper.find("textarea").exists()).toBe(false); expect(wrapper.text()).not.toContain("中断本轮");
-  expect(wrapper.text()).toContain("可恢复"); expect(wrapper.text()).toContain("通过直接父任务协调");
+  expect(wrapper.text()).toContain("可恢复"); expect(wrapper.text()).toContain("仅可给直接子任务追加消息");
 });
 
 // 返回父级只在已知关系内导航，管理错误在当前侧栏即可看见。

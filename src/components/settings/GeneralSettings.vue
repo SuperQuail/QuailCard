@@ -1,7 +1,3 @@
-<!----------------------------------------------------------------
- 通用设置：Vault（路径/最近列表/附件目录）、数据位置与复习偏好。
- 全部动作上抛，组件不自持业务；主题与字号见 AppearanceSettings。
----------------------------------------------------------------->
 <script setup lang="ts">
 import { Clock3, Database, FolderOpen, FolderTree, Save } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
@@ -123,7 +119,6 @@ const cardsDirLabel = computed(() => {
     <div v-if="otherRecents.length > 0" class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <p class="text-[12px] font-medium">最近打开</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">点击直接切换到对应知识库</p>
         <div class="mt-2 space-y-1">
           <button
             v-for="path in otherRecents"
@@ -141,7 +136,7 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <label for="attachment-folder" class="text-[12px] font-medium">图片附件文件夹</label>
-        <p class="mt-0.5 text-[11px] text-ink-3">相对于当前 Vault，粘贴和拖入的图片将保存到这里</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">相对当前 Vault 路径</p>
         <div class="mt-2 flex items-center gap-2">
           <input id="attachment-folder" v-model="attachmentFolderDraft" class="field-input" placeholder="attachments" @keydown.enter="emit('save-attachment-folder', attachmentFolderDraft)" />
           <button type="button" class="primary-btn shrink-0" :disabled="attachmentFolderSaving || !attachmentFolderDraft.trim()" @click="emit('save-attachment-folder', attachmentFolderDraft)">
@@ -157,15 +152,14 @@ const cardsDirLabel = computed(() => {
     <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">文件</p>
     <div class="setting-row">
       <div>
-        <p class="text-[12px] font-medium">永久删除（不经过回收站）</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">开启后删除无法恢复</p>
+        <p class="text-[12px] font-medium">永久删除</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">跳过回收站，删除后无法恢复</p>
       </div>
       <button type="button" role="switch" :aria-checked="permanentDelete" class="toggle-switch" :class="{ 'is-on': permanentDelete }" :aria-label="permanentDelete ? '关闭永久删除' : '开启永久删除'" @click="emit('update-permanent-delete', !permanentDelete)"></button>
     </div>
     <div class="setting-row">
       <div>
         <p class="text-[12px] font-medium">改名时更新引用链接</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">关闭后，重命名笔记或文件夹不会改动其他笔记里的 [[双链]]</p>
       </div>
       <button type="button" role="switch" :aria-checked="updateLinksOnRename" class="toggle-switch" :class="{ 'is-on': updateLinksOnRename }" :aria-label="updateLinksOnRename ? '关闭改名时更新引用链接' : '开启改名时更新引用链接'" @click="emit('update-links-on-rename', !updateLinksOnRename)"></button>
     </div>
@@ -197,16 +191,13 @@ const cardsDirLabel = computed(() => {
   <section class="mt-6">
     <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">复习</p>
     <div class="setting-row">
-      <div>
-        <p class="text-[12px] font-medium">使用问答时启用AI评分</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">关闭时问答卡自行对照答案评分</p>
-      </div>
+      <p class="text-[12px] font-medium">问答卡 AI 评分</p>
       <button type="button" role="switch" :aria-checked="aiGradingEnabled" class="toggle-switch" :class="{ 'is-on': aiGradingEnabled }" :aria-label="aiGradingEnabled ? '关闭 AI 评分' : '开启 AI 评分'" @click="emit('update-ai-grading', !aiGradingEnabled)"></button>
     </div>
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <p class="text-[12px] font-medium">每日复习上限</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">防止待复习卡片雪崩式堆积；设为 0 表示不限制，复习中心也可单次突破</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">设为 0 表示不限制</p>
         <div class="mt-2.5 flex flex-wrap items-end gap-3">
           <label class="block">
             <span class="mb-1 block text-[11px] text-ink-3">每日新卡上限</span>
@@ -226,8 +217,7 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1 space-y-3">
         <div>
-          <p class="text-[12px] font-medium">语音模拟面试（口述作答 / 读题）</p>
-          <p class="mt-0.5 text-[11px] text-ink-3">支持中英术语混说识别；语音供应商独立于当前 AI 判分模型，互不影响</p>
+          <p class="text-[12px] font-medium">语音模拟面试</p>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label class="block">
@@ -256,10 +246,7 @@ const cardsDirLabel = computed(() => {
           </label>
         </div>
         <div class="flex items-center justify-between gap-3 pt-1">
-          <div>
-            <p class="text-[12px] font-medium">口述转写完成后自动提交判定</p>
-            <p class="mt-0.5 text-[11px] text-ink-3">关闭时识别结果落入输入框，方便微调后再提交</p>
-          </div>
+          <p class="text-[12px] font-medium">口述转写完成后自动提交判定</p>
           <button
             type="button"
             role="switch"
@@ -271,10 +258,7 @@ const cardsDirLabel = computed(() => {
           ></button>
         </div>
         <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="text-[12px] font-medium">启用面试官语音读题（DeepSeek TTS）</p>
-            <p class="mt-0.5 text-[11px] text-ink-3">开启后在 AI 问答卡片顶部显示读题按钮，自动过滤 Markdown 符号</p>
-          </div>
+          <p class="text-[12px] font-medium">启用面试官语音读题（DeepSeek TTS）</p>
           <button
             type="button"
             role="switch"

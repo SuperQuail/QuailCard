@@ -42,10 +42,11 @@ export function useNoteActions(options: NoteActionOptions) {
     options.onNoteOpened?.();
   }
 
-  /** 快速捕获创建笔记，成功后关闭入口由调用方处理。 */
+  /** 快速捕获创建笔记，成功后切回编辑区并由调用方关闭入口。 */
   async function handleQuickCapture(title: string, folder: string, body: string): Promise<boolean> {
     try {
       await createNoteFile(folder, title, body);
+      options.onNoteOpened?.();
       return true;
     } catch (error) {
       options.showToast(resolveError(error));

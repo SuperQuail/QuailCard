@@ -46,7 +46,7 @@ import { resolveError } from "./utils/errorMessage";
 import { activeProviderId, providers, setActiveProvider } from "./services/stores/providerStore";
 import { closeVideoWorkspace, openVideoWorkspace, videoState } from "./services/stores/videoStore";
 import { aiGradingEnabled, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
-import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setUpdateLinksOnRename, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
+import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, errorMessage as uiErrorMessage, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setTheme, setUpdateLinksOnRename, sidePanelTab, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
 import { attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
 import { applyMcpStatus, copyMcpClientConfig, mcpBusy, mcpSettings, mcpStatus, regenerateMcpToken, saveMcpSettings, startMcpServer, stopMcpServer } from "./services/stores/mcpStore";
 import { importWordList, isTauri, revealDataFolder } from "./api/backend";
@@ -59,6 +59,19 @@ const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const captureOpen = ref(false);
 const settingsOpen = ref(false);
+const settingsSection = ref<"mcp" | null>(null);
+const vaultSetupError = ref("");
+
+/** 全局错误广播：初始化完成后转交 Toast 展示并消费，避免错误静默丢失。 */
+watch(uiErrorMessage, (message) => {
+  if (!message) return;
+  if (view.value === "main") {
+    showToast(message);
+    uiErrorMessage.value = "";
+  } else if (view.value === "vault") {
+    vaultSetupError.value = message;
+  }
+});
 
 /** 当前视图：初始化完成后按 Vault 是否存在切换。 */
 const view = computed(() => {
@@ -139,7 +152,7 @@ const { aiSplit, providerConfigured, openAiSplit, closeAiSplit, startAiSplit, st
 const agent = useAgentFlow({ showToast, selectNote, openSplit: openAiSplit });
 const agentState = agent.state;
 const { reviewSession, startReviewFromNote, startTodayReview, startFilteredReview, openReviewLauncher } = useReviewSessionFlow({ showToast });
-const { typingSession, startTypingFromNote, startTypingAll } = useTypingSessionFlow({ showToast });
+const { typingSession, startTypingFromNote, startTypingAll, closeTypingSession } = useTypingSessionFlow({ showToast });
 
 /**
  * 进入复习或打字前先落盘当前草稿并重载卡片。
@@ -170,8 +183,34 @@ async function startTypingCurrent(): Promise<void> {
     startTypingFromNote();
   }
 }
-/** 打开视频转笔记：收起其他工作区后再加载设置与组件状态。 */
+/** 收起所有独立工作区，切回笔记编辑主视图。 */
+function closeWorkspaces(): void {
+  agentState.open = false;
+  reviewSession.value.open = false;
+  videoState.open = false;
+  typingSession.value.open = false;
+}
+
+/** 丝带按钮点击：若当前工作区已处于激活态则切回笔记，避免单向困在工作区。 */
+function toggleAgentWorkspace(): void {
+  if (agentState.open) { agentState.open = false; return; }
+  void agent.open();
+}
+function toggleReviewWorkspace(): void {
+  if (reviewSession.value.open) { reviewSession.value.open = false; return; }
+  startTodayReview();
+}
+function toggleTypingWorkspace(): void {
+  if (typingSession.value.open) { typingSession.value.open = false; return; }
+  startTypingAll();
+}
+
+/** 打开或切换视频转笔记工作区。 */
 async function openVideo(): Promise<void> {
+  if (videoState.open) {
+    closeVideoWorkspace();
+    return;
+  }
   agentState.open = false;
   reviewSession.value.open = false;
   typingSession.value.open = false;
@@ -187,12 +226,8 @@ const { request: confirmRequest, ask: askConfirm, settle: settleConfirm } = useC
 const { handleSelectNote, handleQuickCapture, handleDeleteSelection, handleMoveEntries } = useNoteActions({
   showToast,
   confirm: askConfirm,
-  // 窄窗口下选择笔记后收起抽屉。
   onNoteOpened: () => {
-    agentState.open = false;
-    reviewSession.value.open = false;
-    videoState.open = false;
-    typingSession.value.open = false;
+    closeWorkspaces();
     if (window.innerWidth < 768) {
       treeOpen.value = false;
     }
@@ -223,21 +258,97 @@ async function submitQuickCapture(title: string, folder: string, body: string): 
   }
 }
 
-/** 新建单词组：失败只提示原因，成功后由 appState 选中并加载卡片。 */
-async function handleCreateWordGroup(folder: string, title: string): Promise<void> {
+/** 新建笔记文件：成功后切回编辑区，失败弹提示。 */
+async function handleCreateNote(folder: string, title: string): Promise<void> {
   try {
-    await createWordGroup(folder, title);
+    await createNoteFile(folder, title, "");
+    closeWorkspaces();
   } catch (error) {
     showToast(resolveError(error));
   }
 }
 
-/** 新建独立卡组（.qdeck）：失败只提示原因，成功后自动选中打开。 */
+/** 新建单词组：失败只提示原因，成功后切回编辑区。 */
+async function handleCreateWordGroup(folder: string, title: string): Promise<void> {
+  try {
+    await createWordGroup(folder, title);
+    closeWorkspaces();
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 新建独立卡组（.qdeck）：失败只提示原因，成功后切回编辑区。 */
 async function handleCreateCardDeck(folder: string, title: string): Promise<void> {
   try {
     await createCardDeck(folder, title);
+    closeWorkspaces();
   } catch (error) {
     showToast(resolveError(error));
+  }
+}
+
+/** 通用设置异步动作包装：统一捕获异常并以 Toast 反馈。 */
+async function runSettingAction(action: () => Promise<unknown>): Promise<void> {
+  try {
+    await action();
+  } catch (error) {
+    showToast(resolveError(error));
+  }
+}
+
+/** 打开设置覆盖层并可选定位到特定小节。 */
+function openSettings(section: "mcp" | null = null): void {
+  settingsSection.value = section;
+  settingsOpen.value = true;
+}
+
+/** 更换 Vault：先收起设置层再切库，避免选完新库后设置遮罩残留。 */
+async function handleChangeVault(): Promise<void> {
+  settingsOpen.value = false;
+  settingsSection.value = null;
+  vaultSetupError.value = "";
+  await leaveVault();
+}
+
+/** 从启动页打开 Vault：记录失败信息供界面就地展示。 */
+async function handleOpenVaultFromSetup(path: string): Promise<void> {
+  vaultSetupError.value = "";
+  const ok = await openVault(path);
+  if (!ok && uiErrorMessage.value) {
+    vaultSetupError.value = uiErrorMessage.value;
+    uiErrorMessage.value = "";
+  }
+}
+
+/** 设置保险库密码：将成功/失败回传给安全设置表单。 */
+async function handleSetVaultPassword(password: string, done: (error?: string) => void): Promise<void> {
+  try {
+    await setVaultPassword(password);
+    showToast("密码保护已启用");
+    done();
+  } catch (error) {
+    done(resolveError(error));
+  }
+}
+
+/** 聚焦指定卡片：展开右栏并切到卡片页签，确保选中反馈可见。 */
+function focusCardInPanel(cardId: string): void {
+  activeCardId.value = cardId;
+  sidePanelTab.value = "cards";
+  panelOpen.value = true;
+}
+
+/** 删除卡片前先确认，避免误触销毁复习历史。 */
+async function confirmDeleteCard(cardId: string): Promise<void> {
+  const confirmed = await askConfirm({
+    title: "删除这张卡片？",
+    body: "该卡片及其复习记录将被删除，此操作不可恢复。",
+    confirmLabel: "删除卡片",
+    danger: true,
+  });
+  if (confirmed) {
+    await handleDeleteCard(cardId);
   }
 }
 
@@ -290,8 +401,15 @@ async function handleStopMcp(): Promise<void> {
   }
 }
 
-/** 重置本机 MCP Bearer Token。 */
+/** 重置本机 MCP Bearer Token：高破坏性操作，确认后执行。 */
 async function handleRegenerateMcpToken(): Promise<void> {
+  const confirmed = await askConfirm({
+    title: "重置 MCP Bearer Token？",
+    body: "旧 Token 会立即失效，已连接的外部 MCP 客户端需要重新粘贴配置。",
+    confirmLabel: "确认重置",
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await regenerateMcpToken();
     showToast("已重新生成 MCP Bearer Token，请更新外部客户端配置");
@@ -389,18 +507,29 @@ function closeTopOverlay(): void {
   }
   if (settingsOpen.value) {
     settingsOpen.value = false;
+    settingsSection.value = null;
     return;
   }
-  if (videoState.open) {
+  if (agentState.change) {
+    agentState.change = null;
+    return;
+  }
+  if (videoState.open && !videoState.loginOpen) {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      active.blur();
+      return;
+    }
     closeVideoWorkspace();
   }
 }
 
-/** 全局快捷键复用现有入口；Alt+B 仅在无遮挡的笔记工作区切换右栏。 */
+/** 全局快捷键仅在已进入主工作台时生效；Alt+B 仅在无遮挡的笔记工作区切换右栏。 */
 function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (view.value !== "main" || event.isComposing || event.keyCode === 229) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
-    paletteOpen.value = true;
+    paletteOpen.value = !paletteOpen.value;
     return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
@@ -409,10 +538,12 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     return;
   }
   if (event.key === "Escape") {
+    if (confirmRequest.value) return;
     closeTopOverlay();
+    return;
   }
   if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "b" && !agentState.open && !reviewSession.value.open && !videoState.open && !typingSession.value.open
-    && !settingsOpen.value && !paletteOpen.value && !captureOpen.value && !cardEditor.value.open && !aiSplit.value.open) {
+    && !settingsOpen.value && !paletteOpen.value && !captureOpen.value && !cardEditor.value.open && !aiSplit.value.open && !agentState.change) {
     event.preventDefault();
     panelOpen.value = !panelOpen.value;
   }
@@ -429,8 +560,15 @@ function handleWindowFocus(): void {
   void rescanVault();
 }
 
-/** 屏蔽浏览器原生右键菜单（应用内所有菜单均为自绘）。 */
+/** 屏蔽非表单区的浏览器原生右键菜单；普通输入框保留原生复制粘贴菜单。 */
 function preventNativeContextMenu(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    return;
+  }
+  if (target?.isContentEditable && !target.closest(".cm-editor")) {
+    return;
+  }
   event.preventDefault();
 }
 
@@ -468,15 +606,22 @@ watch(() => theme.value, applyTheme);
 </script>
 
 <template>
-  <!-- 初始化中 -->
-  <div v-if="view === 'loading'" class="flex min-h-screen items-center justify-center bg-bg text-[12px] text-ink-3">
-    正在加载本地数据…
+  <div v-if="view === 'loading'" class="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-[12px] text-ink-3">
+    <template v-if="uiErrorMessage">
+      <p class="max-w-md text-danger">{{ uiErrorMessage }}</p>
+      <button type="button" class="primary-btn" @click="void initialize()">重试加载</button>
+    </template>
+    <template v-else>正在加载本地数据…</template>
   </div>
 
-  <!-- 首次启动：选择 Vault -->
-  <VaultSetup v-else-if="view === 'vault'" :recents="recentVaults" @open-vault="(path) => void openVault(path)" />
+  <VaultSetup
+    v-else-if="view === 'vault'"
+    :recents="recentVaults"
+    :opening="noteOperationBusy"
+    :error="vaultSetupError"
+    @open-vault="(path) => void handleOpenVaultFromSetup(path)"
+  />
 
-  <!-- 笔记工作台 -->
   <div v-else class="flex h-screen min-h-0 flex-col overflow-hidden">
     <div class="flex min-h-0 flex-1">
       <Ribbon
@@ -484,7 +629,7 @@ watch(() => theme.value, applyTheme);
         :review-open="reviewSession.open"
         :video-open="videoState.open"
         :typing-open="typingSession.open"
-        @open-agent="agent.open"
+        @open-agent="toggleAgentWorkspace"
         @open-video="openVideo"
         :tree-open="treeOpen"
         :due-count="studyStats.dueCount"
@@ -492,10 +637,10 @@ watch(() => theme.value, applyTheme);
         @toggle-tree="treeOpen = !treeOpen"
         @open-palette="paletteOpen = true"
         @open-capture="captureOpen = true"
-        @open-review="startTodayReview"
-        @open-typing="startTypingAll"
+        @open-review="toggleReviewWorkspace"
+        @open-typing="toggleTypingWorkspace"
         @toggle-theme="toggleTheme"
-        @open-settings="settingsOpen = true"
+        @open-settings="openSettings()"
       />
 
       <aside
@@ -511,11 +656,11 @@ watch(() => theme.value, applyTheme);
             :due-count="studyStats.dueCount"
             :path-change="lastNotePathChange"
             @select-note="(path) => void handleSelectNote(path)"
-            @note-created="(folder, title) => void createNoteFile(folder, title, '')"
+            @note-created="(folder, title) => void handleCreateNote(folder, title)"
             @word-group-created="(folder, title) => void handleCreateWordGroup(folder, title)"
             @card-deck-created="(folder, title) => void handleCreateCardDeck(folder, title)"
             @import-word-list="(folder) => void handleImportWordList(folder)"
-            @folder-created="(path) => void createFolder(path)"
+            @folder-created="(path) => void runSettingAction(() => createFolder(path))"
             @rename-note="(oldPath, newPath, done) => void handleRename(oldPath, newPath, done, renameNoteFile)"
             @delete-note="(path) => void handleDeleteSelection([{ kind: 'note', path }])"
             @rename-folder="(oldPath, newPath, done) => void handleRename(oldPath, newPath, done, renameFolder)"
@@ -526,7 +671,6 @@ watch(() => theme.value, applyTheme);
           />
         </div>
       </aside>
-      <!-- 窄窗口抽屉遮罩 -->
       <div v-if="treeOpen" class="fixed inset-0 left-[52px] z-30 bg-ink/30 md:hidden" @click="treeOpen = false" />
 
       <AgentWorkspace v-if="agentState.open"
@@ -559,7 +703,7 @@ watch(() => theme.value, applyTheme);
         :title="typingSession.title" :note-path="typingSession.notePath" :scope="typingSession.scope"
         :confirm="askConfirm"
         :suspended="!typingSession.open || settingsOpen || paletteOpen || captureOpen || aiSplit.open || cardEditor.open || Boolean(agentState.change) || Boolean(confirmRequest)"
-        @close="typingSession.open = false"
+        @close="closeTypingSession"
       />
       <VideoWorkspace v-if="videoState.open" @close="closeVideoWorkspace" @open-note="(path: string) => void handleSelectNote(path)" />
       <main v-if="!agentState.open && !reviewSession.open && !videoState.open && !typingSession.open" class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg-paper">
@@ -572,7 +716,11 @@ watch(() => theme.value, applyTheme);
           @toggle-panel="panelOpen = !panelOpen"
           :content="activeNoteContent"
           :read-only="noteOperationBusy"
+          :suspended="settingsOpen || paletteOpen || captureOpen || aiSplit.open || cardEditor.open || Boolean(agentState.change) || Boolean(confirmRequest)"
+          :confirm="askConfirm"
           @save-content="updateNoteDraft"
+          @start-review="() => void startReviewCurrent()"
+          @start-typing="() => void startTypingCurrent()"
         />
         <CardDeckEditor
           v-else-if="activeNote && activeDocumentKind === 'cardDeck'"
@@ -583,7 +731,10 @@ watch(() => theme.value, applyTheme);
           @toggle-panel="panelOpen = !panelOpen"
           :content="activeNoteContent"
           :read-only="noteOperationBusy"
+          :suspended="settingsOpen || paletteOpen || captureOpen || aiSplit.open || cardEditor.open || Boolean(agentState.change) || Boolean(confirmRequest)"
+          :confirm="askConfirm"
           @save-content="updateNoteDraft"
+          @start-review="() => void startReviewCurrent()"
         />
         <EditorPane
           v-else-if="activeNote"
@@ -597,7 +748,7 @@ watch(() => theme.value, applyTheme);
           :dark="theme === 'dark'"
           :read-only="noteOperationBusy"
           :cards="activeNoteCards"
-          @card-click="activeCardId = $event"
+          @card-click="focusCardInPanel"
           @create-card="openCardEditorFromSelection"
           @save-content="updateNoteDraft"
           :link-targets="linkTargets"
@@ -637,7 +788,7 @@ watch(() => theme.value, applyTheme);
             :word-group="activeDocumentKind === 'wordGroup'"
             :card-deck="activeDocumentKind === 'cardDeck'"
             @edit-card="editCard"
-            @delete-card="(id) => void handleDeleteCard(id)"
+            @delete-card="(id) => void confirmDeleteCard(id)"
             @add-card="openCardEditor(activeNoteCards[0]?.kind ?? 'qa')"
             @open-ai-split="openAiSplit"
             @start-review="() => void startReviewCurrent()"
@@ -664,10 +815,9 @@ watch(() => theme.value, applyTheme);
       :dark="theme === 'dark'"
       :mcp-status="mcpStatus"
       @toggle-theme="toggleTheme"
-      @open-mcp="settingsOpen = true"
+      @open-mcp="openSettings('mcp')"
     />
 
-    <!-- 覆盖层 -->
     <AgentDiff v-if="agentState.change" :change="agentState.change" :busy="agentState.run?.state === 'running' || noteOperationBusy"
       @close="agentState.change = null" @undo="agent.undo" @note="(path) => { agentState.change = null; void agent.action('note', path); }" />
     <CommandPalette
@@ -675,7 +825,7 @@ watch(() => theme.value, applyTheme);
       :notes="notes"
       @close="paletteOpen = false"
       @select-note="(path) => { void handleSelectNote(path); paletteOpen = false; }"
-      @select-card="(notePath, cardId) => { void handleSelectNote(notePath); activeCardId = cardId; paletteOpen = false; }"
+      @select-card="(notePath, cardId) => { void handleSelectNote(notePath); focusCardInPanel(cardId); paletteOpen = false; }"
       @run-action="runCommand"
     />
 
@@ -709,16 +859,17 @@ watch(() => theme.value, applyTheme);
       :attachment-folder-saving="attachmentFolderSaving"
       :attachment-folder-status="attachmentFolderStatus"
       :data-locations="dataLocations"
-      @close="settingsOpen = false"
-      @update-theme="theme = $event"
-      @update-font-size="(size) => void setFontSize(size)"
-      @update-editor-line-width="(width) => void setEditorLineWidth(width)"
-      @update-editor-font-family="(family) => void setEditorFontFamily(family)"
-      @change-vault="leaveVault"
+      :initial-section="settingsSection"
+      @close="settingsOpen = false; settingsSection = null"
+      @update-theme="(next) => setTheme(next)"
+      @update-font-size="(size) => void runSettingAction(() => setFontSize(size))"
+      @update-editor-line-width="(width) => void runSettingAction(() => setEditorLineWidth(width))"
+      @update-editor-font-family="(family) => void runSettingAction(() => setEditorFontFamily(family))"
+      @change-vault="void handleChangeVault()"
       @open-recent-vault="(path) => void openRecentVault(path)"
-      @set-active-provider="(id) => void setActiveProvider(id)"
-      @set-vault-password="(password) => void setVaultPassword(password)"
-      @update-ai-grading="(enabled) => void setAiGradingEnabled(enabled)"
+      @set-active-provider="(id) => void runSettingAction(() => setActiveProvider(id))"
+      @set-vault-password="(password, done) => void handleSetVaultPassword(password, done)"
+      @update-ai-grading="(enabled) => void runSettingAction(() => setAiGradingEnabled(enabled))"
       @save-review-limits="(limits) => void handleSaveReviewLimits(limits)"
       @save-voice-settings="(settings) => void handleSaveVoiceSettings(settings)"
       @save-mcp-settings="(settings) => void handleSaveMcpSettings(settings)"
@@ -726,9 +877,9 @@ watch(() => theme.value, applyTheme);
       @stop-mcp="() => void handleStopMcp()"
       @regenerate-mcp-token="() => void handleRegenerateMcpToken()"
       @copy-mcp-config="(target) => void handleCopyMcpConfig(target)"
-      @update-permanent-delete="(enabled) => void setPermanentDelete(enabled)"
-      @update-links-on-rename="(enabled) => void setUpdateLinksOnRename(enabled)"
-      @save-attachment-folder="(folder) => void setAttachmentFolder(folder)"
+      @update-permanent-delete="(enabled) => void runSettingAction(() => setPermanentDelete(enabled))"
+      @update-links-on-rename="(enabled) => void runSettingAction(() => setUpdateLinksOnRename(enabled))"
+      @save-attachment-folder="(folder) => void runSettingAction(() => setAttachmentFolder(folder))"
       @reveal-data-folder="(target) => void handleRevealDataFolder(target)"
     />
 

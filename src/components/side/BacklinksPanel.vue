@@ -19,8 +19,7 @@ function openLink(link: Backlink): void {
 
 <template>
   <div class="flex h-full min-h-0 flex-col text-[12px]">
-    <h3 class="shrink-0 px-3 py-2 text-[11px] text-ink-3">反向链接（{{ backlinks.length }}）</h3>
-    <ul class="soft-scrollbar min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+    <ul class="soft-scrollbar min-h-0 flex-1 overflow-y-auto px-1 py-2">
       <li v-for="link in backlinks" :key="link.sourcePath + ':' + link.line">
         <button
           type="button"

@@ -27,8 +27,8 @@ test("子计划可查看且依据展示真实来源或明确不可定位", async
   expect(wrapper.emitted("openChild")).toEqual([["child"]]); expect(wrapper.find("a").exists()).toBe(false);
   const evidence = wrapper.get(".agent-evidence"); expect(evidence.attributes("open")).toBeUndefined();
   (evidence.element as HTMLDetailsElement).open = true; await evidence.trigger("toggle");
-  expect(evidence.text()).toContain("goalRevision"); expect(evidence.text()).toContain("7");
-  expect(evidence.text()).toContain("sourceVersion"); expect(evidence.text()).toContain("验收依据");
+  expect(evidence.text()).toContain("目标版本"); expect(evidence.text()).toContain("7");
+  expect(evidence.text()).toContain("来源版本"); expect(evidence.text()).toContain("验收依据");
   expect(wrapper.find("img").exists()).toBe(false);
   await wrapper.setProps({ evidence: [] }); expect(wrapper.text()).toContain("无可验证来源信息");
 });

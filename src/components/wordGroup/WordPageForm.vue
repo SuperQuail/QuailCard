@@ -115,10 +115,13 @@ function onWordBlur(): void {
   void lookup.lookupNow(word);
 }
 
-/** 翻页后由编辑器聚焦单词输入，直接开始录入下一页。 */
+/** 翻页后聚焦单词输入；已有词时不强制全选，避免浏览词表时误敲覆盖整词。 */
 function focusWord(): void {
-  wordInput.value?.focus();
-  wordInput.value?.select();
+  const input = wordInput.value;
+  if (!input) return;
+  input.focus();
+  const len = input.value.length;
+  input.setSelectionRange?.(len, len);
 }
 
 defineExpose({ focusWord });

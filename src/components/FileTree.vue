@@ -213,16 +213,30 @@ function removeEntry(kind: "folder" | "note", key: string): void {
   closeMenu();
 }
 
-/** 文件夹行点击：更新选择并展开/收起。 */
+/** 文件夹行点击：带多选修饰键时仅更新选区，不误折叠目录。 */
 function onFolderRowClick(row: Extract<TreeRow, { kind: "folder" }>, event: MouseEvent): void {
   selectRow(row, event);
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
   toggleFolder(row.node.path);
 }
 
-/** 笔记行点击：更新选择并打开。 */
+/** 笔记行点击：带多选修饰键时仅更新选区，不连续打开一堆标签页。 */
 function onNoteRowClick(row: Extract<TreeRow, { kind: "note" }>, event: MouseEvent): void {
   selectRow(row, event);
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
   selectNote(row.note.path);
+}
+
+/** 行内新建回车提交：忽略中文输入法组合期，防止把半截拼音当文件名提交。 */
+function handleCreateEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  commitCreate(submitCreate);
+}
+
+/** 行内重命名回车提交：忽略中文输入法组合期。 */
+function handleRenameEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  commitRename(submitRename);
 }
 
 /** 树内键盘：Delete/Backspace 批量删除，Esc 清除选择。 */
@@ -254,18 +268,22 @@ function handleTreeKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="file-tree relative flex h-full min-h-0 flex-col" :class="drag ? 'is-dragging' : ''" @click.self="closeMenu" @contextmenu.prevent="openBlankMenu">
-    <!-- 侧栏头：标题与数量下提供搜索，新建入口始终可见、可键盘访问。 -->
-    <header class="flex shrink-0 items-center gap-0.5 px-3 pt-3 pb-2">
-      <div class="min-w-0 flex-1">
-        <p class="truncate text-[13px] font-semibold">笔记</p>
-        <p class="text-[10px] text-ink-3">{{ notes.length }} 篇笔记</p>
+    <header class="flex shrink-0 items-center justify-between gap-1 px-3 pt-2.5 pb-1.5">
+      <span class="truncate text-[11px] text-ink-3">{{ notes.length }} 项文档</span>
+      <div class="flex shrink-0 items-center gap-0.5">
+        <button type="button" class="icon-btn shrink-0" title="新建笔记" aria-label="新建笔记" @click="beginCreating('note', resolveActiveFolder())">
+          <FilePlus2 :size="15" :stroke-width="1.8" />
+        </button>
+        <button type="button" class="icon-btn shrink-0" title="新建单词组" aria-label="新建单词组" @click="beginCreating('wordGroup', resolveActiveFolder())">
+          <Languages :size="15" :stroke-width="1.8" />
+        </button>
+        <button type="button" class="icon-btn shrink-0" title="新建独立卡组" aria-label="新建独立卡组" @click="beginCreating('cardDeck', resolveActiveFolder())">
+          <Layers :size="15" :stroke-width="1.8" />
+        </button>
+        <button type="button" class="icon-btn shrink-0" title="新建文件夹" aria-label="新建文件夹" @click="beginCreating('folder', null)">
+          <FolderPlus :size="15" :stroke-width="1.8" />
+        </button>
       </div>
-      <button type="button" class="icon-btn shrink-0" title="新建笔记" @click="beginCreating('note', resolveActiveFolder())">
-        <FilePlus2 :size="15" :stroke-width="1.8" />
-      </button>
-      <button type="button" class="icon-btn shrink-0" title="新建文件夹" @click="beginCreating('folder', null)">
-        <FolderPlus :size="15" :stroke-width="1.8" />
-      </button>
     </header>
     <div class="shrink-0 px-3 pb-2">
       <div class="tree-search flex h-8 w-full items-center gap-2 rounded-md border border-hairline bg-bg-paper px-2 text-[11px] text-ink-3 focus-within:border-accent">
@@ -277,7 +295,6 @@ function handleTreeKeydown(event: KeyboardEvent): void {
 
     <p v-if="searchTerm" role="status" class="shrink-0 px-3 pb-1 text-[10px] text-ink-3">{{ matchingNotes.length ? `找到 ${matchingNotes.length} 篇笔记` : '没有匹配的笔记' }}</p>
 
-    <!-- 文件树 -->
     <p v-if="renameError" role="alert" class="px-3 py-1 text-[11px] text-danger">{{ renameError }}</p>
     <div ref="treeScroll" class="soft-scrollbar min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none" tabindex="-1" @keydown="handleTreeKeydown" @click.capture="guardClick" @dragstart.prevent>
       <input
@@ -286,13 +303,12 @@ function handleTreeKeydown(event: KeyboardEvent): void {
         v-model="createValue"
         class="tree-input my-0.5 ml-2"
         :placeholder="createPlaceholder(creating.kind)"
-        @keyup.enter="commitCreate(submitCreate)"
+        @keydown.enter="handleCreateEnter"
         @keyup.esc="cancelCreate"
         @blur="cancelCreate"
       />
 
       <template v-for="row in rows" :key="row.kind === 'folder' ? `f-${row.node.path}` : `n-${row.note.path}`">
-        <!-- 文件夹行 -->
         <template v-if="row.kind === 'folder'">
           <input
             v-if="renaming && renaming.kind === 'folder' && renaming.key === row.node.path"
@@ -302,7 +318,7 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             class="tree-input my-px"
             :style="{ marginLeft: rowIndent(row.depth) }"
             autofocus
-            @keyup.enter="commitRename(submitRename)"
+            @keydown.enter="handleRenameEnter"
             @keyup.esc="cancelRename"
             @blur="!renameError && commitRename(submitRename)"
           />
@@ -333,13 +349,12 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             class="tree-input my-px"
             :style="{ marginLeft: rowIndent(row.depth + 1) }"
             :placeholder="createPlaceholder(creating.kind)"
-            @keyup.enter="commitCreate(submitCreate)"
+            @keydown.enter="handleCreateEnter"
             @keyup.esc="cancelCreate"
             @blur="cancelCreate"
           />
         </template>
 
-        <!-- 笔记行 -->
         <template v-else>
           <input
             v-if="renaming && renaming.kind === 'note' && renaming.key === row.note.path"
@@ -349,7 +364,7 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             class="tree-input my-px"
             :style="{ marginLeft: rowIndent(row.depth) }"
             autofocus
-            @keyup.enter="commitRename(submitRename)"
+            @keydown.enter="handleRenameEnter"
             @keyup.esc="cancelRename"
             @blur="!renameError && commitRename(submitRename)"
           />
@@ -382,7 +397,6 @@ function handleTreeKeydown(event: KeyboardEvent): void {
     </div>
     <VirtualScrollbar :target="treeScroll" />
 
-    <!-- 底部：今日到期 -->
     <footer class="mt-auto shrink-0 border-t border-hairline px-3 py-2">
       <button type="button" class="tree-review flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-ink-2 transition hover:bg-bg-hover" @click="emit('open-review')">
         <Brain :size="15" :stroke-width="1.8" class="shrink-0" aria-hidden="true" />
@@ -391,14 +405,13 @@ function handleTreeKeydown(event: KeyboardEvent): void {
       </button>
     </footer>
 
-    <!-- 右键菜单：菜单项动作回到本组件的编辑状态机 -->
     <FileTreeMenu
       v-if="context"
       :context="context"
-      @create-note="(parent) => beginCreating('note', parent ?? resolveActiveFolder())"
-      @create-word-group="(parent) => beginCreating('wordGroup', parent ?? resolveActiveFolder())"
-      @create-card-deck="(parent) => beginCreating('cardDeck', parent ?? resolveActiveFolder())"
-      @import-word-list="(parent) => { closeMenu(); emit('import-word-list', parent ?? resolveActiveFolder() ?? ''); }"
+      @create-note="(parent) => beginCreating('note', parent)"
+      @create-word-group="(parent) => beginCreating('wordGroup', parent)"
+      @create-card-deck="(parent) => beginCreating('cardDeck', parent)"
+      @import-word-list="(parent) => { closeMenu(); emit('import-word-list', parent ?? ''); }"
       @create-folder="(parent) => beginCreating('folder', parent)"
       @rename="beginRenaming"
       @remove="removeEntry"

@@ -186,14 +186,13 @@ describe("单词组编辑体验", () => {
     expect(single.get(".word-page-form").text()).not.toContain("核心词");
   });
 
-  test("单词行右侧只留删除，复制与整组入口都不在这里", () => {
+  test("单词行右侧只留删除，左栏提供复习本组与打字背诵直达入口", () => {
     const wrapper = mountEditor(contentOf([{ word: "alpha", meaning: "甲" }, { word: "beta", meaning: "" }]));
     const row = wrapper.get('input[aria-label="单词"]').element.parentElement!;
     expect(row.querySelector('[aria-label="删除本页"]')).not.toBeNull();
     expect(wrapper.find('[aria-label="复制本页"]').exists()).toBe(false);
-    // 打字背诵与复习本组在右侧卡片面板里，编辑区不再重复。
-    expect(wrapper.text()).not.toContain("打字背诵");
-    expect(wrapper.text()).not.toContain("复习本组");
+    expect(wrapper.get("aside").text()).toContain("复习本组");
+    expect(wrapper.get("aside").text()).toContain("打字背诵");
     expect(wrapper.text()).not.toContain("已生成");
   });
 
