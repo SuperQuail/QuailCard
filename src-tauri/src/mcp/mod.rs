@@ -11,6 +11,7 @@ mod protocol;
 mod resources;
 mod tools;
 mod tools_learning;
+mod tools_vault;
 
 use std::{path::Path, sync::Arc};
 

@@ -265,7 +265,20 @@ pub(crate) fn sanitize_agent_document(relative: &str) -> Result<String, CommandE
         ));
     }
     let path = sanitize_relative(relative)?;
-    Ok(path.to_string_lossy().replace('\\', "/"))
+    let normalized = path
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    if normalized.is_empty() {
+        return Err(CommandError::validation(
+            "Agent 只能操作 Markdown 笔记、单词组或独立卡组",
+        ));
+    }
+    Ok(normalized)
 }
 
 /// 纯字符串净化：写入授权的目录前缀不能是隐藏目录或内部数据目录。

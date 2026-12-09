@@ -10,6 +10,7 @@ pub(super) fn hash(content: &str) -> String {
 
 impl AgentFiles {
     /// 先写恢复日志再原子写笔记，重复调用只返回已确认的操作。
+    /// 写入前将 `\r\n` 归一化为 `\n`，与桌面编辑器保持一致，避免跨端哈希漂移。
     pub(super) fn apply_change(
         &self,
         id: &str,
@@ -17,12 +18,29 @@ impl AgentFiles {
         content: &str,
         expected: Option<&str>,
     ) -> Result<AgentChange, CommandError> {
-        if content.len() > 256 * 1024 {
-            return Err(CommandError::validation("单次笔记内容不能超过 256 KiB"));
-        }
+        let normalized_owned;
+        let content = if content.contains('\r') {
+            normalized_owned = content.replace("\r\n", "\n");
+            normalized_owned.as_str()
+        } else {
+            content
+        };
         // 锁键取净化后的规范路径：别名写法不能落到两把锁上。
         // 顺序契约：这里只取路径锁，绝不再取 SESSION_WRITE（见 agent_path_locks）。
         let key = crate::vaultfs::sanitize_agent_document(path)?;
+        let max_bytes = match crate::vaultfs::documents::DocumentKind::of_path(&key) {
+            Some(
+                crate::vaultfs::documents::DocumentKind::WordGroup
+                | crate::vaultfs::documents::DocumentKind::CardDeck,
+            ) => 2 * 1024 * 1024,
+            _ => 256 * 1024,
+        };
+        if content.len() > max_bytes {
+            return Err(CommandError::validation(format!(
+                "单次文档内容不能超过 {} KiB",
+                max_bytes / 1024
+            )));
+        }
         // 单词组与独立卡组均为结构化文件：非法 JSON 或越界字段一律在写盘前拒绝，
         // 否则 agent 会把坏文件留在知识库里，卡片也同步不出来。
         match crate::vaultfs::documents::DocumentKind::of_path(&key) {

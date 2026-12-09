@@ -10,8 +10,8 @@ use crate::{
     agent_models::{AgentChange, AgentMemory},
     error::CommandError,
     models::{
-        AdoptCardsInput, AdoptCardsResult, CardInput, NoteCard, ReviewCard, ReviewQueueFilter,
-        StudyDashboard, StudyStats,
+        AdoptCardsInput, AdoptCardsResult, Backlink, CardInput, NoteCard, NoteSummary, ReviewCard,
+        ReviewQueueFilter, StudyDashboard, StudyStats,
     },
     services::agent_ports::PreparedGeneration,
 };
@@ -28,8 +28,27 @@ pub(crate) trait McpHost: Send + Sync {
     /// 搜索或列出当前 Vault 内的文档（.md / .qword / .qdeck）。
     fn search_notes(&self, query: &str) -> Result<Value, CommandError>;
 
-    /// 读取指定文档原文与 SHA-256 哈希。
+    /// 读取指定文档原文与 SHA-256 哈希（256 KiB 内）。
     fn read_note(&self, path: &str) -> Result<Value, CommandError>;
+
+    /// 读取指定文档原文与 SHA-256 哈希（放宽至 4 MiB，供按范围切片、大纲提取与结构化分页使用）。
+    fn read_note_full(&self, path: &str) -> Result<Value, CommandError>;
+
+    /// 轻量校验文档存在并返回规范化相对路径，不整篇读盘。
+    fn document_exists(&self, path: &str) -> Result<String, CommandError>;
+
+    /// 从内存索引列出全部知识库文档摘要（含标签、别名与卡片统计）。
+    fn list_notes<'a>(&'a self) -> McpFuture<'a, Vec<NoteSummary>>;
+
+    /// 查询指向指定 Markdown 笔记的全部反向链接。
+    fn get_backlinks<'a>(&'a self, path: &'a str) -> McpFuture<'a, Vec<Backlink>>;
+
+    /// 读取指定文档下某张卡片的完整字段。
+    fn get_card<'a>(
+        &'a self,
+        note_path: &'a str,
+        card_id: &'a str,
+    ) -> McpFuture<'a, Option<NoteCard>>;
 
     /// 原子写入文档、持久化可撤销变更记录，并同步索引/派生卡片与前端刷新事件。
     fn apply_note_change<'a>(

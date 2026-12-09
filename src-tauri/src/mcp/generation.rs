@@ -13,7 +13,6 @@ use tokio::sync::Mutex;
 
 use super::ports::McpHost;
 use crate::{
-    ai::generation_mode_prompt,
     error::CommandError,
     models::AdoptCardsInput,
     services::{agent_ports::PreparedGeneration, generation_round::material::read_material},
@@ -51,8 +50,8 @@ impl GenerationStore {
         kind: &str,
     ) -> Result<Value, CommandError> {
         let prepared = host.prepare_generation(path, kind).await?;
-        let prompt = generation_mode_prompt(&prepared.input)?;
         let generation_id = uuid::Uuid::now_v7().to_string();
+        let prompt = mcp_generation_instruction(&generation_id, &prepared.kind);
         let response = json!({
             "generationId": generation_id,
             "path": prepared.path,
@@ -160,23 +159,19 @@ impl GenerationStore {
                 "请先用 plan_cards 提交考点清单，再调用 emit_card",
             ));
         }
+        let normalized_fields = normalize_emit_fields(fields)?;
         let args = json!({
             "schema_version": schema_version,
             "type_id": type_id,
             "itemId": item_id,
-            "fields": fields,
+            "fields": normalized_fields,
         });
-        let (index, canonical) = active
-            .prepared
-            .session
-            .prepare_emit(args)
-            .map_err(|error| CommandError::new(error.code, error.message))?;
+        // GenerationSession::accept 内部已统一完成 prepare_emit 校验与 mark_plan_emitted，不再重复调用。
         active
             .prepared
             .session
-            .accept(&active.prepared.input, canonical)
+            .accept(&active.prepared.input, args)
             .map_err(|error| CommandError::new(error.code, error.message))?;
-        active.prepared.session.mark_plan_emitted(index);
         Ok(json!({
             "accepted": true,
             "generated": active.prepared.session.generated(),
@@ -199,10 +194,12 @@ impl GenerationStore {
                 "reason 长度必须在 1 到 500 字符之间",
             ));
         }
-        let prepared = {
+        // 先只读预检并构造采纳载荷；采纳失败时保留会话，避免已落地的全部草稿丢失。
+        let adopt_input = {
             let mut guard = self.sessions.lock().await;
             evict_expired(&mut guard);
-            let active = guard.get(generation_id).ok_or_else(missing_session)?;
+            let active = guard.get_mut(generation_id).ok_or_else(missing_session)?;
+            active.last_used = Instant::now();
             let pending = active.prepared.session.pending_keywords();
             if !pending.is_empty() {
                 return Err(CommandError::new(
@@ -214,25 +211,33 @@ impl GenerationStore {
                     ),
                 ));
             }
-            guard.remove(generation_id).unwrap().prepared
+            let cards = active.prepared.session.preview_cards();
+            if adopt && !cards.is_empty() {
+                Some(AdoptCardsInput {
+                    expected_vault_path: active.prepared.expected_vault_path.clone(),
+                    expected_note_hash: active.prepared.expected_note_hash.clone(),
+                    note_path: active.prepared.path.clone(),
+                    kind: active.prepared.kind.clone(),
+                    cards: cards.to_vec(),
+                })
+            } else {
+                None
+            }
+        };
+        let adoption = match adopt_input {
+            Some(input) => Some(host.adopt_generated_cards(input).await?),
+            None => None,
+        };
+        let prepared = {
+            let mut guard = self.sessions.lock().await;
+            guard
+                .remove(generation_id)
+                .ok_or_else(missing_session)?
+                .prepared
         };
         let path = prepared.path.clone();
         let kind = prepared.kind.clone();
-        let expected_vault_path = prepared.expected_vault_path.clone();
-        let expected_note_hash = prepared.expected_note_hash.clone();
         let result = prepared.session.finish(Some(reason.to_string()));
-        let adoption = if adopt && !result.cards.is_empty() {
-            let input = AdoptCardsInput {
-                expected_vault_path: expected_vault_path.clone(),
-                expected_note_hash: expected_note_hash.clone(),
-                note_path: path.clone(),
-                kind: kind.clone(),
-                cards: result.cards.clone(),
-            };
-            Some(host.adopt_generated_cards(input).await?)
-        } else {
-            None
-        };
         Ok(json!({
             "finished": true,
             "path": path,
@@ -258,4 +263,51 @@ fn missing_session() -> CommandError {
         "GENERATION_SESSION_MISSING",
         "拆卡会话不存在、已结束或已过期，请重新调用 start_card_generation",
     )
+}
+
+/// 生成专用于 MCP 客户端的 5 步拆卡操作指南（使用真实 MCP 工具名并携带 generationId）。
+fn mcp_generation_instruction(generation_id: &str, kind: &str) -> String {
+    let field_hint = if kind == "vocabulary" {
+        "fields 必填 front（释义）、back（单词）、detail（纯音标）、example（例句）、aliases（同义词/变形，字符串或字符串数组）；规划前请先调用 lookup_dictionary 查询真实音标与释义"
+    } else {
+        "fields 必填 front（独立可理解的问题）、back（参考答案）、detail（补充说明）、rubric（采分点，顿号分隔字符串或字符串数组）"
+    };
+    format!(
+        "拆卡会话已启动（generationId={generation_id}，kind={kind}）。请严格按以下 MCP 工具顺序执行：\n\
+1. 调用 read_generation_material(generationId=\"{generation_id}\") 分页读完固定材料快照（直到 nextOffset 为 null），不要使用 read_note 的实时行号。\n\
+2. 调用 plan_cards(generationId=\"{generation_id}\", items=[...]) 增量提交考点清单；每条需提供 itemId、keyword 以及 sourceRange（1-based 闭区间）或 imageRef（二选一，另一项传 null）。\n\
+3. 逐条调用 emit_card(generationId=\"{generation_id}\", schema_version=1, type_id=\"{kind}\", itemId=..., fields={{...}})；{field_hint}。\n\
+4. 全部计划条目落地后调用 finish_card_generation(generationId=\"{generation_id}\", reason=..., adopt=false/true) 输出草稿或写入卡片库。"
+    )
+}
+
+/// 归一化 `emit_card` 的 fields：允许 `rubric`/`aliases` 传入字符串数组并自动以顿号拼接，避免与 `save_card` 类型冲突。
+fn normalize_emit_fields(fields: Value) -> Result<Value, CommandError> {
+    let mut map = match fields {
+        Value::Object(obj) => obj,
+        _ => return Err(CommandError::validation("fields 必须是对象")),
+    };
+    for (key, value) in map.iter_mut() {
+        if matches!(key.as_str(), "rubric" | "aliases") {
+            if let Value::Array(items) = value {
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    let text = item.as_str().ok_or_else(|| {
+                        CommandError::validation(format!("fields.{key} 数组元素必须是字符串"))
+                    })?;
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed);
+                    }
+                }
+                *value = Value::String(parts.join("、"));
+            }
+        }
+        if !value.is_string() {
+            return Err(CommandError::validation(format!(
+                "fields.{key} 必须是字符串（rubric/aliases 亦支持字符串数组）"
+            )));
+        }
+    }
+    Ok(Value::Object(map))
 }

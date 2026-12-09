@@ -11,12 +11,13 @@ use crate::{error::CommandError, paths};
 /// MCP `initialize` 返回给外部客户端的精简操作指南。
 pub(crate) const SERVER_INSTRUCTIONS: &str = "\
 你是通过 MCP 接入 QuailCard 本地知识库的助手。请遵守以下约定：\n\
-1. 写笔记前先调用 read_note 获取最新内容与 hash；修改时必须提交 expectedHash 防止覆盖并发改动。\n\
-2. 数学公式一律使用 LaTeX：行内 $…$ 写在同一行；块级 $$…$$ 的起止围栏各自独占一行，定界符内侧不留空格，勿放进代码块。\n\
-3. 整理生词或背单词请使用 create_word_group / update_word_group 操作 .qword（只填 word/phonetic/meaning/example，先用 lookup_dictionary 查询真实音标与释义）；切勿用 edit_note 手写 JSON。\n\
-4. 整理面试八股或独立题库请使用 create_card_deck / update_card_deck 操作 .qdeck（支持 qa 与 cloze {{c1::关键词}}）。\n\
-5. 为 Markdown 笔记生成带行号锚点的卡片请使用 start_card_generation -> read_generation_material -> plan_cards -> emit_card -> finish_card_generation；也可直接用 save_card 增改单张卡片。\n\
-6. delete_card 不可撤销，仅在用户明确要求时先用 list_cards 确认 cardId 再调用；文档写入支持通过 get_change / undo_change 核对与撤销。";
+1. 浏览知识库优先用 list_notes（支持目录/标签/类型过滤与分页）或 search_notes；读长笔记先用 get_note_outline / search_in_note 定位行号，再用 read_note(offset, endLine/limit) 按范围读取。\n\
+2. 写笔记前先读取最新内容与 hash；局部修改长笔记优先用 patch_note（oldText 或 startLine/endLine），整篇覆写用 edit_note，均须提交 expectedHash 防止覆盖并发改动。\n\
+3. 数学公式一律使用 LaTeX：行内 $…$ 写在同一行；块级 $$…$$ 的起止围栏各自独占一行，定界符内侧不留空格，勿放进代码块。\n\
+4. 单词组（.qword）用 read_word_group 分页查看，用 create_word_group / append_word_group（增量保历史）/ update_word_group 维护，查音标释义先调 lookup_dictionary；切勿用 edit_note 手写 JSON。\n\
+5. 独立卡组（.qdeck）用 read_card_deck 分页查看，用 create_card_deck / append_card_deck（增量保历史）/ update_card_deck 维护（支持 qa 与 cloze {{c1::关键词}}）。\n\
+6. 为 Markdown 笔记生成带行号锚点的卡片请使用 start_card_generation -> read_generation_material -> plan_cards -> emit_card -> finish_card_generation；单卡增改用 save_card，查全量字段用 get_card。\n\
+7. delete_card 不可撤销，仅在用户明确要求时先用 list_cards 确认 cardId 再调用；文档写入支持通过 get_change / undo_change 核对与撤销；长期偏好通过 get_memory / save_memory 读写。";
 
 /// 返回可供 `resources/list` 枚举的静态只读资源清单。
 pub(crate) fn list_resources() -> Value {

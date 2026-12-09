@@ -20,6 +20,8 @@ const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// 同时保留的 MCP 会话上限，防止长期运行内存无限增长。
 const MAX_SESSIONS: usize = 128;
+/// MCP 客户端会话空闲过期时长（4 小时）。
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
 
 /// HTTP 层收到的协议处理结果。
 pub(crate) enum HttpOutcome {
@@ -123,18 +125,30 @@ impl McpProtocol {
             };
         };
 
+        // 若客户端携带了 Mcp-Session-Id，非 initialize 请求必须命中有效会话，已注销/未知会话按规范返回 404。
+        if method != "initialize" {
+            if let Some(sid) = session_id {
+                if !self.touch_session(sid).await {
+                    return HttpOutcome::Json {
+                        status: 404,
+                        body: rpc_error(
+                            object.get("id").cloned().unwrap_or(Value::Null),
+                            -32001,
+                            "MCP 会话不存在或已关闭，请重新调用 initialize",
+                        )
+                        .to_string(),
+                        session_id: None,
+                    };
+                }
+            }
+        }
+
         // 没有 id 属于 JSON-RPC 通知（如 notifications/initialized），返回 202 Accepted。
         let Some(id) = object.get("id").cloned() else {
-            if let Some(sid) = session_id {
-                self.touch_session(sid).await;
-            }
             return HttpOutcome::Accepted {
                 session_id: session_id.map(str::to_string),
             };
         };
-        if let Some(sid) = session_id {
-            self.touch_session(sid).await;
-        }
 
         let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
 
@@ -144,6 +158,7 @@ impl McpProtocol {
             ("tools/list", handle_tools_list),
             ("tools/call", handle_tools_call),
             ("resources/list", handle_resources_list),
+            ("resources/templates/list", handle_resource_templates_list),
             ("resources/read", handle_resources_read),
             ("prompts/list", handle_prompts_list),
             ("prompts/get", handle_prompts_get),
@@ -172,10 +187,12 @@ impl McpProtocol {
         }
     }
 
-    /// 创建新的 MCP 会话并淘汰最旧条目以控制内存上限。
+    /// 创建新的 MCP 会话并淘汰过期与最旧条目以控制内存上限。
     async fn register_session(&self) -> String {
         let id = uuid::Uuid::now_v7().to_string();
+        let now = Instant::now();
         let mut guard = self.sessions.lock().await;
+        guard.retain(|_, time| now.duration_since(*time) <= SESSION_TTL);
         if guard.len() >= MAX_SESSIONS {
             if let Some(oldest) = guard
                 .iter()
@@ -185,14 +202,20 @@ impl McpProtocol {
                 guard.remove(&oldest);
             }
         }
-        guard.insert(id.clone(), Instant::now());
+        guard.insert(id.clone(), now);
         id
     }
 
-    /// 刷新已存在会话的活跃时间。
-    async fn touch_session(&self, session_id: &str) {
-        if let Some(slot) = self.sessions.lock().await.get_mut(session_id) {
-            *slot = Instant::now();
+    /// 校验并刷新已存在会话的活跃时间；未知或已过期会话返回 false。
+    async fn touch_session(&self, session_id: &str) -> bool {
+        let now = Instant::now();
+        let mut guard = self.sessions.lock().await;
+        guard.retain(|_, time| now.duration_since(*time) <= SESSION_TTL);
+        if let Some(slot) = guard.get_mut(session_id) {
+            *slot = now;
+            true
+        } else {
+            false
         }
     }
 }
@@ -283,7 +306,8 @@ fn handle_tools_call<'a>(
         };
         let result = match tools::invoke(&protocol.tools, &context, name, &arguments).await {
             Ok(output) => {
-                let text = serde_json::to_string_pretty(&output.value)
+                // 使用紧凑 JSON 序列化以减少 30%–60% 无效缩进 Token。
+                let text = serde_json::to_string(&output.value)
                     .unwrap_or_else(|_| output.value.to_string());
                 let mut content = vec![json!({ "type": "text", "text": text })];
                 for image in output.images {
@@ -335,6 +359,20 @@ fn handle_resources_list<'a>(
     })
 }
 
+/// 返回资源模板清单（兼容探测 `resources/templates/list` 的 MCP 客户端）。
+fn handle_resource_templates_list<'a>(
+    _: &'a McpProtocol,
+    _: &'a Value,
+    _: Option<&'a str>,
+) -> MethodFuture<'a> {
+    Box::pin(async move {
+        MethodOutcome {
+            result: Ok(json!({ "resourceTemplates": [] })),
+            session_id: None,
+        }
+    })
+}
+
 /// 按 URI 读取只读资源。
 fn handle_resources_read<'a>(
     protocol: &'a McpProtocol,
@@ -354,7 +392,11 @@ fn handle_resources_read<'a>(
         let result = resources::read_resource(protocol.host.as_ref(), uri)
             .await
             .map_err(|error| RpcError {
-                code: -32002,
+                code: if error.code == "RESOURCE_NOT_FOUND" {
+                    -32002
+                } else {
+                    -32000
+                },
                 message: format!("{}: {}", error.code, error.message),
             });
         MethodOutcome {

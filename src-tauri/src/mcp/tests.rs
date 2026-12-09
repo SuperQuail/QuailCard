@@ -21,8 +21,8 @@ use crate::{
     error::CommandError,
     mcp::ports::{McpFuture, McpHost},
     models::{
-        AdoptCardsInput, AdoptCardsResult, CardInput, GenerationContext, GenerationInput,
-        McpClientConfigTarget, McpSettings, NoteCard, ReviewCard, ReviewQueueFilter,
+        AdoptCardsInput, AdoptCardsResult, Backlink, CardInput, GenerationContext, GenerationInput,
+        McpClientConfigTarget, McpSettings, NoteCard, NoteSummary, ReviewCard, ReviewQueueFilter,
         StudyDashboard, StudyStats,
     },
     services::agent_ports::{AgentRepository, PreparedGeneration},
@@ -86,6 +86,33 @@ impl McpHost for TestMcpHost {
 
     fn read_note(&self, path: &str) -> Result<Value, CommandError> {
         self.files()?.read(path)
+    }
+
+    fn read_note_full(&self, path: &str) -> Result<Value, CommandError> {
+        self.files()?.read_large(path)
+    }
+
+    fn document_exists(&self, path: &str) -> Result<String, CommandError> {
+        self.files()?.exists(path)
+    }
+
+    fn list_notes<'a>(&'a self) -> McpFuture<'a, Vec<NoteSummary>> {
+        Box::pin(async move { self.storage.list_notes().await })
+    }
+
+    fn get_backlinks<'a>(&'a self, path: &'a str) -> McpFuture<'a, Vec<Backlink>> {
+        Box::pin(async move { self.storage.backlinks(path).await })
+    }
+
+    fn get_card<'a>(
+        &'a self,
+        note_path: &'a str,
+        card_id: &'a str,
+    ) -> McpFuture<'a, Option<NoteCard>> {
+        Box::pin(async move {
+            let cards = self.storage.list_note_cards(note_path).await?;
+            Ok(cards.into_iter().find(|card| card.id == card_id))
+        })
     }
 
     fn apply_note_change<'a>(
@@ -295,7 +322,10 @@ impl McpHost for TestMcpHost {
         Box::pin(async move {
             let change = self.files()?.get_change(change_id)?;
             if change.before.is_none()
-                && DocumentKind::of_path(&change.path) == Some(DocumentKind::WordGroup)
+                && matches!(
+                    DocumentKind::of_path(&change.path),
+                    Some(DocumentKind::WordGroup | DocumentKind::CardDeck)
+                )
             {
                 self.storage.delete_note_paths(&change.path).await?;
             }
@@ -457,7 +487,29 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     )
     .await;
     let tools = list_resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26);
+    assert_eq!(tools.len(), 37);
+
+    // 验证 resources/templates/list 与无效 Session ID 404 校验
+    let (tpl_status, tpl_resp) = post_rpc(
+        port,
+        Some(token.as_str()),
+        json!({"jsonrpc":"2.0","id":21,"method":"resources/templates/list"}),
+    )
+    .await;
+    assert_eq!(tpl_status, 200);
+    assert!(tpl_resp["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let bad_sid_body = json!({"jsonrpc":"2.0","id":22,"method":"ping"}).to_string();
+    let bad_sid_raw = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nMcp-Session-Id: unknown-sid\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{bad_sid_body}",
+        token.as_str(),
+        bad_sid_body.len()
+    );
+    let (bad_sid_status, _, _) = send_raw_http(port, &bad_sid_raw).await;
+    assert_eq!(bad_sid_status, 404);
 
     // 3. 笔记创建、读取、乐观锁修改、路径穿越拦截、索引同步与撤销
     let (err, created, _) = call_tool(
@@ -487,15 +539,106 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
         "edit_note",
         json!({
             "path": "Rust/所有权.md",
-            "content": "# 所有权\n\n每个值在同一时刻只有一个所有者。\n离开作用域时自动释放。\n",
+            "content": "# 所有权\n\n每个值在同一时刻只有一个所有者。\n离开作用域时自动释放。\n\n## 借用规则\n不可变借用与可变借用互斥。\n",
             "expectedHash": first_hash
         }),
     )
     .await;
     assert!(!err);
     let edit_change_id = edited["changeId"].as_str().unwrap().to_string();
+    let edited_hash = edited["afterHash"].as_str().unwrap().to_string();
 
-    // 4. 单词组与独立卡组创建（自动物化卡片）
+    // 3b. 范围读取（compact/endLine）、大纲、篇内搜索、局部 patch_note、分页 list_notes 与反链
+    let (err, outline, _) = call_tool(
+        port,
+        token.as_str(),
+        "get_note_outline",
+        json!({"path": "Rust/所有权.md"}),
+    )
+    .await;
+    assert!(!err);
+    let headings = outline["headings"].as_array().unwrap();
+    assert_eq!(headings.len(), 2);
+    assert_eq!(headings[1]["text"], "借用规则");
+    assert_eq!(headings[1]["startLine"], 6);
+
+    let (err, ranged, _) = call_tool(
+        port,
+        token.as_str(),
+        "read_note",
+        json!({"path": "Rust/所有权.md", "offset": 6, "endLine": 7}),
+    )
+    .await;
+    assert!(!err);
+    assert!(ranged["content"]
+        .as_str()
+        .unwrap()
+        .contains("6|## 借用规则"));
+    assert_eq!(ranged["endLine"], 7);
+
+    let (err, found_in_note, _) = call_tool(
+        port,
+        token.as_str(),
+        "search_in_note",
+        json!({"path": "Rust/所有权.md", "query": "借用互斥", "contextLines": 1}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(found_in_note["totalMatches"], 1);
+    assert_eq!(found_in_note["matches"][0]["line"], 7);
+
+    let (err, patched, _) = call_tool(
+        port,
+        token.as_str(),
+        "patch_note",
+        json!({
+            "path": "Rust/所有权.md",
+            "expectedHash": edited_hash,
+            "oldText": "不可变借用与可变借用互斥。",
+            "newText": "同一作用域内不可变借用与可变借用互斥。"
+        }),
+    )
+    .await;
+    assert!(!err, "patch_note failed: {patched}");
+    let patch_change_id = patched["changeId"].as_str().unwrap().to_string();
+    let (err, _, _) = call_tool(
+        port,
+        token.as_str(),
+        "undo_change",
+        json!({"changeId": patch_change_id}),
+    )
+    .await;
+    assert!(!err);
+
+    // 验证另一篇笔记引用产生反链 + list_notes 分页列出
+    let (err, _, _) = call_tool(
+        port,
+        token.as_str(),
+        "create_note",
+        json!({"path": "Rust/总览.md", "content": "详见 [[所有权]]。\n"}),
+    )
+    .await;
+    assert!(!err);
+    let (err, backlinks, _) = call_tool(
+        port,
+        token.as_str(),
+        "get_backlinks",
+        json!({"path": "Rust/所有权.md"}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(backlinks["total"], 1);
+    let (err, listed_notes, _) = call_tool(
+        port,
+        token.as_str(),
+        "list_notes",
+        json!({"folder": "Rust", "kind": "markdown", "limit": 10}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(listed_notes["total"], 2);
+
+    // 4. 单词组与独立卡组创建、结构化分页读取、增量追加及撤销新建 .qdeck
     let (err, wg, _) = call_tool(
         port,
         token.as_str(),
@@ -505,6 +648,28 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     .await;
     assert!(!err);
     assert_eq!(wg["cards"], 1);
+    let (err, wg_read, _) = call_tool(
+        port,
+        token.as_str(),
+        "read_word_group",
+        json!({"path": "英语/核心词.qword", "offset": 1, "limit": 10}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(wg_read["total"], 1);
+    let (err, wg_appended, _) = call_tool(
+        port,
+        token.as_str(),
+        "append_word_group",
+        json!({
+            "path": "英语/核心词.qword",
+            "expectedHash": wg_read["hash"],
+            "words": [{"word": "concise", "phonetic": "/kənˈsaɪs/", "meaning": "简明的"}]
+        }),
+    )
+    .await;
+    assert!(!err, "append_word_group failed: {wg_appended}");
+    assert_eq!(wg_appended["pages"], 2);
 
     let (err, deck, _) = call_tool(
         port,
@@ -515,8 +680,80 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     .await;
     assert!(!err);
     assert_eq!(deck["cards"], 1);
+    let (err, deck_read, _) = call_tool(
+        port,
+        token.as_str(),
+        "read_card_deck",
+        json!({"path": "面试/并发.qdeck"}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(deck_read["total"], 1);
+    let (err, deck_appended, _) = call_tool(
+        port,
+        token.as_str(),
+        "append_card_deck",
+        json!({
+            "path": "面试/并发.qdeck",
+            "expectedHash": deck_read["hash"],
+            "cards": [{"kind": "cloze", "front": "HTTP/2 通过 {{c1::多路复用}} 解决队头阻塞"}]
+        }),
+    )
+    .await;
+    assert!(!err, "append_card_deck failed: {deck_appended}");
+    assert_eq!(deck_appended["pages"], 2);
 
-    // 5. 直接 save_card + 5 步锚点拆卡（含 adopt=true）
+    // 验证新建 .qdeck 后立即撤销（此前因漏掉 CardDeck 会必然失败）
+    let (err, temp_deck, _) = call_tool(
+        port,
+        token.as_str(),
+        "create_card_deck",
+        json!({"path": "面试/临时.qdeck", "cards": [{"kind": "cloze", "front": "{{c1::临时}}卡"}]}),
+    )
+    .await;
+    assert!(!err);
+    let (err, undo_deck, _) = call_tool(
+        port,
+        token.as_str(),
+        "undo_change",
+        json!({"changeId": temp_deck["changeId"]}),
+    )
+    .await;
+    assert!(!err, "undo create_card_deck failed: {undo_deck}");
+    assert_eq!(undo_deck["state"], "undone");
+
+    // 5. 直接 save_card（含省略 back 的 cloze 卡）+ get_card + 5 步锚点拆卡（验证 MCP 工具名与数组 rubric）
+    let (err, saved_cloze, _) = call_tool(
+        port,
+        token.as_str(),
+        "save_card",
+        json!({
+            "notePath": "Rust/所有权.md",
+            "kind": "cloze",
+            "front": "Rust 每个值同时只有 {{c1::一个}} 所有者"
+        }),
+    )
+    .await;
+    assert!(!err, "save_card cloze without back failed: {saved_cloze}");
+    let cloze_card_id = saved_cloze["id"].as_str().unwrap().to_string();
+    let (err, full_card, _) = call_tool(
+        port,
+        token.as_str(),
+        "get_card",
+        json!({"path": "Rust/所有权.md", "cardId": cloze_card_id}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(full_card["kind"], "cloze");
+    let (err, _, _) = call_tool(
+        port,
+        token.as_str(),
+        "delete_card",
+        json!({"path": "Rust/所有权.md", "cardId": cloze_card_id}),
+    )
+    .await;
+    assert!(!err);
+
     let (err, saved_card, _) = call_tool(
         port,
         token.as_str(),
@@ -541,6 +778,9 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     .await;
     assert!(!err);
     let gen_id = started["generationId"].as_str().unwrap().to_string();
+    let instruction = started["instruction"].as_str().unwrap();
+    assert!(instruction.contains("finish_card_generation"));
+    assert!(!instruction.contains("finish_generation"));
 
     let (err, mat, _) = call_tool(
         port,
@@ -583,7 +823,7 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
                 "front": "Rust 中每个值在同一时刻可以有几个所有者？",
                 "back": "只能有一个所有者。",
                 "detail": "所有权基础规则",
-                "rubric": "唯一所有者"
+                "rubric": ["唯一所有者"]
             }
         }),
     )
@@ -626,15 +866,22 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
         port,
         token.as_str(),
         "get_review_queue",
-        json!({"mode": "cram"}),
+        json!({"mode": "cram", "compact": true}),
     )
     .await;
     assert!(!err);
-    assert_eq!(queue["total"], 3);
+    assert_eq!(queue["total"], 5);
 
-    let (err, dash, _) = call_tool(port, token.as_str(), "get_study_dashboard", json!({})).await;
+    let (err, dash, _) = call_tool(
+        port,
+        token.as_str(),
+        "get_study_dashboard",
+        json!({"includeHeatmap": false}),
+    )
+    .await;
     assert!(!err);
-    assert_eq!(dash["totalCards"], 3);
+    assert_eq!(dash["totalCards"], 5);
+    assert!(dash.get("heatmap").is_none());
 
     // 7. video_shot 返回 MCP 原生 image block，且文本块不含 Base64
     let (err, shot, shot_blocks) = call_tool(
@@ -660,6 +907,9 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     )
     .await;
     assert!(!err);
+    let (err, mem_tool, _) = call_tool(port, token.as_str(), "get_memory", json!({})).await;
+    assert!(!err);
+    assert_eq!(mem_tool["content"], "偏好中文简明问答卡");
 
     let (_, res_resp) = post_rpc(
         port,

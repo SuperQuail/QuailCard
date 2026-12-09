@@ -145,7 +145,7 @@ async fn handle_connection(
         }
     };
     let response = dispatch_request(request, port, require_auth, &tokens, &protocol).await;
-    let _ = write_response(&mut stream, response).await;
+    let _ = tokio::time::timeout(READ_TIMEOUT, write_response(&mut stream, response)).await;
 }
 
 /// 执行 Host/Origin 防护、Bearer Token 校验和 `/mcp` 路由分发。
@@ -156,8 +156,9 @@ async fn dispatch_request(
     tokens: &McpTokenStore,
     protocol: &McpProtocol,
 ) -> HttpResponse {
+    let origin = request.headers.get("origin").cloned();
     if !is_valid_host(request.headers.get("host").map(String::as_str), port)
-        || !is_valid_origin(request.headers.get("origin").map(String::as_str))
+        || !is_valid_origin(origin.as_deref())
     {
         return HttpResponse::json(
             403,
@@ -179,18 +180,41 @@ async fn dispatch_request(
         );
     }
     if request.method == "OPTIONS" {
-        return HttpResponse::empty(204, "No Content")
-            .with_header("Allow", "POST, DELETE, OPTIONS");
+        let mut resp =
+            HttpResponse::empty(204, "No Content").with_header("Allow", "POST, DELETE, OPTIONS");
+        if let Some(allowed_origin) = origin {
+            resp = resp
+                .with_header("Access-Control-Allow-Origin", allowed_origin)
+                .with_header("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
+                .with_header(
+                    "Access-Control-Allow-Headers",
+                    "Authorization, Content-Type, Mcp-Session-Id",
+                )
+                .with_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+                .with_header("Vary", "Origin");
+        }
+        return resp;
     }
+    let attach_cors = |mut resp: HttpResponse| -> HttpResponse {
+        if let Some(ref allowed_origin) = origin {
+            resp = resp
+                .with_header("Access-Control-Allow-Origin", allowed_origin.clone())
+                .with_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+                .with_header("Vary", "Origin");
+        }
+        resp
+    };
     if require_auth
         && !tokens.verify_header(request.headers.get("authorization").map(String::as_str))
     {
-        return HttpResponse::json(
-            401,
-            "Unauthorized",
-            r#"{"error":"缺少或无效的 Bearer Token"}"#.to_string(),
-        )
-        .with_header("WWW-Authenticate", r#"Bearer realm="QuailCard MCP""#);
+        return attach_cors(
+            HttpResponse::json(
+                401,
+                "Unauthorized",
+                r#"{"error":"缺少或无效的 Bearer Token"}"#.to_string(),
+            )
+            .with_header("WWW-Authenticate", r#"Bearer realm="QuailCard MCP""#),
+        );
     }
 
     let session_id = request
@@ -199,7 +223,7 @@ async fn dispatch_request(
         .map(String::as_str)
         .filter(|value| !value.trim().is_empty());
 
-    match request.method.as_str() {
+    let response = match request.method.as_str() {
         "POST" => {
             let outcome = protocol.handle_post(&request.body, session_id).await;
             match outcome {
@@ -241,7 +265,8 @@ async fn dispatch_request(
             r#"{"error":"不支持的 HTTP 方法"}"#.to_string(),
         )
         .with_header("Allow", "POST, DELETE, OPTIONS"),
-    }
+    };
+    attach_cors(response)
 }
 
 /// 解析单个 HTTP/1.1 请求（支持 `Content-Length` 与 `Transfer-Encoding: chunked`）。

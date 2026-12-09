@@ -189,6 +189,36 @@ impl AgentFiles {
     }
 }
 
+/// 按范围读取或解析结构化文档时的单文件安全上限（4 MiB），避免大笔记/大词表无法按行切片。
+const MAX_RANGE_READ_BYTES: u64 = 4 * 1024 * 1024;
+
+impl AgentFiles {
+    /// 轻量校验受控文档存在并返回规范化相对路径，不整篇读盘（适用于查卡/写卡前置检查）。
+    pub(crate) fn exists(&self, path: &str) -> Result<String, CommandError> {
+        let normalized = crate::vaultfs::sanitize_agent_document(path)?;
+        let absolute = self.vault.agent_document_path(&normalized)?;
+        let meta = std::fs::metadata(&absolute)?;
+        if !meta.is_file() {
+            return Err(CommandError::new("NOTE_NOT_FOUND", "目标文档不存在"));
+        }
+        Ok(normalized)
+    }
+
+    /// 放宽单文件体积上限至 4 MiB 的受控读取，专供分页范围读取、大纲提取与结构化分页使用。
+    pub(crate) fn read_large(&self, path: &str) -> Result<Value, CommandError> {
+        let normalized = crate::vaultfs::sanitize_agent_document(path)?;
+        let absolute = self.vault.agent_document_path(&normalized)?;
+        if std::fs::metadata(&absolute)?.len() > MAX_RANGE_READ_BYTES {
+            return Err(CommandError::validation(
+                "文档超过 4 MiB 安全上限，无法读取",
+            ));
+        }
+        let content = std::fs::read_to_string(absolute)?;
+        let hash = changes::hash(&content);
+        Ok(json!({"path": normalized, "content": content, "hash": hash}))
+    }
+}
+
 impl AgentRepository for AgentFiles {
     /// 大文件拒绝整篇加载，避免内存与模型上下文无限膨胀。
     fn read(&self, path: &str) -> Result<Value, CommandError> {

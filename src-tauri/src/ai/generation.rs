@@ -171,6 +171,11 @@ impl GenerationSession {
         self.target.is_some_and(|target| self.cards.len() >= target)
     }
 
+    /// 只读查看当前已校验通过的草稿列表，供采纳前预检而不消耗会话所有权。
+    pub fn preview_cards(&self) -> &[GeneratedCard] {
+        &self.cards
+    }
+
     /// 将有效草稿及累计来源提示完整返回，不自动丢弃部分结果。
     pub fn finish(mut self, warning: Option<String>) -> GenerationResult {
         self.warnings.extend(warning);

@@ -29,8 +29,12 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "list_cards",
-            "列出指定笔记、单词组或独立卡组的卡片摘要（id、类型、正反面）；删除前先用它确认 cardId",
-            json!({"path": {"type": "string"}}),
+            "列出指定笔记、单词组或独立卡组的卡片摘要（id、类型、正反面），支持 offset/limit 分页；查看单卡完整详情请用 get_card",
+            json!({
+                "path": {"type": "string", "description": "所属文档相对路径"},
+                "offset": {"type": "integer", "minimum": 0, "description": "可选，0-based 偏移量，默认 0"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "可选，每页返回数量，默认 50，最大 200"}
+            }),
             &["path"],
             ToolEffect::Read,
             ToolAnnotations::read_only(),
@@ -39,7 +43,10 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         entry(
             "delete_card",
             "删除指定文档下的一张卡片，cardId 必须来自 list_cards；删除不可撤销，仅在用户明确要求时调用",
-            json!({"path": {"type": "string"}, "cardId": {"type": "string"}}),
+            json!({
+                "path": {"type": "string", "description": "所属文档相对路径"},
+                "cardId": {"type": "string", "description": "待删除卡片的 id"}
+            }),
             &["path", "cardId"],
             ToolEffect::Mutate,
             ToolAnnotations::destructive(),
@@ -47,20 +54,21 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "save_card",
-            "直接为已有 Markdown 笔记新增或更新单张学习卡片（qa / vocabulary / cloze）；带 id 时更新现有卡片并保留复习历史",
+            "直接为已有 Markdown 笔记新增或更新单张学习卡片（qa / vocabulary / cloze）；带 id 时更新现有卡片并保留复习历史；cloze 填空卡答案嵌在 front 的 {{c1::...}} 中，可省略 back",
             json!({
-                "notePath": {"type": "string"},
+                "notePath": {"type": "string", "description": "所属 Markdown 笔记相对路径"},
                 "id": {"type": "string", "description": "可选，更新既有卡片时传入"},
-                "kind": {"type": "string", "enum": ["qa", "vocabulary", "cloze"]},
-                "front": {"type": "string"},
-                "back": {"type": "string"},
-                "detail": {"type": "string"},
-                "example": {"type": "string"},
-                "aliases": {"type": "array", "items": {"type": "string"}},
-                "rubric": {"type": "array", "items": {"type": "string"}},
-                "sourceRef": {"type": "string"},
+                "kind": {"type": "string", "enum": ["qa", "vocabulary", "cloze"], "description": "卡片类型"},
+                "front": {"type": "string", "description": "正面题干或释义提示"},
+                "back": {"type": "string", "description": "背面答案（qa/vocabulary 必填；cloze 可选）"},
+                "detail": {"type": "string", "description": "可选，音标或补充说明"},
+                "example": {"type": "string", "description": "可选，例句"},
+                "aliases": {"type": "array", "items": {"type": "string"}, "description": "可选，同义词或变形别名"},
+                "rubric": {"type": "array", "items": {"type": "string"}, "description": "可选，问答卡 AI 评分采分点"},
+                "sourceRef": {"type": "string", "description": "可选，来源定位说明"},
                 "source": {
                     "type": "object",
+                    "description": "可选，UTF-16 精确来源锚点",
                     "properties": {
                         "from": {"type": "integer", "minimum": 0},
                         "to": {"type": "integer", "minimum": 0},
@@ -72,7 +80,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
                     "additionalProperties": false
                 }
             }),
-            &["notePath", "kind", "front", "back"],
+            &["notePath", "kind", "front"],
             ToolEffect::Mutate,
             ToolAnnotations::local_write(),
             handle_save_card,
@@ -81,21 +89,21 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
             "start_card_generation",
             "启动 Markdown 笔记 5 步锚点拆卡会话，冻结材料快照并返回 generationId；随后按顺序调用 read_generation_material -> plan_cards -> emit_card -> finish_card_generation",
             json!({
-                "path": {"type": "string"},
-                "kind": {"type": "string", "enum": ["qa", "vocabulary"]}
+                "path": {"type": "string", "description": "Markdown 笔记相对路径"},
+                "kind": {"type": "string", "enum": ["qa", "vocabulary"], "description": "拆卡类型"}
             }),
             &["path", "kind"],
-            ToolEffect::Read,
-            ToolAnnotations::read_only(),
+            ToolEffect::Mutate,
+            ToolAnnotations::local_write(),
             handle_start_card_generation,
         ),
         entry(
             "read_generation_material",
             "按 generationId 分页读取拆卡会话的固定材料快照（1-based 行号）；规划 sourceRange 必须使用这里的行号",
             json!({
-                "generationId": {"type": "string"},
-                "offset": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 2000}
+                "generationId": {"type": "string", "description": "start_card_generation 返回的会话 id"},
+                "offset": {"type": "integer", "minimum": 1, "description": "可选，1-based 起始行号"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "可选，单次读取行数，默认 200"}
             }),
             &["generationId"],
             ToolEffect::Read,
@@ -106,8 +114,8 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
             "plan_cards",
             "按 generationId 与 itemId 增量提交或修正考点计划；保留有效项，sourceRange 为 1-based 闭区间连续行范围",
             json!({
-                "generationId": {"type": "string"},
-                "removeItemIds": {"type": "array", "items": {"type": "string"}},
+                "generationId": {"type": "string", "description": "拆卡会话 id"},
+                "removeItemIds": {"type": "array", "items": {"type": "string"}, "description": "可选，移除未落地的旧 itemId"},
                 "items": {
                     "type": "array",
                     "items": {
@@ -137,23 +145,26 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
                 }
             }),
             &["generationId", "items"],
-            ToolEffect::Read,
-            ToolAnnotations::read_only(),
+            ToolEffect::Mutate,
+            ToolAnnotations::local_write(),
             handle_plan_cards,
         ),
         entry(
             "emit_card",
-            "按 generationId 与已规划的 itemId 落地单张卡片草稿，后端自动提取精确 UTF-16 来源锚点；qa 必填 fields: front/back/detail/rubric，vocabulary 必填 fields: front/back/detail/example/aliases",
+            "按 generationId 与已规划的 itemId 落地单张卡片草稿，后端自动提取精确 UTF-16 来源锚点；qa 需 fields: front/back/detail/rubric（rubric 可为顿号分隔字符串或字符串数组），vocabulary 需 fields: front/back/detail/example/aliases（aliases 可为字符串或字符串数组）",
             json!({
-                "generationId": {"type": "string"},
-                "schema_version": {"type": "integer", "enum": [1]},
-                "type_id": {"type": "string", "enum": ["qa", "vocabulary"]},
-                "itemId": {"type": "string"},
-                "fields": {"type": "object"}
+                "generationId": {"type": "string", "description": "拆卡会话 id"},
+                "schema_version": {"type": "integer", "enum": [1], "description": "固定传 1"},
+                "type_id": {"type": "string", "enum": ["qa", "vocabulary"], "description": "需与 start_card_generation 的 kind 一致"},
+                "itemId": {"type": "string", "description": "plan_cards 中已通过的 itemId"},
+                "fields": {
+                    "type": "object",
+                    "description": "卡片字段对象；字符串值，rubric/aliases 亦兼容字符串数组"
+                }
             }),
             &["generationId", "schema_version", "type_id", "itemId", "fields"],
-            ToolEffect::Read,
-            ToolAnnotations::read_only(),
+            ToolEffect::Mutate,
+            ToolAnnotations::local_write(),
             handle_emit_card,
         ),
         entry(
@@ -204,27 +215,29 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
             "video_shot",
             "抽取视频任务里某一秒的画面保存至附件目录，返回 Markdown 图片路径并附带 JPEG 图像供视觉复核",
             json!({
-                "taskId": {"type": "string"},
-                "at": {"type": "number", "minimum": 0},
-                "reason": {"type": "string"}
+                "taskId": {"type": "string", "description": "video_transcript / video_note 返回的任务 id"},
+                "at": {"type": "number", "minimum": 0, "description": "视频时间点（秒）"},
+                "reason": {"type": "string", "description": "可选，抽帧用途说明"}
             }),
             &["taskId", "at"],
             ToolEffect::External,
-            ToolAnnotations::external_video(false),
+            ToolAnnotations::external_video(true),
             handle_video_shot,
         ),
         entry(
             "get_review_queue",
-            "只读查询复习队列：支持按目录、标签、笔记、题型及模式（due 今日到期 / wrong 顽固错题 / cram 考前突击）筛选，不改动复习排期",
+            "只读查询复习队列：支持按目录、标签、笔记、题型及模式（due 今日到期 / wrong 顽固错题 / cram 考前突击）筛选并分页，不改动复习排期",
             json!({
-                "mode": {"type": "string", "enum": ["due", "wrong", "cram"]},
-                "folder": {"type": "string"},
-                "tag": {"type": "string"},
-                "notePath": {"type": "string"},
-                "kinds": {"type": "array", "items": {"type": "string", "enum": ["qa", "vocabulary", "cloze", "ai"]}},
-                "applyDailyLimits": {"type": "boolean"},
-                "tzOffsetMinutes": {"type": "integer", "minimum": -720, "maximum": 840},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200}
+                "mode": {"type": "string", "enum": ["due", "wrong", "cram"], "description": "队列模式，默认 due"},
+                "folder": {"type": "string", "description": "可选，目录前缀过滤"},
+                "tag": {"type": "string", "description": "可选，标签过滤"},
+                "notePath": {"type": "string", "description": "可选，限定单篇文档路径"},
+                "kinds": {"type": "array", "items": {"type": "string", "enum": ["qa", "vocabulary", "cloze", "ai"]}, "description": "可选，题型过滤"},
+                "applyDailyLimits": {"type": "boolean", "description": "可选，是否套用每日复习上限，默认 false"},
+                "tzOffsetMinutes": {"type": "integer", "minimum": -720, "maximum": 840, "description": "可选，相对 UTC 的正向分钟偏移（如北京时间 UTC+8 传 480），默认 0"},
+                "offset": {"type": "integer", "minimum": 0, "description": "可选，0-based 分页偏移，默认 0"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "可选，每页条数，默认 30，最大 200"},
+                "compact": {"type": "boolean", "description": "可选，true 时仅返回核心摘要字段以节省 Token，默认 false"}
             }),
             &[],
             ToolEffect::Read,
@@ -233,9 +246,10 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "get_study_dashboard",
-            "只读查询学习看板汇总（今日待复习、总卡数、今日已学、连续天数、掌握度分布与近 12 周热力图）",
+            "只读查询学习看板汇总（今日待复习、总卡数、今日已学、连续天数、掌握度分布与可选近 12 周热力图）",
             json!({
-                "tzOffsetMinutes": {"type": "integer", "minimum": -720, "maximum": 840}
+                "tzOffsetMinutes": {"type": "integer", "minimum": -720, "maximum": 840, "description": "可选，相对 UTC 的正向分钟偏移（如 UTC+8 传 480），默认 0"},
+                "includeHeatmap": {"type": "boolean", "description": "可选，是否返回 84 天热力图数组，默认 true；false 可大幅节省 Token"}
             }),
             &[],
             ToolEffect::Read,
@@ -245,7 +259,10 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         entry(
             "get_change",
             "按 changeId 查询某次文档改动的详细记录与当前磁盘状态（applied / undone / conflict）",
-            json!({"changeId": {"type": "string"}}),
+            json!({
+                "changeId": {"type": "string", "description": "写入工具返回的 changeId"},
+                "includeContent": {"type": "boolean", "description": "可选，是否返回完整 before/after 正文，默认 true；false 仅返回状态与哈希摘要"}
+            }),
             &["changeId"],
             ToolEffect::Read,
             ToolAnnotations::read_only(),
@@ -297,15 +314,48 @@ fn handle_lookup_dictionary<'a, 'b>(
     })
 }
 
-/// 列出指定文档关联的卡片摘要。
+/// 列出指定文档关联的卡片摘要（支持分页，且轻量校验路径不整篇读盘）。
 fn handle_list_cards<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
 ) -> McpFuture<'a, McpToolOutput> {
     Box::pin(async move {
         let path = require_str(args, "path")?;
-        ctx.host.read_note(path)?;
-        let value = ctx.host.list_cards(path).await?;
+        let normalized = ctx.host.document_exists(path)?;
+        let offset = match args.get("offset") {
+            None | Some(Value::Null) => 0usize,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| CommandError::validation("offset 必须是非负整数"))?
+                as usize,
+        };
+        let limit = match args.get("limit") {
+            None | Some(Value::Null) => 50usize,
+            Some(value) => value
+                .as_u64()
+                .filter(|n| (1..=200).contains(n))
+                .ok_or_else(|| CommandError::validation("limit 必须在 1 到 200 之间"))?
+                as usize,
+        };
+        let mut value = ctx.host.list_cards(&normalized).await?;
+        if let Some(items) = value.get("items").and_then(Value::as_array) {
+            let total_loaded = items.len();
+            let start = offset.min(total_loaded);
+            let end = (start + limit).min(total_loaded);
+            let sliced = items[start..end].to_vec();
+            let total = value["total"].as_u64().unwrap_or(total_loaded as u64) as usize;
+            let has_more = end < total;
+            value = json!({
+                "path": normalized,
+                "total": total,
+                "offset": start,
+                "limit": limit,
+                "hasMore": has_more,
+                "nextOffset": has_more.then_some(end),
+                "truncated": has_more,
+                "items": sliced,
+            });
+        }
         Ok(McpToolOutput {
             value,
             images: Vec::new(),
@@ -313,7 +363,7 @@ fn handle_list_cards<'a, 'b>(
     })
 }
 
-/// 删除指定文档下的一张卡片。
+/// 删除指定文档下的一张卡片（轻量校验路径不整篇读盘）。
 fn handle_delete_card<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
@@ -321,8 +371,8 @@ fn handle_delete_card<'a, 'b>(
     Box::pin(async move {
         let path = require_str(args, "path")?;
         let card_id = require_str(args, "cardId")?;
-        ctx.host.read_note(path)?;
-        let value = ctx.host.delete_card(path, card_id).await?;
+        let normalized = ctx.host.document_exists(path)?;
+        let value = ctx.host.delete_card(&normalized, card_id).await?;
         Ok(McpToolOutput {
             value,
             images: Vec::new(),
@@ -330,7 +380,7 @@ fn handle_delete_card<'a, 'b>(
     })
 }
 
-/// 为 Markdown 笔记直接新增或更新单张卡片。
+/// 为 Markdown 笔记直接新增或更新单张卡片；cloze 卡允许省略 back。
 fn handle_save_card<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
@@ -338,8 +388,8 @@ fn handle_save_card<'a, 'b>(
     Box::pin(async move {
         let note_path = require_str(args, "notePath")?;
         reject_structured_path(note_path)?;
-        // 写卡前确认目标笔记真实存在且路径安全。
-        ctx.host.read_note(note_path)?;
+        // 写卡前轻量确认目标笔记存在并取得规范路径，不因 >256 KiB 或双斜杠失败。
+        let normalized_path = ctx.host.document_exists(note_path)?;
         let kind = require_str(args, "kind")?;
         if !matches!(kind, "qa" | "vocabulary" | "cloze") {
             return Err(CommandError::validation(
@@ -347,7 +397,15 @@ fn handle_save_card<'a, 'b>(
             ));
         }
         let front = require_str(args, "front")?.to_string();
-        let back = require_str(args, "back")?.to_string();
+        let back = match optional_str_field(args, "back")? {
+            Some(text) => text,
+            None if kind == "cloze" => String::new(),
+            None => {
+                return Err(CommandError::validation(
+                    "qa 与 vocabulary 卡片必须提供 back 字段",
+                ))
+            }
+        };
         let id = optional_str_field(args, "id")?;
         let detail = optional_str_field(args, "detail")?;
         let example = optional_str_field(args, "example")?;
@@ -365,7 +423,7 @@ fn handle_save_card<'a, 'b>(
             .host
             .save_card(CardInput {
                 id,
-                note_path: note_path.to_string(),
+                note_path: normalized_path,
                 source_ref,
                 source,
                 kind: kind.to_string(),
@@ -400,21 +458,33 @@ fn handle_start_card_generation<'a, 'b>(
     })
 }
 
-/// 分页读取拆卡固定材料快照。
+/// 分页读取拆卡固定材料快照（严格校验分页参数类型与边界）。
 fn handle_read_generation_material<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
 ) -> McpFuture<'a, McpToolOutput> {
     Box::pin(async move {
         let generation_id = require_str(args, "generationId")?;
-        let offset = args
-            .get("offset")
-            .and_then(Value::as_u64)
-            .map(|n| n as usize);
-        let limit = args
-            .get("limit")
-            .and_then(Value::as_u64)
-            .map(|n| n as usize);
+        let offset = match args.get("offset") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| CommandError::validation("offset 必须是正整数"))?
+                    as usize,
+            ),
+        };
+        let limit = match args.get("limit") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|n| (1..=2000).contains(n))
+                    .ok_or_else(|| CommandError::validation("limit 必须在 1 到 2000 之间"))?
+                    as usize,
+            ),
+        };
         let value = ctx
             .generation
             .read_material(generation_id, offset, limit)
@@ -575,7 +645,7 @@ fn handle_video_shot<'a, 'b>(
     })
 }
 
-/// 只读查询复习队列（替代桌面交互式 start_review）。
+/// 只读查询复习队列（支持分页与紧凑摘要模式，严格校验筛选参数）。
 fn handle_get_review_queue<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
@@ -591,65 +661,138 @@ fn handle_get_review_queue<'a, 'b>(
                 text.to_string()
             }
         };
+        let offset = match args.get("offset") {
+            None | Some(Value::Null) => 0usize,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| CommandError::validation("offset 必须是非负整数"))?
+                as usize,
+        };
         let limit = match args.get("limit") {
-            None | Some(Value::Null) => 50usize,
+            None | Some(Value::Null) => 30usize,
             Some(value) => value
                 .as_u64()
                 .filter(|n| (1..=200).contains(n))
                 .ok_or_else(|| CommandError::validation("limit 必须在 1 到 200 之间"))?
                 as usize,
         };
+        let apply_daily_limits = match args.get("applyDailyLimits") {
+            None | Some(Value::Null) => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| CommandError::validation("applyDailyLimits 必须是布尔值"))?,
+        };
+        let compact = match args.get("compact") {
+            None | Some(Value::Null) => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| CommandError::validation("compact 必须是布尔值"))?,
+        };
+        let kinds = optional_string_vec(args, "kinds")?;
+        if let Some(bad) = kinds
+            .iter()
+            .find(|k| !matches!(k.as_str(), "qa" | "vocabulary" | "cloze" | "ai"))
+        {
+            return Err(CommandError::validation(format!(
+                "kinds 包含不支持的题型：{bad}"
+            )));
+        }
         let filter = ReviewQueueFilter {
             folder: optional_str_field(args, "folder")?,
             tag: optional_str_field(args, "tag")?,
             note_path: optional_str_field(args, "notePath")?,
-            kinds: optional_string_vec(args, "kinds")?,
+            kinds,
             mode,
-            apply_daily_limits: args
-                .get("applyDailyLimits")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            apply_daily_limits,
             tz_offset_minutes: parse_tz_offset(args)?,
         };
-        let mut cards = ctx.host.get_review_queue(filter).await?;
+        let cards = ctx.host.get_review_queue(filter).await?;
         let total = cards.len();
-        cards.truncate(limit);
+        let start = offset.min(total);
+        let end = (start + limit).min(total);
+        let has_more = end < total;
+        let payload_cards: Vec<Value> = if compact {
+            cards[start..end]
+                .iter()
+                .map(|c| {
+                    json!({
+                        "id": c.id,
+                        "notePath": c.note_path,
+                        "kind": c.kind,
+                        "front": c.front,
+                        "state": c.state,
+                        "version": c.version,
+                    })
+                })
+                .collect()
+        } else {
+            cards[start..end].iter().map(|c| json!(c)).collect()
+        };
         Ok(McpToolOutput {
             value: json!({
                 "total": total,
-                "truncated": total > cards.len(),
-                "cards": cards,
+                "offset": start,
+                "limit": limit,
+                "hasMore": has_more,
+                "nextOffset": has_more.then_some(end),
+                "truncated": has_more,
+                "cards": payload_cards,
             }),
             images: Vec::new(),
         })
     })
 }
 
-/// 只读查询学习看板统计与热力图。
+/// 只读查询学习看板统计与可选热力图。
 fn handle_get_study_dashboard<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
 ) -> McpFuture<'a, McpToolOutput> {
     Box::pin(async move {
         let tz = parse_tz_offset(args)?;
+        let include_heatmap = match args.get("includeHeatmap") {
+            None | Some(Value::Null) => true,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| CommandError::validation("includeHeatmap 必须是布尔值"))?,
+        };
         let dashboard = ctx.host.get_study_dashboard(tz).await?;
+        let mut value = json!(dashboard);
+        if !include_heatmap {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("heatmap");
+            }
+        }
         Ok(McpToolOutput {
-            value: json!(dashboard),
+            value,
             images: Vec::new(),
         })
     })
 }
 
-/// 查询某次写入操作的改动详情。
+/// 查询某次写入操作的改动详情（支持仅查摘要跳过大正文）。
 fn handle_get_change<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
 ) -> McpFuture<'a, McpToolOutput> {
     Box::pin(async move {
         let change_id = require_str(args, "changeId")?;
+        let include_content = match args.get("includeContent") {
+            None | Some(Value::Null) => true,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| CommandError::validation("includeContent 必须是布尔值"))?,
+        };
         let change = ctx.host.get_change(change_id)?;
+        let mut value = json!(change);
+        if !include_content {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("before");
+                obj.remove("after");
+            }
+        }
         Ok(McpToolOutput {
-            value: json!(change),
+            value,
             images: Vec::new(),
         })
     })

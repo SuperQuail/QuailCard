@@ -18,8 +18,8 @@ use crate::{
     error::CommandError,
     mcp::ports::{McpFuture, McpHost},
     models::{
-        AdoptCardsInput, AdoptCardsResult, CardInput, McpStatus, NoteCard, ReviewCard,
-        ReviewQueueFilter, StudyDashboard, StudyStats,
+        AdoptCardsInput, AdoptCardsResult, Backlink, CardInput, McpStatus, NoteCard, NoteSummary,
+        ReviewCard, ReviewQueueFilter, StudyDashboard, StudyStats,
     },
     services::{
         agent_ports::{
@@ -96,6 +96,42 @@ impl McpHost for TauriMcpHost {
     /// 复用 Agent 仓库读取受控文档原文与 SHA-256 哈希。
     fn read_note(&self, path: &str) -> Result<Value, CommandError> {
         agent_bridge::files(&self.app)?.read(path)
+    }
+
+    /// 读取最大 4 MiB 文档原文供范围读取、大纲与结构化分页使用。
+    fn read_note_full(&self, path: &str) -> Result<Value, CommandError> {
+        agent_bridge::files(&self.app)?.read_large(path)
+    }
+
+    /// 轻量校验受控文档存在并返回规范化路径。
+    fn document_exists(&self, path: &str) -> Result<String, CommandError> {
+        agent_bridge::files(&self.app)?.exists(path)
+    }
+
+    /// 直接读取内存笔记索引，避免全库扫盘。
+    fn list_notes<'a>(&'a self) -> McpFuture<'a, Vec<NoteSummary>> {
+        Box::pin(async move { self.app.state::<Storage>().list_notes().await })
+    }
+
+    /// 查询指向指定笔记的全部反链。
+    fn get_backlinks<'a>(&'a self, path: &'a str) -> McpFuture<'a, Vec<Backlink>> {
+        Box::pin(async move { self.app.state::<Storage>().backlinks(path).await })
+    }
+
+    /// 查询指定文档下某张卡片的完整详情。
+    fn get_card<'a>(
+        &'a self,
+        note_path: &'a str,
+        card_id: &'a str,
+    ) -> McpFuture<'a, Option<NoteCard>> {
+        Box::pin(async move {
+            let cards = self
+                .app
+                .state::<Storage>()
+                .list_note_cards(note_path)
+                .await?;
+            Ok(cards.into_iter().find(|card| card.id == card_id))
+        })
     }
 
     /// 写盘、记录可撤销 change、按文档类型同步索引/卡片并通知前端刷新。

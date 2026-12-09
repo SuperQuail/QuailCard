@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::{
     generation::GenerationStore,
     ports::{McpFuture, McpHost},
-    tools_learning,
+    tools_learning, tools_vault,
 };
 use crate::{
     ai::tools::{
@@ -21,8 +21,13 @@ use crate::{
     word_group,
 };
 
+/// 单次分页读取笔记的默认行数，控制上下文体积避免一次打爆窗口。
+const DEFAULT_READ_LINE_LIMIT: usize = 200;
 /// 单次分页读取笔记的最大行数，与内置 Agent 保持一致。
 const READ_LINE_LIMIT: usize = 2_000;
+/// 按字符预算截断时的最小/最大合法范围。
+const MIN_READ_MAX_CHARS: usize = 200;
+const MAX_READ_MAX_CHARS: usize = 100_000;
 /// 单词组 / 独立卡组单次提交页数上限。
 const STRUCTURED_PAGE_LIMIT: usize = 50;
 /// 单词组允许字段。
@@ -139,13 +144,13 @@ pub(crate) fn entry(
     }
 }
 
-/// 汇总全部 26 个 MCP 工具声明与执行器。
+/// 汇总全部 37 个 MCP 工具声明与执行器。
 pub(crate) fn registry() -> Vec<McpToolEntry> {
     let mut tools = vec![
         entry(
             "search_notes",
-            "按关键词检索当前知识库的笔记、单词组（.qword）与独立卡组（.qdeck）；空关键词列出前 30 篇文档",
-            json!({"query": {"type": "string", "description": "搜索关键词，留空列出文档"}}),
+            "按关键词检索当前知识库的笔记、单词组（.qword）与独立卡组（.qdeck）；空关键词列出前 30 篇文档（枚举全库请用 list_notes）",
+            json!({"query": {"type": "string", "description": "搜索关键词，留空列出前 30 篇文档"}}),
             &["query"],
             ToolEffect::Read,
             ToolAnnotations::read_only(),
@@ -153,11 +158,14 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "read_note",
-            "分页读取 Markdown 笔记、单词组或独立卡组原文（带行号、totalLines、nextOffset 与内容 hash）；编辑前必须完整读取以获取 expectedHash",
+            "按行范围分页读取文档（支持 offset + endLine / limit 与 maxChars 预算，单文件最高 4 MiB；返回总行数、endLine、hasMore、nextOffset 与整篇 SHA-256 hash）。长笔记建议先用 get_note_outline 或 search_in_note 定位行号；结构化词组/卡组推荐用 read_word_group / read_card_deck",
             json!({
-                "path": {"type": "string"},
-                "offset": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 2000}
+                "path": {"type": "string", "description": "文档相对路径（例如 Rust/所有权.md）"},
+                "offset": {"type": "integer", "minimum": 1, "description": "可选，1-based 起始行号，默认 1"},
+                "endLine": {"type": "integer", "minimum": 1, "description": "可选，1-based 结束行号（包含），可替代 limit"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "可选，最多读取行数，默认 200，最大 2000"},
+                "maxChars": {"type": "integer", "minimum": 200, "maximum": 100000, "description": "可选，字符预算上限，到达后提前截断并返回 nextOffset"},
+                "format": {"type": "string", "enum": ["compact", "lines"], "description": "可选，compact（默认，返回 `行号|内容` 紧凑文本，省约 50% Token）或 lines（返回 `{number, text}` 数组）"}
             }),
             &["path"],
             ToolEffect::Read,
@@ -168,8 +176,8 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
             "create_note",
             "创建新 Markdown 笔记（.md），不能覆盖同名文件；单词组请用 create_word_group，独立卡组请用 create_card_deck",
             json!({
-                "path": {"type": "string"},
-                "content": {"type": "string"}
+                "path": {"type": "string", "description": "新 Markdown 笔记相对路径（以 .md 结尾）"},
+                "content": {"type": "string", "description": "完整 Markdown 正文"}
             }),
             &["path", "content"],
             ToolEffect::Write,
@@ -178,11 +186,11 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "edit_note",
-            "以完整新正文修改 Markdown 笔记（.md），必须提交刚读取的 expectedHash；返回可撤销的 changeId 与新 afterHash",
+            "以完整新正文覆写 Markdown 笔记（.md），必须提交刚读取的 expectedHash；局部修改长笔记推荐改用 patch_note",
             json!({
-                "path": {"type": "string"},
-                "content": {"type": "string"},
-                "expectedHash": {"type": "string"}
+                "path": {"type": "string", "description": "Markdown 笔记相对路径"},
+                "content": {"type": "string", "description": "替换后的完整 Markdown 正文"},
+                "expectedHash": {"type": "string", "description": "刚读取到的整篇笔记 SHA-256 哈希"}
             }),
             &["path", "content", "expectedHash"],
             ToolEffect::Write,
@@ -193,7 +201,7 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
             "create_word_group",
             "创建单词组（.qword）：提交结构化词表，后端生成页 id，保存后自动同步索引与听写卡片；不能覆盖同名文件",
             json!({
-                "path": {"type": "string"},
+                "path": {"type": "string", "description": "单词组相对路径（以 .qword 结尾）"},
                 "words": word_group_entries_schema()
             }),
             &["path", "words"],
@@ -203,11 +211,11 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "update_word_group",
-            "整体更新单词组（.qword）：提交完整词表与 expectedHash；按单词沿用旧页 id 保住复习历史，未出现的页会连同复习记录删除",
+            "整体覆写单词组（.qword，最多 50 词）：按单词沿用旧页 id 保住复习历史，未出现的页会连同复习记录删除；增量追加或大于 50 词请用 append_word_group",
             json!({
-                "path": {"type": "string"},
+                "path": {"type": "string", "description": "单词组相对路径（以 .qword 结尾）"},
                 "words": word_group_entries_schema(),
-                "expectedHash": {"type": "string"}
+                "expectedHash": {"type": "string", "description": "刚读取到的文件 SHA-256 哈希"}
             }),
             &["path", "words", "expectedHash"],
             ToolEffect::Write,
@@ -218,7 +226,7 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
             "create_card_deck",
             "创建独立卡组（.qdeck，不依赖 Markdown 笔记）：提交问答（qa，可带 rubric 采分点）或填空（cloze，用 {{c1::关键词}} 标记）卡片列表，后端生成页 id 并物化复习卡片",
             json!({
-                "path": {"type": "string"},
+                "path": {"type": "string", "description": "独立卡组相对路径（以 .qdeck 结尾）"},
                 "cards": card_deck_entries_schema()
             }),
             &["path", "cards"],
@@ -228,11 +236,11 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "update_card_deck",
-            "整体更新独立卡组（.qdeck）：提交完整卡片列表与 expectedHash；按题型与题干沿用旧页 id 保住复习历史，未出现的卡片会连同复习记录删除",
+            "整体覆写独立卡组（.qdeck，最多 50 张）：按题型与题干沿用旧页 id 保住复习历史，未出现的卡片会连同复习记录删除；增量追加或大于 50 张请用 append_card_deck",
             json!({
-                "path": {"type": "string"},
+                "path": {"type": "string", "description": "独立卡组相对路径（以 .qdeck 结尾）"},
                 "cards": card_deck_entries_schema(),
-                "expectedHash": {"type": "string"}
+                "expectedHash": {"type": "string", "description": "刚读取到的文件 SHA-256 哈希"}
             }),
             &["path", "cards", "expectedHash"],
             ToolEffect::Write,
@@ -240,6 +248,7 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
             handle_update_card_deck,
         ),
     ];
+    tools.extend(tools_vault::registry());
     tools.extend(tools_learning::registry());
     tools
 }
@@ -306,7 +315,7 @@ pub(crate) fn require_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Com
 }
 
 /// 单词组数组 Schema。
-fn word_group_entries_schema() -> Value {
+pub(super) fn word_group_entries_schema() -> Value {
     json!({
         "type": "array",
         "minItems": 1,
@@ -326,7 +335,7 @@ fn word_group_entries_schema() -> Value {
 }
 
 /// 独立卡组数组 Schema。
-fn card_deck_entries_schema() -> Value {
+pub(super) fn card_deck_entries_schema() -> Value {
     json!({
         "type": "array",
         "minItems": 1,
@@ -361,15 +370,13 @@ fn handle_search_notes<'a, 'b>(
     })
 }
 
-/// 分页读取文档并附带行号与 SHA-256 哈希。
+/// 按行范围分页读取文档（支持 endLine、maxChars 预算与紧凑格式），附带总行数与整篇 SHA-256 哈希。
 fn handle_read_note<'a, 'b>(
     ctx: &'a McpToolContext<'b>,
     args: &'a Value,
 ) -> McpFuture<'a, McpToolOutput> {
     Box::pin(async move {
         let path = require_str(args, "path")?;
-        let note = ctx.host.read_note(path)?;
-        let text = note["content"].as_str().unwrap_or("");
         let offset = match args.get("offset") {
             None | Some(Value::Null) => 1usize,
             Some(value) => value
@@ -378,32 +385,133 @@ fn handle_read_note<'a, 'b>(
                 .ok_or_else(|| CommandError::validation("offset 必须是正整数"))?
                 as usize,
         };
+        let end_line_opt = match args.get("endLine") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| CommandError::validation("endLine 必须是正整数"))?
+                    as usize,
+            ),
+        };
+        if let Some(end_line) = end_line_opt {
+            if end_line < offset {
+                return Err(CommandError::validation("endLine 不能小于 offset"));
+            }
+        }
         let limit = match args.get("limit") {
-            None | Some(Value::Null) => READ_LINE_LIMIT,
+            None | Some(Value::Null) => {
+                if let Some(end_line) = end_line_opt {
+                    (end_line - offset + 1).min(READ_LINE_LIMIT)
+                } else {
+                    DEFAULT_READ_LINE_LIMIT
+                }
+            }
             Some(value) => value
                 .as_u64()
                 .filter(|n| (1..=READ_LINE_LIMIT as u64).contains(n))
                 .ok_or_else(|| CommandError::validation("limit 必须在 1 到 2000 之间"))?
                 as usize,
         };
-        let lines: Vec<&str> = text.split('\n').collect();
-        let total = lines.len();
-        let start = offset.saturating_sub(1).min(total);
-        let end = (start + limit).min(total);
-        let window: Vec<Value> = lines[start..end]
-            .iter()
-            .enumerate()
-            .map(|(index, line)| json!({"number": start + index + 1, "text": line}))
+        let max_chars = match args.get("maxChars") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|n| (MIN_READ_MAX_CHARS as u64..=MAX_READ_MAX_CHARS as u64).contains(n))
+                    .ok_or_else(|| {
+                        CommandError::validation(format!(
+                            "maxChars 必须在 {MIN_READ_MAX_CHARS} 到 {MAX_READ_MAX_CHARS} 之间"
+                        ))
+                    })? as usize,
+            ),
+        };
+        let format = match args.get("format") {
+            None | Some(Value::Null) => "compact",
+            Some(value) => value
+                .as_str()
+                .filter(|mode| matches!(*mode, "compact" | "lines"))
+                .ok_or_else(|| CommandError::validation("format 必须是 compact 或 lines"))?,
+        };
+
+        let note = ctx.host.read_note_full(path)?;
+        let normalized_path = note["path"].as_str().unwrap_or(path);
+        let text = note["content"].as_str().unwrap_or("");
+        let lines: Vec<&str> = text
+            .split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
             .collect();
-        Ok(McpToolOutput {
-            value: json!({
-                "path": path,
+        let total = lines.len();
+        if total > 0 && offset > total {
+            return Err(CommandError::validation(format!(
+                "offset ({offset}) 超出文档总行数 ({total})"
+            )));
+        }
+        let start = offset.saturating_sub(1).min(total);
+        let mut end = (start + limit).min(total);
+        if let Some(end_line) = end_line_opt {
+            end = end.min(end_line.min(total));
+        }
+
+        // 若设置了字符预算，至少保留首行以防单行超长导致分页死循环。
+        if let Some(budget) = max_chars {
+            let mut chars = 0usize;
+            let mut capped = start;
+            for (idx, line) in lines[start..end].iter().enumerate() {
+                let cost = line.chars().count() + 1;
+                if idx > 0 && chars + cost > budget {
+                    break;
+                }
+                chars += cost;
+                capped = start + idx + 1;
+            }
+            end = capped;
+        }
+
+        let has_more = end < total;
+        let next_offset = has_more.then_some(end + 1);
+        let actual_end_line = if end > start { end } else { start };
+        let kind = tools_vault::doc_kind_label(normalized_path);
+
+        let value = if format == "lines" {
+            let window: Vec<Value> = lines[start..end]
+                .iter()
+                .enumerate()
+                .map(|(index, line)| json!({"number": start + index + 1, "text": line}))
+                .collect();
+            json!({
+                "path": normalized_path,
+                "kind": kind,
                 "hash": note["hash"],
                 "offset": start + 1,
+                "endLine": actual_end_line,
                 "totalLines": total,
+                "hasMore": has_more,
+                "nextOffset": next_offset,
                 "lines": window,
-                "nextOffset": (end < total).then_some(end + 1),
-            }),
+            })
+        } else {
+            let compact = lines[start..end]
+                .iter()
+                .enumerate()
+                .map(|(index, line)| format!("{}|{}", start + index + 1, line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            json!({
+                "path": normalized_path,
+                "kind": kind,
+                "hash": note["hash"],
+                "offset": start + 1,
+                "endLine": actual_end_line,
+                "totalLines": total,
+                "hasMore": has_more,
+                "nextOffset": next_offset,
+                "content": compact,
+            })
+        };
+        Ok(McpToolOutput {
+            value,
             images: Vec::new(),
         })
     })
@@ -588,7 +696,7 @@ pub(crate) fn reject_structured_path(path: &str) -> Result<(), CommandError> {
 }
 
 /// 校验路径扩展名匹配预期的结构化文档类型。
-fn ensure_kind(
+pub(super) fn ensure_kind(
     path: &str,
     expected: DocumentKind,
     code: &'static str,
@@ -601,7 +709,9 @@ fn ensure_kind(
 }
 
 /// 解析并严格校验单词组词条数组。
-fn parse_word_group_entries(args: &Value) -> Result<Vec<word_group::WordGroupEntry>, CommandError> {
+pub(super) fn parse_word_group_entries(
+    args: &Value,
+) -> Result<Vec<word_group::WordGroupEntry>, CommandError> {
     let items = args["words"]
         .as_array()
         .ok_or_else(|| CommandError::new("WORD_GROUP_INVALID", "words 必须是数组"))?;
@@ -645,7 +755,9 @@ fn parse_word_group_entries(args: &Value) -> Result<Vec<word_group::WordGroupEnt
 }
 
 /// 解析并严格校验独立卡组卡片数组。
-fn parse_card_deck_entries(args: &Value) -> Result<Vec<card_deck::CardDeckEntry>, CommandError> {
+pub(super) fn parse_card_deck_entries(
+    args: &Value,
+) -> Result<Vec<card_deck::CardDeckEntry>, CommandError> {
     let items = args["cards"]
         .as_array()
         .ok_or_else(|| CommandError::new("CARD_DECK_INVALID", "cards 必须是数组"))?;
@@ -727,7 +839,7 @@ fn optional_string(
 }
 
 /// 领域构造、写盘并同步单词组卡片。
-async fn write_word_group(
+pub(super) async fn write_word_group(
     ctx: &McpToolContext<'_>,
     path: &str,
     existing: Option<&word_group::WordGroupDocument>,
@@ -759,7 +871,7 @@ async fn write_word_group(
 }
 
 /// 领域构造、写盘并同步独立卡组卡片。
-async fn write_card_deck(
+pub(super) async fn write_card_deck(
     ctx: &McpToolContext<'_>,
     path: &str,
     existing: Option<&card_deck::CardDeckDocument>,

@@ -29,7 +29,7 @@ mod card_files;
 mod card_records;
 mod cards;
 pub(crate) mod envelope;
-mod frontmatter;
+pub(crate) mod frontmatter;
 #[cfg(test)]
 mod frontmatter_tests;
 mod generation_context;
