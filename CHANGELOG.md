@@ -1,5 +1,19 @@
 # Changelog
 
+<!-- qegg:release 0.8.0 -->
+## v0.8.0 - 2026-12-12
+
+### Features
+
+- [`97d7c84`](https://github.com/SuperQuail/QuailCard/commit/97d7c849e3f0f2d7a802c0c985d67cc66bc4dde5): 升级本机 MCP 工具集：为 `read_note` 补充 `endLine`、`maxChars`、紧凑行格式与 4 MiB 范围读取能力，并新增 `list_notes`、`get_note_outline`、`search_in_note`、`patch_note`、`get_backlinks`、`read_word_group`、`append_word_group`、`read_card_deck`、`append_card_deck`、`get_card`、`get_memory` 共 11 个工具；同时修复 `start_card_generation` 提示词工具名错误、`finish_card_generation` 采纳失败丢会话、`undo_change` 撤销 `.qdeck` 失败与填空卡 `save_card` 强制要求 `back` 等问题。
+
+### Bug Fixes
+
+- [`d59adf1`](https://github.com/SuperQuail/QuailCard/commit/d59adf12fc31fe73aae94882cb855c82840bf38e): 修复删除当前笔记后回退页正文为空、全局错误未展示、外观主题重启失效、中文输入法回车与 Esc 快捷键冲突、多层浮层 Esc 穿透、反链跨笔记行定位失效以及文件树多选误开笔记等前端交互问题；在单词组与独立卡组左栏直接提供复习与打字入口，并精简设置、Agent、视频与侧栏中的冗余副标题与重复标题。
+
+**Full Changelog**: https://github.com/SuperQuail/QuailCard/compare/app-v0.7.0...app-v0.8.0
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.7.0 -->
 ## v0.7.0 - 2026-11-29
 
