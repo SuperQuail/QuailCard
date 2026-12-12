@@ -1,5 +1,6 @@
 import { deleteAgentSession, agentState, openAgent, sendAgentMessage, selectAgentSession, stopAgent, showAgentChange, undoAgent, saveAgentMemory, adoptAgentCards } from "../services/stores/agentStore";
 import { agentReviewFlow } from "../services/agentReview";
+import { useAgentStudy } from "./useAgentStudy";
 import { notes, activeNotePath } from "../services/stores/noteStore";
 import type { AgentMessage } from "../domain/agent";
 import { resolveError } from "../utils/errorMessage";
@@ -27,5 +28,5 @@ export function useAgentFlow(options: { selectNote: (path: string) => Promise<vo
   function reviewFlow(message: AgentMessage) { return agentReviewFlow(agentState.session!.id, message); }
   /** 停止失败保留任务状态供用户重试。 */
   async function stop(): Promise<void> { try { await stopAgent(); } catch (error) { agentState.error = resolveError(error); } }
-  return { ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory, adopt: adoptAgentCards };
+  return { study: useAgentStudy(options.showToast), ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory, adopt: adoptAgentCards };
 }

@@ -15,8 +15,11 @@ describe("Agent 工作区入口与范围", () => {
   });
   test("指定笔记和发送是独立明确事件", async () => {
     const wrapper = mount(AgentWorkspace, { props: props() });
-    const scope = wrapper.findAll("button").find(button => button.text().includes("整个知识库"))!;
-    await scope.trigger("click"); await wrapper.get('input[type="checkbox"]').setValue(true);
+    expect(wrapper.findAll("button").some(button => button.text().includes("整个知识库"))).toBe(false);
+    const input = wrapper.get('textarea[aria-label="给 Agent 发消息"]');
+    await input.setValue("学习@a");
+    await input.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("send")).toBeUndefined();
     expect(wrapper.emitted("scope")?.[0]).toEqual([["a.md"]]);
     await wrapper.get('textarea[aria-label="给 Agent 发消息"]').trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("send")?.[0]).toEqual(["学习"]);

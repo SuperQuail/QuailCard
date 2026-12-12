@@ -218,7 +218,20 @@ async function openVideo(): Promise<void> {
 }
 /** 工作区互斥展示；隐藏复习时保留已挂载的会话和作答草稿。 */
 watch(() => reviewSession.value.open, (open) => { if (open) { agentState.open = false; videoState.open = false; typingSession.value.open = false; } }, { flush: "sync" });
-watch(() => agentState.open, (open) => { if (open) { reviewSession.value.open = false; videoState.open = false; typingSession.value.open = false; } }, { flush: "sync" });
+/** 仅在进入窄屏时收起遮住对话的文件抽屉，仍允许用户随后手动展开。 */
+const narrowAgentWindow = window.matchMedia?.("(max-width: 767px)");
+function closeAgentTreeOnNarrow(): void {
+  if (agentState.open && (narrowAgentWindow?.matches ?? window.innerWidth < 768)) treeOpen.value = false;
+}
+onMounted(() => narrowAgentWindow?.addEventListener?.("change", closeAgentTreeOnNarrow));
+onBeforeUnmount(() => narrowAgentWindow?.removeEventListener?.("change", closeAgentTreeOnNarrow));
+watch(() => agentState.open, (open) => {
+  if (!open) return;
+  reviewSession.value.open = false;
+  videoState.open = false;
+  typingSession.value.open = false;
+  closeAgentTreeOnNarrow();
+}, { flush: "sync" });
 watch(() => videoState.open, (open) => { if (open) { agentState.open = false; reviewSession.value.open = false; typingSession.value.open = false; } }, { flush: "sync" });
 watch(() => typingSession.value.open, (open) => { if (open) { agentState.open = false; reviewSession.value.open = false; videoState.open = false; } }, { flush: "sync" });
 /** 确认框状态：壳层只做 Promise 接线，业务策略仍在各用例层。 */
@@ -673,7 +686,7 @@ watch(() => theme.value, applyTheme);
       </aside>
       <div v-if="treeOpen" class="fixed inset-0 left-[52px] z-30 bg-ink/30 md:hidden" @click="treeOpen = false" />
 
-      <AgentWorkspace v-if="agentState.open"
+      <AgentWorkspace v-if="agentState.open" :study="agent.study" :word-groups="wordGroupTargets" @collected="handleWordCollected"
         :images="agentState.images" :reading-images="agentState.readingImages" @paste-images="agent.pasteImages" @remove-image="agent.removeImage"
         :session="agentState.session" :sessions="agentState.sessions" :run="agentState.run" :draft="agentState.draft"
         :selected-paths="agentState.selectedPaths" :provider-id="activeProviderId" :providers="providers" :notes="notes"

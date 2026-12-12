@@ -2,8 +2,8 @@
 import { onMounted } from "vue";
 import type { ReviewSessionFlow } from "../../services/reviewSession";
 import ReviewCardHost from "../review/ReviewCardHost.vue";
-const props = defineProps<{ flow: ReviewSessionFlow; aiGrading: boolean }>();
-const emit = defineEmits<{ summary: [text: string]; generate: [] }>();
+const props = defineProps<{ flow: ReviewSessionFlow; aiGrading: boolean; studyEnabled?: boolean; studyBusy?: boolean }>();
+const emit = defineEmits<{ summary: [text: string]; generate: []; study: [] }>();
 const { loading, errorMessage, busy, queue, index, finished, stats, outcomes, currentCard, loadQueue, rate, evaluate, overrideLastRating, nextCard } = props.flow;
 /** 挂载只加载真实复习队列，评分必须由卡片内用户动作触发。 */
 onMounted(() => { void loadQueue(); });
@@ -20,7 +20,10 @@ function discuss(): void {
     <div v-else-if="finished" class="space-y-3 text-center">
       <p class="text-[16px] font-medium">本轮复习完成</p>
       <p class="text-[13px] text-ink-2">记得 {{ stats.good }} · 困难 {{ stats.hard }} · 忘记 {{ stats.again }}</p>
-      <button class="primary-btn" @click="discuss">和 Agent 回顾薄弱点</button>
+      <div class="flex flex-wrap justify-center gap-2">
+        <button class="primary-btn" @click="discuss">和 Agent 回顾薄弱点</button>
+        <button v-if="studyEnabled" class="ghost-btn border border-hairline" :disabled="studyBusy || busy" @click="emit('study')">生成学习笔记</button>
+      </div>
     </div>
     <div v-else-if="!queue.length" class="space-y-3 text-[13px]">
       <p>{{ errorMessage || '当前范围没有可复习的卡片。可以先学习笔记，或生成学习卡片。' }}</p>
