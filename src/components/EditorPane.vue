@@ -18,6 +18,7 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { captureCardSource } from "../domain/cardSource";
 import { normalizeLookupCandidate } from "../domain/dictionaryMeta";
+import { clampSelectionBarPosition } from "../domain/textSelection";
 import { clampImageMenuPosition } from "../domain/imageMenu";
 import { parentPath } from "../domain/notePaths";
 import type { AppendWordGroupResult, CardSelection, NoteCard, NoteSummary } from "../domain/types";
@@ -104,6 +105,8 @@ interface SelectionBar {
   example: string;
   x: number;
   y: number;
+  /** 上方空间不足时浮条改放到选区下方。 */
+  below: boolean;
 }
 
 /** 划词查词浮窗状态。 */
@@ -342,13 +345,16 @@ function captureSelection(): SelectionBar | null {
     const rect = domSelection.getRangeAt(0).getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return null;
     const containerText = domSelection.anchorNode?.textContent?.trim().slice(0, 240) ?? "";
+    // 定位与笔记页、Agent 侧共用同一纯函数，避免两处各自夹取导致手感漂移。
+    const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight });
     return {
       selection: null,
       rawText,
       lookupWord,
       example: lookupWord && containerText.length > lookupWord.length ? containerText : "",
-      x: Math.min(Math.max((rect.left + rect.right) / 2, 120), window.innerWidth - 120),
-      y: Math.max(rect.top - 12, 64),
+      x: placement.x,
+      y: placement.y,
+      below: placement.below,
     };
   }
   const { from, to, empty } = view.state.selection.main;
@@ -358,13 +364,15 @@ function captureSelection(): SelectionBar | null {
   const rect = view.coordsAtPos(from) ?? view.coordsAtPos(to);
   if (!source.excerpt.trim() || !rect) return null;
   const lookupWord = normalizeLookupCandidate(source.excerpt);
+  const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight });
   return {
     selection: { notePath: props.notePath, source },
     rawText: source.excerpt,
     lookupWord,
     example: lookupWord ? extractExampleSentence(fullText, from, to) : "",
-    x: Math.min(Math.max((rect.left + rect.right) / 2, 120), window.innerWidth - 120),
-    y: Math.max(rect.top - 12, 64),
+    x: placement.x,
+    y: placement.y,
+    below: placement.below,
   };
 }
 
@@ -545,7 +553,7 @@ onBeforeUnmount(() => {
     <div
       v-if="selectionBar"
       class="selection-bar"
-      :style="{ left: `${selectionBar.x}px`, top: `${selectionBar.y}px`, transform: 'translate(-50%, -100%)' }"
+      :style="{ left: `${selectionBar.x}px`, top: `${selectionBar.y}px`, transform: selectionBar.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)' }"
     >
       <button v-if="selectionBar.selection" type="button" class="ghost-btn !text-accent-strong" @click="createCardFromSelection">
         <Sparkles :size="13" />拆成卡片

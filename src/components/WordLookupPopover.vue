@@ -53,14 +53,11 @@ const badges = computed(() => extractDictionaryBadges(entry.value));
 const exchanges = computed(() => parseExchange(entry.value?.exchange));
 const effectiveMeaning = computed(() => dictMeaning.value || customMeaning.value.trim());
 
-/** 将浮窗坐标钳制在视口内，防止靠近边缘时溢出不可点。 */
-const popoverStyle = computed(() => {
-  const width = 320;
-  const maxLeft = Math.max(12, window.innerWidth - width - 12);
-  const left = Math.min(Math.max(12, props.x - width / 2), maxLeft);
-  const top = Math.min(Math.max(56, props.y + 10), Math.max(56, window.innerHeight - 320));
-  return { left: `${left}px`, top: `${top}px` };
-});
+/** 由视口单位实时约束浮窗，缩小窗口或释义变长时仍能滚动到收词按钮。 */
+const popoverStyle = computed(() => ({
+  '--lookup-left': `${props.x - 160}px`,
+  '--lookup-top': `${props.y + 10}px`,
+}));
 
 /** 查询当前划选单词的 ECDICT 词条。 */
 async function load(): Promise<void> {
@@ -133,7 +130,7 @@ async function collectWord(): Promise<void> {
 
 /** Esc 快捷关闭查词浮窗。 */
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape") {
+  if (event.key === "Escape" && !event.isComposing) {
     event.preventDefault();
     event.stopPropagation();
     emit("close");
@@ -153,7 +150,7 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <div class="fixed inset-0 z-70" @mousedown="emit('close')" />
     <section
-      class="modal-panel fixed z-80 w-[320px] p-3.5 text-[12px] shadow-xl"
+      class="lookup-panel modal-panel soft-scrollbar fixed z-80 p-3.5 text-[12px] shadow-xl"
       :style="popoverStyle"
       aria-label="划词查词"
       @mousedown.stop
@@ -217,10 +214,10 @@ onBeforeUnmount(() => {
 
         <p v-if="error" class="text-[11px] text-danger">{{ error }}</p>
 
-        <div class="flex items-center gap-1.5 border-t border-hairline pt-2.5">
+        <div class="flex flex-wrap items-center gap-1.5 border-t border-hairline pt-2.5">
           <select
             v-model="selectedTarget"
-            class="field-input !h-8 min-w-0 flex-1 !text-[11px]"
+            class="field-input !h-8 min-w-0 flex-[1_1_105px] !text-[11px]"
             aria-label="目标单词组"
           >
             <option v-for="group in wordGroups" :key="group.path" :value="group.path">
@@ -230,16 +227,29 @@ onBeforeUnmount(() => {
           </select>
           <button
             type="button"
-            class="primary-btn !h-8 shrink-0 !px-3 !text-[11px]"
+            class="primary-btn !h-8 min-w-0 max-w-full !px-3 !text-[11px]"
+            :title="addedMessage || undefined"
             :disabled="saving || Boolean(addedMessage)"
             @click="collectWord"
           >
             <Check v-if="addedMessage" :size="13" />
             <Plus v-else :size="13" />
-            {{ addedMessage || (saving ? "加入中…" : "加入单词组") }}
+            <span class="truncate">{{ addedMessage || (saving ? "加入中…" : "加入单词组") }}</span>
           </button>
         </div>
       </div>
     </section>
   </Teleport>
 </template>
+
+<style scoped>
+.lookup-panel {
+  --top: clamp(12px, var(--lookup-top), 100vh - 332px);
+  top: var(--top);
+  left: clamp(12px, var(--lookup-left), 100vw - 332px);
+  width: min(320px, 100vw - 24px);
+  max-height: calc(100vh - var(--top) - 12px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+</style>

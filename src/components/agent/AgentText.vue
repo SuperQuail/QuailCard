@@ -83,8 +83,8 @@ watch(displayed, () => emit("progress"), { flush: "post" });
         v-else
         class="whitespace-pre-wrap"
         :class="[
-          block.type === 'heading' ? headingLevelClass(block.level) : '',
-          block.type === 'quote' ? 'border-l-2 border-accent pl-3 text-ink-2 italic' : '',
+          block.type === 'heading' ? `${headingLevelClass(block.level)} leading-snug not-first:pt-2` : '',
+          block.type === 'quote' ? 'rounded-r-lg border-l-2 border-accent bg-bg-side px-4 py-2 text-ink-2' : '',
         ]"
       >
         <RichText :text="block.text" :fallback-word="fallbackWords[index]" @link="openNote" />

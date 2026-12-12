@@ -70,6 +70,29 @@ describe("划词查词与收词浮窗", () => {
     wrapper.unmount();
   });
 
+  test("输入法组字中的 Escape 不会关闭手填释义，重复收录显示完整的单词组名", async () => {
+    const title = "长名称".repeat(30);
+    const wrapper = mount(WordLookupPopover, {
+      props: {
+        word: "ephemeral", x: 308, y: 230, wordGroups: [], defaultFolder: "",
+        lookupWord: async () => null,
+        appendEntry: async () => ({ path: "旧词.qword", title, added: false, duplicate: true }),
+      },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true }));
+    expect(wrapper.emitted("close")).toBeUndefined();
+    const collect = document.querySelector<HTMLButtonElement>('.lookup-panel .primary-btn')!;
+    collect.click();
+    await flushPromises();
+    expect(collect.title).toBe(`已在「${title}」中`);
+    expect(collect.disabled).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   test("词典未收录时支持手填释义并加入默认生词本", async () => {
     const appendEntry = vi.fn(async (): Promise<AppendWordGroupResult> => ({
       path: "生词本.qword",

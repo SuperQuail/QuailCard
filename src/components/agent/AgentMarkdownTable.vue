@@ -14,8 +14,8 @@ function align(index: number): TableAlignment {
 }
 </script>
 <template>
-  <div class="max-w-full overflow-x-auto">
-    <table class="w-full border-collapse text-[15px]">
+  <div class="soft-scrollbar max-w-full overflow-x-auto rounded-lg border border-hairline">
+    <table class="w-full border-collapse text-[15px] leading-6 [&_td]:min-w-24 [&_th]:min-w-24">
       <thead>
         <tr>
           <th
