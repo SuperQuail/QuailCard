@@ -43,6 +43,14 @@ impl TurnStep for AgentTurn<'_> {
             };
             // 拆卡模式下工具集随模式切换，声明在每次请求前重新生成。
             let definitions = self.tool_definitions();
+            history::prepare(
+                self.session,
+                &mut self.history,
+                &self.system,
+                &definitions,
+                model.context_usage(),
+                false,
+            )?;
             // 模型流等待也响应取消，收尾由骨架在下一轮入口执行。
             let _permit = if let Some(tree) = &self.tree {
                 Some(tokio::select! { biased;
@@ -52,9 +60,9 @@ impl TurnStep for AgentTurn<'_> {
             } else {
                 None
             };
-            let reply = tokio::select! { biased;
+            let (reply, reported) = tokio::select! { biased;
                 _ = control.cancelled() => return self.cancel().map(|_| TurnOutcome::Finish),
-                reply = model.call(&self.system, &self.history, &definitions, &delta, &reasoning) => reply?,
+                reply = model.call_metered(&self.system, &self.history, &definitions, &delta, &reasoning, "") => reply?,
             };
             drop(_permit);
             // 推理排在正文之前，历史顺序与展示顺序一致。
@@ -62,6 +70,9 @@ impl TurnStep for AgentTurn<'_> {
                 .lock()
                 .map(|value| value.clone())
                 .unwrap_or_default();
+            if let Some(usage) = &mut self.session.context_usage {
+                usage.settle(reported, &reply.replay, &thought_text);
+            }
             if !thought_text.is_empty() {
                 let mut message = tools::block("reasoning", &thought_text, Value::Null);
                 message.id = reasoning_message_id.clone();

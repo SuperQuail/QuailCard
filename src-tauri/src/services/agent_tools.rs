@@ -21,11 +21,11 @@ use video_options::{
     video_sync,
 };
 
-type Handler = fn(&ToolContext<'_>, &Value) -> Result<ToolOutcome, CommandError>;
+type Handler = dyn Fn(&ToolContext<'_>, &Value) -> Result<ToolOutcome, CommandError> + Send + Sync;
 type AsyncHandler = for<'a, 'b> fn(&'a ToolContext<'b>, &'a Value) -> AgentFuture<'a, ToolOutcome>;
 pub(super) struct RegisteredTool {
     pub spec: ToolSpec,
-    pub handler: Handler,
+    pub handler: Box<Handler>,
     pub async_handler: Option<AsyncHandler>,
 }
 pub(super) struct ToolContext<'a> {
@@ -86,6 +86,33 @@ pub(super) fn tool_message(call_id: &str, value: &Value, images: &[ToolImage]) -
 
 /// 工具清单与执行器共用注册表，模型不能构造未注册动作。
 pub(super) fn registry() -> Vec<RegisteredTool> {
+    turn_registry(String::new(), String::new(), true)
+}
+
+/// 绑定当前运行身份，避免并行会话串写，关闭时不提供两个学习工具。
+pub(super) fn turn_registry(
+    session: String,
+    request: String,
+    enabled: bool,
+) -> Vec<RegisteredTool> {
+    let mut tools = base_registry();
+    if enabled {
+        let list = json!({"type":"array","items":{"type":"string","maxLength":300},"maxItems":16});
+        tools.push(tool("record_learning_progress", "仅按当前对话依据记录学习观察、停止位置及下一步，不能写偏好、笔记或成绩",
+            json!({"subject":{"type":"string"},"topic":{"type":"string"},"covered":list,"difficulties":list,"corrections":list,"evidence":list,"nextSteps":list}),
+            &["subject", "topic"], false, move |context,args| {
+                context.repository.record_progress(&session, &request, args)?;
+                Ok(ToolOutcome { value: json!({"saved":true}), ..Default::default() })
+            }).with_effect(ToolEffect::Mutate));
+        tools.push(tool("get_learning_progress", "按当前资料范围从新到旧查询历史。limit=1 最近一次，offset 分页，include 选择 covered/difficulties/corrections/evidence/reviewResults/nextSteps",
+            json!({"subject":{"type":"string"},"topic":{"type":"string"},"days":{"type":"integer","minimum":1},"include":list,"limit":{"type":"integer","minimum":1,"maximum":20},"offset":{"type":"integer","minimum":0}}),
+            &[], false, handlers::get_learning_progress));
+    }
+    tools
+}
+
+/// 不依赖会话身份的基础工具。
+fn base_registry() -> Vec<RegisteredTool> {
     vec![
         tool(
             "search_notes",
@@ -305,7 +332,10 @@ fn tool(
     properties: Value,
     required: &[&str],
     write: bool,
-    handler: Handler,
+    handler: impl Fn(&ToolContext<'_>, &Value) -> Result<ToolOutcome, CommandError>
+        + Send
+        + Sync
+        + 'static,
 ) -> RegisteredTool {
     RegisteredTool {
         spec: ToolSpec {
@@ -318,7 +348,7 @@ fn tool(
                 ToolEffect::Read
             },
         },
-        handler,
+        handler: Box::new(handler),
         async_handler: None,
     }
 }
@@ -388,6 +418,42 @@ pub(super) fn block(kind: &str, content: &str, data: Value) -> AgentMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    /// 学习工具不能接受模型伪造的来源、成绩或文件权限，关闭和子会话均不提供。
+    fn learning_tools_are_bound_to_enabled_root() {
+        let tools = registry();
+        let record = tools
+            .iter()
+            .find(|t| t.spec.name == "record_learning_progress")
+            .unwrap();
+        assert!(!record.spec.writes());
+        assert!(validate(
+            record,
+            &json!({"subject":"英语","topic":"时态","covered":["完成时"]})
+        )
+        .is_ok());
+        for key in [
+            "sessionId",
+            "sourceMessageIds",
+            "reviewResults",
+            "path",
+            "status",
+        ] {
+            let mut args = json!({"subject":"英语","topic":"时态"});
+            args[key] = json!("伪造");
+            assert!(validate(record, &args).is_err());
+        }
+        assert!(tools.iter().any(|t| t.spec.name == "get_learning_progress"));
+        for list in [
+            child_policy(tools, &[]),
+            turn_registry(String::new(), String::new(), false),
+        ] {
+            assert!(!list
+                .iter()
+                .any(|t| t.spec.name.ends_with("learning_progress")));
+        }
+    }
 
     #[test]
     /// 画面工具必须注册且必填 taskId 与 at，否则模型只能盲配图。

@@ -39,6 +39,28 @@ pub(crate) trait AgentRepository: Send + Sync {
     ) -> Result<AgentChange, CommandError>;
     /// 将当前会话完整保存，失败不能伪装成完成。
     fn save_session(&self, session: &AgentSession) -> Result<(), CommandError>;
+    /// 关闭或不可用时不向模型注入历史。
+    fn learning_context(
+        &self,
+        scope: &[String],
+        prompt: &str,
+    ) -> Result<Option<String>, CommandError>;
+    /// 身份由本轮绑定，不接受来自模型的会话或文件路径。
+    fn record_progress(
+        &self,
+        session: &str,
+        request: &str,
+        args: &Value,
+    ) -> Result<(), CommandError>;
+    /// 跨会话查询不能超出当前授权。
+    fn query_progress(&self, scope: &[String], args: &Value) -> Result<Value, CommandError>;
+    /// 词典和词表只上报已成功的动作。
+    fn learning_words(
+        &self,
+        scope: &[String],
+        group: Option<&str>,
+        words: &[&str],
+    ) -> Result<(), CommandError>;
     /// 获取用户明确保存的记忆。
     fn memory(&self) -> Result<AgentMemory, CommandError>;
     /// 校验父级要授予子代理的写入范围：vaultfs 净化且目标真实存在，返回规范路径。
@@ -64,6 +86,33 @@ pub(crate) struct AgentCall {
 
 /// 适配器负责协议历史配对，服务只提供普通消息及工具返回。
 pub(crate) trait AgentModel: Send + Sync {
+    /// 本地模型或测试替身未声明容量时，不对外报告虚构的窗口。
+    fn context_usage(&self) -> crate::agent_models::AgentContextUsage {
+        Default::default()
+    }
+
+    /// 用量随本次调用一起返回，避免并行子会话或视频请求串用统计。
+    fn call_metered<'a>(
+        &'a self,
+        system: &'a str,
+        messages: &'a [Value],
+        tools: &'a [ToolDefinition],
+        delta: &'a (dyn Fn(&str) + Send + Sync),
+        reasoning: &'a (dyn Fn(&str) + Send + Sync),
+        _trace: &'a str,
+    ) -> AgentFuture<
+        'a,
+        (
+            AgentModelReply,
+            Option<crate::ai::llm::vocabulary::TokenUsage>,
+        ),
+    > {
+        Box::pin(async move {
+            let reply = self.call(system, messages, tools, delta, reasoning).await?;
+            Ok((reply, None))
+        })
+    }
+
     /// text 增量只包含对用户可见的文字；reasoning 增量只用于实时展示，都不含凭据。
     fn call<'a>(
         &'a self,

@@ -25,6 +25,46 @@ pub async fn agent_session(
     crate::agent_observation::read(&app, move |files| files.public_session(&id)).await
 }
 
+/// 手动压缩不加载凭据，配置读取与磁盘工作均离开 UI 线程。
+#[tauri::command(async)]
+pub fn agent_compact_context(
+    app: tauri::AppHandle,
+    window: Window,
+    session_id: String,
+    provider_id: String,
+) -> impl std::future::Future<Output = Result<AgentSession, CommandError>> {
+    compact_session(app, window.label().to_owned(), session_id, provider_id)
+}
+
+/// 读改写期间复用任务准入，避免覆盖正在追加的消息；返回统一安全投影。
+async fn compact_session(
+    app: tauri::AppHandle,
+    owner: String,
+    session_id: String,
+    provider_id: String,
+) -> Result<AgentSession, CommandError> {
+    let root = crate::agent_observation::current_root(&app)?;
+    let config = app
+        .state::<crate::storage::Storage>()
+        .get_provider_config(&provider_id)
+        .await?
+        .ok_or_else(|| CommandError::validation("请选择已配置的模型"))?;
+    let (control, _) = app.state::<AgentTasks>().register(
+        &owner,
+        &root.to_string_lossy(),
+        &uuid::Uuid::now_v7().to_string(),
+        &session_id,
+    )?;
+    let result = crate::agent_observation::read_at(&app, root, move |files| {
+        let mut session = files.session(&session_id)?;
+        session.compact_context(files, &config)?;
+        Ok(crate::agent_public_history::project(session))
+    })
+    .await;
+    control.complete(result.as_ref().err());
+    result
+}
+
 /// 版本化观察仅采样当前运行与安全历史；null 历史表示未变，绝不隐式启动模型。
 #[tauri::command]
 pub async fn agent_observe_session(

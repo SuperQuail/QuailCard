@@ -70,6 +70,7 @@ impl Subagents {
                 .messages
                 .iter()
                 .take(parent.completed_message_count.min(parent.messages.len()))
+                .skip(parent.scope_start())
                 .filter(|m| !matches!(m.kind.as_str(), "plan" | "goal" | "running"))
                 .cloned()
                 .collect();

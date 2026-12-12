@@ -98,22 +98,25 @@ pub(crate) async fn model(
 pub(crate) async fn start(
     app: tauri::AppHandle,
     owner: String,
-    input: AgentInput,
+    mut input: AgentInput,
 ) -> Result<AgentRun, CommandError> {
     uuid::Uuid::parse_str(&input.request_id)
         .map_err(|_| CommandError::validation("请求 ID 无效"))?;
     input.validate_images()?;
     if (input.content.trim().is_empty() && input.images.is_empty())
         || input.content.chars().count() > 16_000
-        || input.selected_paths.len() > 50
     {
         return Err(CommandError::validation(
-            "请提供文字或图片，文字最多 16000 字，指定笔记最多 50 篇",
+            "请提供文字或图片，文字最多 16000 字",
         ));
     }
     // 先完成异步配置读取，再同步捕获并登记固定知识库，避免 await 期间切库。
     let settings = app.state::<Storage>().agent_execution_settings().await?;
-    let repository = files(&app)?;
+    let root = app
+        .state::<VaultState>()
+        .root()?
+        .ok_or_else(|| CommandError::new("VAULT_NOT_OPEN", "请先打开知识库"))?;
+    let repository = AgentFiles::new(&root)?;
     let mut session = repository.session(&input.session_id)?;
     if session.parent_session_id.is_some() {
         return Err(CommandError::validation(
@@ -133,15 +136,12 @@ pub(crate) async fn start(
             "此消息已处理，请查看会话历史",
         ));
     }
-    for path in &input.selected_paths {
-        repository.read(path)?;
+    input.selected_paths = repository.validate_selection(&input.selected_paths)?;
+    AgentFiles::restrict_history(&mut session, &input.selected_paths);
+    if app.state::<VaultState>().root()?.as_ref() != Some(&root) {
+        return Err(CommandError::validation("知识库已切换，请重新选择资料"));
     }
-    let root = app
-        .state::<VaultState>()
-        .root()?
-        .unwrap()
-        .to_string_lossy()
-        .to_string();
+    let root = root.to_string_lossy();
     let (control, fresh) =
         app.state::<AgentTasks>()
             .register(&owner, &root, &input.request_id, &input.session_id)?;

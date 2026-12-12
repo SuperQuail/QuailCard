@@ -1,5 +1,6 @@
 /** 后端 Agent 会话契约；资料范围为空表示整个当前知识库。 */
 export interface AgentSession {
+  contextUsage?: import("./agentContext").AgentContextUsage;
   formatVersion: number; id: string; title: string; updatedAt: number;
   messages: AgentMessage[]; summary: string; selectedPaths: string[];
   /** 父级授予的写入范围；空或缺省表示只读，元素以 "/" 结尾表示目录前缀。 */

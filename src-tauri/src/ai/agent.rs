@@ -111,11 +111,32 @@ impl AgentModel for ConfiguredAgentModel {
         trace: &'a str,
     ) -> AgentFuture<'a, AgentModelReply> {
         Box::pin(async move {
+            self.call_metered(system, messages, tools, delta, reasoning, trace)
+                .await
+                .map(|(reply, _)| reply)
+        })
+    }
+
+    /// 预算与实际发送共享同一个模型配置快照。
+    fn context_usage(&self) -> crate::agent_models::AgentContextUsage {
+        crate::agent_models::AgentContextUsage::for_model(&self.config)
+    }
+
+    /// 在协议重放转换前取走用量，统计字段不进入历史或提示词。
+    fn call_metered<'a>(
+        &'a self,
+        system: &'a str,
+        messages: &'a [Value],
+        tools: &'a [ToolDefinition],
+        delta: &'a (dyn Fn(&str) + Send + Sync),
+        reasoning: &'a (dyn Fn(&str) + Send + Sync),
+        trace: &'a str,
+    ) -> AgentFuture<'a, (AgentModelReply, Option<super::llm::vocabulary::TokenUsage>)> {
+        Box::pin(async move {
             let route = bridge::route(
                 &self.config,
                 self.auth_type,
-                // 输出上限按当前选中模型可配；未配置时回退默认值，避免长回答被截断。
-                Some(self.config.max_output_tokens()),
+                Some(self.context_usage().reserved_output_tokens as u32),
                 None,
                 true,
                 IDLE_TIMEOUT_SECS * 1000,
@@ -147,7 +168,8 @@ impl AgentModel for ConfiguredAgentModel {
                     "模型响应被截断或异常结束，已停止自动执行；可发送消息继续",
                 ));
             }
-            Ok(bridge::agent_reply(turn, self.responses))
+            let usage = turn.usage.clone();
+            Ok((bridge::agent_reply(turn, self.responses), usage))
         })
     }
 }

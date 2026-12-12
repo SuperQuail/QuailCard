@@ -9,7 +9,10 @@ mod agent_execution_settings;
 mod agent_learning;
 mod agent_models;
 mod agent_observation;
+mod agent_progress_commands;
 mod agent_public_history;
+mod agent_study;
+mod agent_study_commands;
 mod agent_video;
 mod agent_word_groups;
 mod agent_writes;
@@ -112,6 +115,17 @@ pub fn run() {
             agent_commands::agent_save_memory,
             agent_commands::agent_save_review,
             agent_commands::agent_adopt_cards,
+            agent_commands::agent_compact_context,
+            agent_progress_commands::agent_learning_state,
+            agent_progress_commands::agent_save_learning_settings,
+            agent_progress_commands::agent_update_learning_record,
+            agent_progress_commands::agent_delete_learning_record,
+            agent_progress_commands::agent_clear_learning_cache,
+            agent_progress_commands::agent_record_learning_word,
+            agent_study_commands::agent_translate_selection,
+            agent_study_commands::agent_prepare_study_note,
+            agent_study_commands::agent_save_study_note,
+            agent_study_commands::agent_cancel_study_note,
             // Vault 图片附件
             attachment_commands::get_vault_config,
             attachment_commands::set_attachment_folder,

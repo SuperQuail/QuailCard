@@ -11,6 +11,14 @@ pub struct AgentSession {
     pub updated_at: i64,
     pub messages: Vec<AgentMessage>,
     pub summary: String,
+    /// 摘要覆盖到的最后一条消息身份，避免恢复时按条数误删新目标。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_through: Option<String>,
+    /// 资料范围收窄前的最后一条消息。摘要向前推进不得移动这条授权边界。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope_through: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_usage: Option<AgentContextUsage>,
     pub selected_paths: Vec<String>,
     /// 子会话的笔记写入授权：父级在派生时授予并持久化；空表示只读。
     ///
@@ -24,6 +32,66 @@ pub struct AgentSession {
     pub children: Vec<String>,
     pub goal: Option<crate::agent_autonomy_models::Goal>,
     pub plan: crate::agent_autonomy_models::Plan,
+}
+
+/// 当前输入含命中缓存；累计量只在取得回复后增加，组成项始终为估算。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentContextUsage {
+    pub provider_id: String,
+    pub model: String,
+    pub context_window: Option<u64>,
+    pub reserved_output_tokens: u64,
+    pub input_tokens: u64,
+    pub estimated: bool,
+    pub system_tokens: u64,
+    pub history_tokens: u64,
+    pub tool_tokens: u64,
+    pub memory_tokens: u64,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub total_estimated: bool,
+    pub compression: Option<AgentCompression>,
+}
+
+/// 保存同一次请求压缩前后的本地测量，绝不拿两次供应商计费量做差。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentCompression {
+    pub before_tokens: u64,
+    pub after_tokens: u64,
+    pub manual: bool,
+}
+
+impl AgentContextUsage {
+    /// 小窗口不能被默认输出上限全部占满，实际请求也使用相同的预留值。
+    pub(crate) fn for_model(config: &crate::models::ProviderConfig) -> Self {
+        let window = config
+            .active_model()
+            .and_then(|entry| entry.context_window)
+            .filter(|n| *n > 0);
+        let output = u64::from(config.max_output_tokens());
+        Self {
+            provider_id: config.id.clone(),
+            model: config.model.clone(),
+            context_window: window,
+            reserved_output_tokens: window.map_or(output, |limit| {
+                // 显式设置优先，仅在输出将占满窗口或未配置时限制默认值。
+                let explicit = config
+                    .active_model()
+                    .and_then(|entry| entry.max_output_tokens);
+                if explicit.is_some_and(|value| value > 0) && output < limit {
+                    output
+                } else {
+                    output.min((limit / 4).max(1))
+                }
+            }),
+            estimated: true,
+            ..Default::default()
+        }
+    }
 }
 
 /// 消息块由注册组件解释，工具结果仅包含安全内容。

@@ -28,6 +28,10 @@ mod changes;
 mod children;
 #[path = "agent_observation.rs"]
 mod observation;
+#[path = "agent_progress.rs"]
+pub(crate) mod progress;
+#[path = "agent_study.rs"]
+pub(crate) mod study;
 pub(crate) use observation::SessionIdentity;
 #[path = "agent_path_locks.rs"]
 mod path_locks;
@@ -49,6 +53,7 @@ const CORRUPT: CorruptPolicy = CorruptPolicy::Reject {
 /// 每个实例绑定固定根目录，切库不会改变后台任务的目标。
 pub(crate) struct AgentFiles {
     vault: VaultState,
+    documents: documents::Cache,
 }
 
 impl AgentFiles {
@@ -56,7 +61,10 @@ impl AgentFiles {
     pub(crate) fn new(root: &Path) -> Result<Self, CommandError> {
         let vault = VaultState::new();
         vault.set_root(root.to_path_buf())?;
-        Ok(Self { vault })
+        Ok(Self {
+            vault,
+            documents: documents::Cache::default(),
+        })
     }
 
     /// 身份只能由 UUID 组成，防止会话读取接口形成任意文件访问。
@@ -189,97 +197,25 @@ impl AgentFiles {
     }
 }
 
-/// 按范围读取或解析结构化文档时的单文件安全上限（4 MiB），避免大笔记/大词表无法按行切片。
-const MAX_RANGE_READ_BYTES: u64 = 4 * 1024 * 1024;
-
-impl AgentFiles {
-    /// 轻量校验受控文档存在并返回规范化相对路径，不整篇读盘（适用于查卡/写卡前置检查）。
-    pub(crate) fn exists(&self, path: &str) -> Result<String, CommandError> {
-        let normalized = crate::vaultfs::sanitize_agent_document(path)?;
-        let absolute = self.vault.agent_document_path(&normalized)?;
-        let meta = std::fs::metadata(&absolute)?;
-        if !meta.is_file() {
-            return Err(CommandError::new("NOTE_NOT_FOUND", "目标文档不存在"));
-        }
-        Ok(normalized)
-    }
-
-    /// 放宽单文件体积上限至 4 MiB 的受控读取，专供分页范围读取、大纲提取与结构化分页使用。
-    pub(crate) fn read_large(&self, path: &str) -> Result<Value, CommandError> {
-        let normalized = crate::vaultfs::sanitize_agent_document(path)?;
-        let absolute = self.vault.agent_document_path(&normalized)?;
-        if std::fs::metadata(&absolute)?.len() > MAX_RANGE_READ_BYTES {
-            return Err(CommandError::validation(
-                "文档超过 4 MiB 安全上限，无法读取",
-            ));
-        }
-        let content = std::fs::read_to_string(absolute)?;
-        let hash = changes::hash(&content);
-        Ok(json!({"path": normalized, "content": content, "hash": hash}))
-    }
-}
+#[path = "agent_documents.rs"]
+mod documents;
 
 impl AgentRepository for AgentFiles {
     /// 大文件拒绝整篇加载，避免内存与模型上下文无限膨胀。
     fn read(&self, path: &str) -> Result<Value, CommandError> {
-        let absolute = self.vault.agent_document_path(path)?;
-        if std::fs::metadata(&absolute)?.len() > 256 * 1024 {
-            return Err(CommandError::validation(
-                "笔记超过 256 KiB，请先拆分后交给 Agent",
-            ));
-        }
-        let content = std::fs::read_to_string(absolute)?;
-        Ok(json!({"path":path,"content":content,"hash":changes::hash(&content)}))
+        self.read_document(path, 256 * 1024)
     }
 
     /// 仅返回允许范围内的命中片段，不把整库正文发送给模型。
     fn search(&self, query: &str, scope: &[String]) -> Result<Value, CommandError> {
         let query = query.to_lowercase();
         let mut hits = Vec::new();
-        let candidates = if scope.is_empty() {
-            self.vault.scan()?
-        } else {
-            scope
-                .iter()
-                .map(|path| {
-                    self.read(path).map(|note| {
-                        (
-                            path.clone(),
-                            note["content"].as_str().unwrap_or("").to_string(),
-                            0,
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        for (path, content, _) in candidates {
-            if (!scope.is_empty() && !scope.contains(&path))
-                || self.vault.agent_document_path(&path).is_err()
-            {
+        for path in self.search_paths(scope)? {
+            let Some(document) = self.search_document(&path, scope.is_empty())? else {
                 continue;
-            }
-            // 单词组是 JSON：检索与片段都基于派生文本，不把结构字符塞给模型；
-            // 解析失败只记日志跳过，绝不能因为一个坏文件让整次搜索失败。
-            let text = match crate::vaultfs::documents::DocumentKind::of_path(&path) {
-                Some(crate::vaultfs::documents::DocumentKind::WordGroup) => {
-                    match crate::word_group::parse(&content) {
-                        Ok(document) => crate::word_group::search_text(&document),
-                        Err(error) => {
-                            eprintln!("AGENT_SEARCH_SKIP_WORD_GROUP(detail): {error} path={path}");
-                            continue;
-                        }
-                    }
-                }
-                Some(crate::vaultfs::documents::DocumentKind::CardDeck) => {
-                    match crate::card_deck::parse(&content) {
-                        Ok(document) => crate::card_deck::search_text(&document),
-                        Err(error) => {
-                            eprintln!("AGENT_SEARCH_SKIP_CARD_DECK(detail): {error} path={path}");
-                            continue;
-                        }
-                    }
-                }
-                _ => content,
+            };
+            let Some(text) = document.search_text() else {
+                continue;
             };
             if query.is_empty()
                 || path.to_lowercase().contains(&query)
@@ -316,13 +252,50 @@ impl AgentRepository for AgentFiles {
     fn save_session(&self, session: &AgentSession) -> Result<(), CommandError> {
         let _guard = session_write_lock()?;
         let path = self.record_path("sessions", &session.id)?;
-        let _: AgentSession = envelope::load_json(&path, &CORRUPT)?
+        let previous: AgentSession = envelope::load_json(&path, &CORRUPT)?
             .ok_or_else(|| CommandError::new("AGENT_SESSION_MISSING", "会话不存在或已删除"))?;
         let mut session = session.clone();
         session.format_version = 1;
         self.invalidate_observation(&session.id)?;
         envelope::save_json(&path, &session)?;
-        self.cache_saved_session(&session)
+        self.cache_saved_session(&session)?;
+        // 学习观察失败不影响已保存的聊天、复习快照或卡片采纳。
+        let _ = self.capture_learning(&previous, &session);
+        Ok(())
+    }
+
+    /// 仅向主会话提供当前范围的近期摘要。
+    fn learning_context(
+        &self,
+        scope: &[String],
+        prompt: &str,
+    ) -> Result<Option<String>, CommandError> {
+        self.recent_learning(scope, prompt)
+    }
+
+    /// 服务层绑定来源身份，存储层核对持久消息。
+    fn record_progress(
+        &self,
+        session: &str,
+        request: &str,
+        args: &Value,
+    ) -> Result<(), CommandError> {
+        self.observe_learning(session, request, args)
+    }
+
+    /// 查询时重新投影真实成绩。
+    fn query_progress(&self, scope: &[String], args: &Value) -> Result<Value, CommandError> {
+        self.search_learning(scope, args)
+    }
+
+    /// 成功查询或收录后批量记录。
+    fn learning_words(
+        &self,
+        scope: &[String],
+        group: Option<&str>,
+        words: &[&str],
+    ) -> Result<(), CommandError> {
+        self.capture_words(scope, group, words, "", "")
     }
 
     /// 父级授予子代理的写入范围必须经 vaultfs 净化且真实存在。

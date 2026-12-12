@@ -289,6 +289,15 @@ pub(super) fn lookup_dictionary<'a, 'b>(
                 .to_string();
             return Err(CommandError::new(code, message));
         }
+        let words = args["words"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        let _ = context
+            .repository
+            .learning_words(context.scope, None, &words);
         Ok(ToolOutcome {
             value: parsed,
             ..Default::default()
@@ -432,6 +441,15 @@ async fn write_word_group(
         .repository
         .change(context.operation, path, &content, expected)?;
     context.word_groups.sync(path, &content).await?;
+    let added = document
+        .words
+        .iter()
+        .filter(|page| !existing.is_some_and(|old| old.words.iter().any(|p| p.word == page.word)))
+        .map(|page| page.word.as_str())
+        .collect::<Vec<_>>();
+    let _ = context
+        .repository
+        .learning_words(context.scope, Some(path), &added);
     let data = json!({
         "changeId": change.id,
         "path": change.path,
@@ -450,6 +468,17 @@ async fn write_word_group(
         pause: false,
         generation: None,
         images: Vec::new(),
+    })
+}
+
+/// 查询结果仅走普通工具收据，前端沿用折叠展示。
+pub(super) fn get_learning_progress(
+    context: &ToolContext<'_>,
+    args: &Value,
+) -> Result<ToolOutcome, CommandError> {
+    Ok(ToolOutcome {
+        value: context.repository.query_progress(context.scope, args)?,
+        ..Default::default()
     })
 }
 
