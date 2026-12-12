@@ -195,9 +195,16 @@ pub(crate) fn agent_request(
     ModelRequest {
         system: system.to_string(),
         messages: agent_messages(messages),
-        tools: tools.iter().map(tool_schema).collect(),
+        tools: ordered_agent_tools(tools),
         tool_choice: None,
     }
+}
+
+/// 只对 Agent 声明做稳定排序，模式切换后同一工具集仍生成一致的请求前缀。
+pub(crate) fn ordered_agent_tools(tools: &[ToolDefinition]) -> Vec<ToolSchema> {
+    let mut definitions = tools.iter().map(tool_schema).collect::<Vec<_>>();
+    definitions.sort_by(|left, right| left.name.cmp(&right.name));
+    definitions
 }
 
 /// Agent 历史（OpenAI 形状）转中立消息；Responses 重放项按 adapter 私有数据处理。

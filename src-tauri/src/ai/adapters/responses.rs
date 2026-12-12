@@ -35,6 +35,9 @@ impl LlmAdapter for Responses {
             "store": false,
             "stream": true
         });
+        if !route.session_id.is_empty() && super::agent_prefix(&request.system).is_some() {
+            body["prompt_cache_key"] = json!(route.session_id);
+        }
         if let Some(name) = &request.tool_choice {
             body["tool_choice"] = json!({"type": "function", "name": name});
         }
@@ -401,7 +404,7 @@ fn parse_responses_usage(value: &Value) -> Option<TokenUsage> {
         cache_read_tokens: value
             .pointer("/input_tokens_details/cached_tokens")
             .and_then(Value::as_u64),
-        cache_write_tokens: None,
+        cache_write_tokens: value["cache_creation_input_tokens"].as_u64(),
         reasoning_tokens: value
             .pointer("/output_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),

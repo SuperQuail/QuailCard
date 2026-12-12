@@ -42,6 +42,10 @@ impl LlmAdapter for Chat {
             "temperature": route.temperature,
             "stream": true
         });
+        // Agent 流的用量块在最后一个 choice 之后、[DONE] 之前。
+        if super::agent_prefix(&request.system).is_some() {
+            body["stream_options"] = json!({"include_usage":true});
+        }
         omit_unset(&mut body, route);
         apply_client_identity(
             client
@@ -386,8 +390,10 @@ fn parse_usage(value: &Value) -> Option<TokenUsage> {
         total_tokens: value.get("total_tokens").and_then(Value::as_u64),
         cache_read_tokens: value
             .pointer("/prompt_tokens_details/cached_tokens")
-            .and_then(Value::as_u64),
-        cache_write_tokens: None,
+            .and_then(Value::as_u64)
+            .or_else(|| value["prompt_cache_hit_tokens"].as_u64())
+            .or_else(|| value["cache_read_input_tokens"].as_u64()),
+        cache_write_tokens: value["cache_creation_input_tokens"].as_u64(),
         reasoning_tokens: value
             .pointer("/completion_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),

@@ -55,6 +55,35 @@ fn builds_chat_request_contract() {
     assert_eq!(body["messages"][1]["content"], "你好");
 }
 
+#[test]
+/// 缓存命中已经包含在 Chat 总输入，用量最后单独成块也必须被接收。
+fn agent_requests_usage_without_double_counting_cache() {
+    let request = crate::ai::bridge::agent_request(
+        "规则\n本轮允许范围：全部",
+        &[json!({"role":"user","content":"问题","contextId":"local-only"})],
+        &[],
+    );
+    let wire = Chat
+        .build(
+            &reqwest::Client::new(),
+            &route("https://example.com/v1"),
+            &request,
+            &Credential::ApiKey(Zeroizing::new("secret".into())),
+        )
+        .unwrap();
+    let body: Value = serde_json::from_slice(wire.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert!(!body.to_string().contains("local-only"));
+    let mut assembler = BlockAssembler::default();
+    for chunk in Chat.translate(&json!({"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":100}}})) {
+        assembler.push(chunk);
+    }
+    let usage = assembler.usage().unwrap();
+    assert_eq!(usage.input_tokens, 150);
+    assert_eq!(usage.cache_read_tokens, Some(100));
+    assert_eq!(usage.cache_write_tokens, None);
+}
+
 /// 构造消息夹具，避免来源与重放字段干扰线格式断言。
 fn message(role: Role, blocks: Vec<ContentBlock>) -> Message {
     Message {

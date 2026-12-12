@@ -28,7 +28,7 @@ impl LlmAdapter for Anthropic {
         let endpoint = completion_endpoint(&route.base_url, ProviderProtocol::AnthropicMessages)?;
         let mut body = json!({
             "model": route.model,
-            "system": anthropic_system(&request.system, &request.messages),
+            "system": cached_system(&anthropic_system(&request.system, &request.messages)),
             "messages": anthropic_messages(&request.messages),
             "tools": request.tools.iter().map(anthropic_tool_json).collect::<Vec<_>>(),
             "max_tokens": route.max_tokens.unwrap_or(crate::models::DEFAULT_MAX_OUTPUT_TOKENS),
@@ -73,6 +73,17 @@ impl LlmAdapter for Anthropic {
     fn is_terminal(&self, event: &Value) -> bool {
         event.get("type").and_then(Value::as_str) == Some("message_stop")
     }
+}
+
+/// 缓存断点覆盖工具表和固定规则，范围与个人偏好留在断点之后。
+fn cached_system(system: &str) -> Value {
+    let Some((fixed, dynamic)) = super::agent_prefix(system) else {
+        return json!(system);
+    };
+    json!([
+        {"type":"text", "text":fixed, "cache_control":{"type":"ephemeral"}},
+        {"type":"text", "text":dynamic}
+    ])
 }
 
 /// 顶层 system 消息与中立 System 消息合并，保持单一 system 字段。
@@ -373,11 +384,19 @@ fn anthropic_finish_reason(reason: &str) -> FinishReason {
 fn parse_anthropic_usage(value: &Value) -> Option<TokenUsage> {
     let input = value.get("input_tokens").and_then(Value::as_u64);
     let output = value.get("output_tokens").and_then(Value::as_u64);
-    if input.is_none() && output.is_none() {
+    let read = value["cache_read_input_tokens"].as_u64();
+    let write = value["cache_creation_input_tokens"].as_u64();
+    if input.is_none() && output.is_none() && read.is_none() && write.is_none() {
         return None;
     }
     Some(TokenUsage {
-        input_tokens: input.unwrap_or(0),
+        // Anthropic 独立报告未缓存、命中与新写入，统一为完整窗口输入。
+        input_tokens: input.map_or(0, |n| {
+            n.saturating_add(read.unwrap_or(0))
+                .saturating_add(write.unwrap_or(0))
+        }),
+        cache_read_tokens: read,
+        cache_write_tokens: write,
         output_tokens: output.unwrap_or(0),
         ..Default::default()
     })

@@ -2,6 +2,29 @@ use super::*;
 use crate::ai::llm::assembler::BlockAssembler;
 use zeroize::Zeroizing;
 
+#[test]
+/// 固定规则可缓存，学习资料保持动态；分片输出不能抹去缓存输入。
+fn agent_cache_usage_includes_read_and_creation() {
+    let blocks = cached_system("规则\n本轮允许范围：动态");
+    assert_eq!(blocks[0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(blocks[0]["text"], "规则");
+    assert!(blocks[1].get("cache_control").is_none());
+    let mut assembler = BlockAssembler::default();
+    for event in [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":300,"cache_creation_input_tokens":20}}}),
+        json!({"type":"message_delta","usage":{"output_tokens":15}}),
+    ] {
+        for chunk in Anthropic.translate(&event) {
+            assembler.push(chunk);
+        }
+    }
+    let usage = assembler.usage().unwrap();
+    assert_eq!(usage.input_tokens, 324);
+    assert_eq!(usage.cache_read_tokens, Some(300));
+    assert_eq!(usage.cache_write_tokens, Some(20));
+    assert_eq!(usage.output_tokens, 15);
+}
+
 /// 测试路由固定 Anthropic Messages。
 fn route() -> ModelRoute {
     ModelRoute {
