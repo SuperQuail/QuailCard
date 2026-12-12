@@ -3,7 +3,8 @@ import * as api from "../../api/agent";
 import type { AgentChange, AgentChildDetailState, AgentChildInfo, AgentPendingWrite, AgentRun, AgentSession, AgentImage } from "../../domain/agent";
 import { readAgentImages } from "../agentImages";
 import { activeProviderId } from "./providerStore";
-import { noteOperationBusy, notePersistence } from "./noteStore";
+import { noteOperationBusy, notePersistence, notes } from "./noteStore";
+import { expandAgentScope } from "../../domain/agentScope";
 import { coordinateAgentWrite, undoAgentChange } from "../agentFiles";
 import { resolveError } from "../../utils/errorMessage";
 import { clearAgentReviews, agentReviewsBusy, settleAgentReviews } from "../agentReview";
@@ -29,6 +30,8 @@ let stopping: Promise<void> | null = null, stoppingGeneration = -1, stoppingOper
 let sendOperation = 0;
 let generation = 0;
 const drafts = new Map<string, string>();
+// 存放用户的原始选择，保留目录标签和未发送的引用改动。
+const scopeDrafts = new Map<string, string[]>();
 const imageDrafts = new Map<string, AgentImage[]>();
 export const agentChildren = createAgentChildren(agentState, sendAgentHumanInstruction);
 export const agentChildDetail = createAgentChildDetail(agentState);
@@ -75,7 +78,10 @@ export async function selectAgentSession(id?: string): Promise<void> {
   if (agentState.sending || agentState.run?.state === "running" || agentState.loading) return;
   agentState.loading = true;
   const epoch = ++generation; agentChildren.reset();
-  if (agentState.session) drafts.set(agentState.session.id, agentState.draft);
+  if (agentState.session) {
+    drafts.set(agentState.session.id, agentState.draft);
+    scopeDrafts.set(agentState.session.id, [...agentState.selectedPaths]);
+  }
   if (agentState.session) imageDrafts.set(agentState.session.id, [...agentState.images]);
   try {
     const session = id ? await api.session(id) : await api.createSession();
@@ -83,7 +89,7 @@ export async function selectAgentSession(id?: string): Promise<void> {
     agentState.session = session;
     agentState.draft = drafts.get(agentState.session.id) ?? "";
     agentState.images = [...(imageDrafts.get(session.id) ?? [])];
-    agentState.selectedPaths = [...agentState.session.selectedPaths];
+    agentState.selectedPaths = [...(scopeDrafts.get(session.id) ?? session.selectedPaths)];
     agentState.run = null; agentState.error = "";
     const sessions = await api.sessions();
     if (epoch === generation) agentState.sessions = sessions;
@@ -104,6 +110,7 @@ export async function deleteAgentSession(id: string): Promise<void> {
     await api.deleteSession(id);
     if (epoch !== generation) return;
     drafts.delete(id);
+    scopeDrafts.delete(id);
     imageDrafts.delete(id);
     agentState.sessions = agentState.sessions.filter(item => item.id !== id);
     if (agentState.session?.id === id) {
@@ -120,7 +127,7 @@ export async function deleteAgentSession(id: string): Promise<void> {
         agentState.session = session;
         agentState.draft = drafts.get(session.id) ?? "";
         agentState.images = [...(imageDrafts.get(session.id) ?? [])];
-        agentState.selectedPaths = [...session.selectedPaths];
+        agentState.selectedPaths = [...(scopeDrafts.get(session.id) ?? session.selectedPaths)];
       }
     }
   } catch (error) { if (epoch === generation) agentState.error = resolveError(error); }
@@ -152,9 +159,10 @@ async function sendAgentInput(content: string, expectedSessionId?: string): Prom
     const sessionId = agentState.session.id;
     if ((management && sessionId !== expectedSessionId) || (agentState.run && agentState.run.sessionId !== sessionId)) return;
     const images = management ? [] : [...agentState.images];
-    const providerId = activeProviderId.value, selectedPaths = [...agentState.selectedPaths];
+    const providerId = activeProviderId.value, selection = [...agentState.selectedPaths];
     await notePersistence.flushAll();
     if (cancelPendingSend || epoch !== generation || agentState.session?.id !== sessionId) return;
+    const selectedPaths = selection.length ? expandAgentScope(selection, notes.value) : [];
     const requestId = crypto.randomUUID();
     starting = api.send({ sessionId, requestId, content, images, providerId, selectedPaths }).catch(async error => {
       try { return await api.status(requestId); } catch { throw error; }
@@ -292,7 +300,7 @@ export function stopAgent(): Promise<void> {
 /** 切库前停止并清空所有当前库状态，避免记忆或历史跨库串用。 */
 export async function leaveAgentVault(): Promise<void> {
   agentState.open = false;
-  await stopAgent(); await settleAgentReviews(); generation += 1; agentChildren.reset(); drafts.clear(); imageDrafts.clear(); clearAgentReviews();
+  await stopAgent(); await settleAgentReviews(); generation += 1; agentChildren.reset(); drafts.clear(); scopeDrafts.clear(); imageDrafts.clear(); clearAgentReviews();
   agentState.images = []; agentState.readingImages = false;
   Object.assign(agentState, { open: false, loading: false, sending: false, session: null, sessions: [], run: null, draft: "", selectedPaths: [], memory: "", change: null, error: "" });
 }

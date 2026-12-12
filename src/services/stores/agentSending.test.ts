@@ -3,7 +3,7 @@ import type { AgentRun, AgentSession } from "../../domain/agent";
 
 vi.mock("../../api/agent", () => ({ children: vi.fn().mockResolvedValue([]), send: vi.fn(), status: vi.fn(), session: vi.fn(), sessions: vi.fn(), createSession: vi.fn() }));
 vi.mock("./providerStore", () => ({ activeProviderId: { value: "model" } }));
-vi.mock("./noteStore", () => ({ noteOperationBusy: { value: false }, notePersistence: { flushAll: vi.fn() }, activeNotePath: { value: "" } }));
+vi.mock("./noteStore", () => ({ notes: { value: [{ path: "英语/课文.md" }, { path: "英语/语法.qdeck" }, { path: "其他.md" }] }, noteOperationBusy: { value: false }, notePersistence: { flushAll: vi.fn() }, activeNotePath: { value: "" } }));
 vi.mock("../agentFiles", () => ({ coordinateAgentWrite: vi.fn(), undoAgentChange: vi.fn() }));
 vi.mock("../agentReview", () => ({ clearAgentReviews: vi.fn(), agentReviewsBusy: () => false, settleAgentReviews: vi.fn() }));
 vi.mock("./cardStore", () => ({ loadActiveCards: vi.fn(), reloadActiveCards: vi.fn() }));
@@ -32,6 +32,29 @@ test("纯图片随请求发送，成功登记后才清空附件", async () => {
   await sendAgentMessage();
   expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ content: "", images: [image] }));
   expect(agentState.images).toEqual([]);
+});
+
+test("目录标签随未发送草稿切换，最终发送使用当前文档集合", async () => {
+  agentState.selectedPaths = ["英语/", "英语/课文.md"];
+  agentState.draft = "继续学";
+  await selectAgentSession("b");
+  agentState.selectedPaths = ["其他.md"];
+  await selectAgentSession("a");
+  expect(agentState.draft).toBe("继续学");
+  expect(agentState.selectedPaths).toEqual(["英语/", "英语/课文.md"]);
+  vi.mocked(api.send).mockResolvedValue({ id: "done", state: "completed", sessionId: "a" } as AgentRun);
+  await sendAgentMessage();
+  expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ selectedPaths: ["英语/课文.md", "英语/语法.qdeck"] }));
+});
+
+test("目录失效不发起全库查询，也保留用户草稿和图片", async () => {
+  agentState.selectedPaths = ["失效/"];
+  agentState.draft = "这段是什么意思";
+  await sendAgentMessage();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(agentState.draft).toBe("这段是什么意思");
+  expect(agentState.images).toHaveLength(1);
+  expect(agentState.error).toContain("已失效");
 });
 
 test("发送失败保留附件和错误，编码期间不发送", async () => {
