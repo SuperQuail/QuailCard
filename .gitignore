@@ -57,3 +57,4 @@ prototype/
 /.quailegg/state/
 /.quailegg/lock
 /.quailegg/assets/
+.alma-snapshots
