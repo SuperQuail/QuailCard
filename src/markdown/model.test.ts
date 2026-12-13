@@ -94,6 +94,30 @@ describe("行内投影", () => {
     expect(splitInline("一  \n二")).toEqual([{ text: "一\n二" }]);
   });
 
+  test("多行公式先于标题、列表和引用解析，前后无需空行", () => {
+    for (const nl of ["\n", "\r\n"]) {
+      const body = ["", "x", "=", "a", "-", "b", "+ c", "> 0", ""].join(nl);
+      const formula = `$$${body}$$`;
+      expect(parseNoteBlocks(["前文 `int`", formula, "标题", "="].join(nl))).toEqual([
+        { type: "p", text: "前文 `int`" },
+        { type: "p", text: formula },
+        { type: "heading", level: 1, text: "标题" },
+      ]);
+      expect(splitInline(formula)).toEqual([{ kind: "math", display: true, text: body }]);
+    }
+  });
+
+  test("公式围栏不越过空行、代码或未闭合的边界", () => {
+    const literal = "$$\nx\n=\ny\n$$";
+    expect(parseNoteBlocks("```tex\n" + literal + "\n```")).toEqual([{ type: "code", language: "tex", text: literal }]);
+    expect(splitInline("`\n$$\nx\n$$\n`")).toEqual([{ kind: "code", text: "\n$$\nx\n$$\n" }]);
+    expect(parseNoteBlocks("$$\nx\n\n# 后文\n\n$$")).toEqual([
+      { type: "p", text: "$$\nx" },
+      { type: "heading", level: 1, text: "后文" },
+      { type: "p", text: "$$" },
+    ]);
+  });
+
   test("多行 LaTeX 逐字保留，单行公式只把定界符当语法", () => {
     // 独占一行的 $$ 围栏是一个完整的块级公式，公式体连同换行原样交给 KaTeX。
     for (const [source, body] of [["$$\n\\int_0^1 x^2\\,dx\n$$", "\n\\int_0^1 x^2\\,dx\n"], ["$$\nE=mc^2\n$$", "\nE=mc^2\n"]] as Array<[string, string]>) {

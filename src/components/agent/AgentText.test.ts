@@ -94,6 +94,28 @@ describe("AgentText 块级渲染", () => {
     expect(wrapper.text()).toContain("结束");
   });
 
+  test("多行公式中独占一行的等号不触发 Setext 一级标题", () => {
+    const text = [
+      "也有快捷公式。对于 Java 32 位 `int`，实际右移位数 $n$ 在 1 到 31 时：",
+      "",
+      "$$",
+      String.raw`x\mathbin{\texttt{>>>}}n`,
+      "=",
+      String.raw`(x\mathbin{\texttt{>>}}n)+2^{32-n}`,
+      "$$",
+      "",
+      "例如 `-8 >>> 2`。",
+    ].join("\n");
+    const wrapper = mount(AgentText, { props: { text } });
+    expect(wrapper.findAll(".katex-display")).toHaveLength(1);
+    expect(wrapper.find(".katex-error").exists()).toBe(false);
+    expect(wrapper.get(".katex-display .katex-html").text()).toContain("=");
+    expect(wrapper.text()).not.toContain("$$");
+    expect(wrapper.text()).toContain("也有快捷公式。");
+    expect(wrapper.text()).toContain("例如");
+    expect(wrapper.findAll("code").map((code) => code.text())).toEqual(["int", "-8 >>> 2"]);
+  });
+
   test("只有站内 .md 链接渲染成跳转入口", async () => {
     const wrapper = mount(AgentText, { props: { text: "见 [外链](https://a.com) 与 [笔记](b.md)" } });
     const buttons = wrapper.findAll("button");

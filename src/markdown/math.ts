@@ -1,5 +1,5 @@
 import { tags as t } from "@lezer/highlight";
-import type { Element, InlineContext, MarkdownConfig } from "@lezer/markdown";
+import type { BlockContext, BlockParser, Element, InlineContext, Line, MarkdownConfig } from "@lezer/markdown";
 
 /** 行内公式 `$…$` 的节点名。 */
 export const INLINE_MATH = "InlineMath";
@@ -23,6 +23,61 @@ export function mathSource(node: { name: string; from: number; to: number }, con
   const width = node.name === DISPLAY_MATH ? 2 : 1;
   return content.slice(node.from + width, node.to - width);
 }
+
+/** 与 frontmatter 一样，先只读前瞻再移动 Lezer 游标，避免未闭合的围栏吞掉后续 Markdown。 */
+function closingMathLine(cx: BlockContext, line: Line): number {
+  if (line.next !== 36 || !line.text.startsWith("$$", line.pos) || line.skipSpace(line.pos + 2) !== line.text.length) return -1;
+  const input = (cx as BlockContext & { input?: { length: number; chunk(from: number): string } }).input;
+  if (!input) return -1;
+  let pos = cx.parsedPos + line.text.length + 1;
+  for (let distance = 1; pos < input.length; distance++) {
+    // 编辑器的 chunk 是单行，字符串输入的 chunk 则包含余下全文。
+    const chunk = input.chunk(pos);
+    const newline = chunk.indexOf("\n");
+    const next = newline < 0 ? chunk : chunk.slice(0, newline);
+    const trimmed = next.trim();
+    if (!trimmed) break;
+    if (trimmed === "$$") return distance;
+    pos += next.length + 1;
+  }
+  return -1;
+}
+
+/** 已配对的行内代码和转义由 Lezer 识别，剩下的反引号可能在公式之后才闭合，不能提前截断。 */
+function mayContinueCode(cx: BlockContext, text: string): boolean {
+  if (!text.includes("`")) return false;
+  let pos = 0;
+  for (const token of cx.parser.parseInline(text, 0)) {
+    if (text.slice(pos, token.from).includes("`")) return true;
+    pos = token.to;
+  }
+  return text.slice(pos).includes("`");
+}
+
+/**
+ * 独占一行的 $$ 必须先于 Setext 标题等块语法处理，否则等式中单独一行的 = 会切断段落。
+ * 仍生成 Paragraph(DisplayMath)，让显示侧和编辑器复用原有的公式节点及源码坐标。
+ */
+const mathBlock: BlockParser = {
+  name: "MathBlock",
+  before: "SetextHeading",
+  /** 紧接正文的围栏也能开启新段，列表和引用内的续行仍由容器处理。 */
+  endLeaf(cx, line, leaf) {
+    return cx.depth === 1 && closingMathLine(cx, line) > 0 && !mayContinueCode(cx, leaf.content);
+  },
+  /** 只消耗已确认闭合的行，把公式体内的运算符完整留给 KaTeX。 */
+  parse(cx, line) {
+    const distance = closingMathLine(cx, line);
+    if (distance < 0) return false;
+    const from = cx.lineStart + line.pos;
+    for (let i = 0; i < distance; i++) cx.nextLine();
+    const to = cx.lineStart + line.pos + 2;
+    const math = cx.elt(DISPLAY_MATH, from, to, [cx.elt(MATH_MARK, from, from + 2), cx.elt(MATH_MARK, to - 2, to)]);
+    cx.addElement(cx.elt("Paragraph", from, to, [math]));
+    cx.nextLine();
+    return true;
+  },
+};
 
 /** 行首位置：向前找换行，不越过当前行内片段。 */
 function lineStart(cx: InlineContext, pos: number): number {
@@ -118,5 +173,6 @@ export const mathExtension: MarkdownConfig = {
     { name: INLINE_MATH, style: t.special(t.content) },
     { name: DISPLAY_MATH, style: t.special(t.content) },
   ],
+  parseBlock: [mathBlock],
   parseInline: [{ name: "Math", parse: parseMath }],
 };

@@ -73,6 +73,18 @@ describe("单行公式渲染", () => {
     } finally { view.destroy(); }
   });
 
+  test("独占一行的等号留在公式内，预览和源码共用围栏范围", () => {
+    const body = "\nx\n=\ny\n";
+    const doc = `前文\n$$${body}$$\n后文`;
+    const view = createView(doc, doc.length);
+    try {
+      const from = doc.indexOf("$$");
+      const to = doc.lastIndexOf("$$") + 2;
+      expect(collectMath(view.state)).toEqual([{ from, to, source: body, display: true, block: true }]);
+      expect(view.dom.querySelector(".qc-math .katex-display")).not.toBeNull();
+    } finally { view.destroy(); }
+  });
+
   test("普通美元符号、没有闭合的围栏与反引号里的美元符号都不当成公式", () => {
     for (const doc of ["价格 $5 到 $10", "US$100 和 $200", "$$\nx\n没有闭合", "`$5` 反引号", "$x $ 结尾空格"]) {
       const view = createView(doc, doc.length);
