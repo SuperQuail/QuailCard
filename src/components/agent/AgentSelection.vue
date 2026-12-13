@@ -15,6 +15,9 @@ import {
 import type { AppendWordGroupResult } from "../../domain/types";
 import { synthesizeSpeech } from "../../services/stores/reviewStore";
 import { resolveError } from "../../utils/errorMessage";
+import { speakSelectedText, stopTextSpeech } from "../../services/textSpeech";
+import { speechHighlight } from "../../services/speechHighlight";
+import TextSpeechPlayer from "../TextSpeechPlayer.vue";
 import WordLookupPopover from "../WordLookupPopover.vue";
 
 /**
@@ -30,7 +33,7 @@ const props = defineProps<{
   /** 可收入生词的单词组列表：由壳层透传，组件不直连 store。 */
   wordGroups: Array<{ path: string; title: string }>;
   /** 选区翻译：由壳层用当前配置的模型完成，组件不追加聊天消息。 */
-  translate: (text: string) => Promise<string>;
+  translate?: (text: string) => Promise<string>;
   /** 会话 id：切换会话时清空浮层，避免上一会话的选区残留。 */
   sessionId?: string;
 }>();
@@ -48,6 +51,7 @@ const emit = defineEmits<{
 
 /** 浮条状态：文本、分类与落位在鼠标抬起时一次算定，后续不再读 DOM。 */
 interface SelectionState {
+  range: Range;
   text: string;
   kind: SelectionKind;
   example: string;
@@ -81,7 +85,7 @@ const wordLookup = ref<LookupState | null>(null);
 const translation = ref<TranslationState | null>(null);
 /** 正在正文中拖选：按下即占用，壳层暂停自动跟随，避免流式输出把选区顶出视口。 */
 const dragging = ref(false);
-const speaking = ref(false);
+const speechOwner = Symbol("agent-selection");
 const copied = ref(false);
 const barRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
@@ -127,7 +131,7 @@ const panelStyle = computed(() => {
 const active = computed(() => Boolean(dragging.value || selection.value || wordLookup.value || translation.value));
 watch(active, (value) => emit("active", value));
 
-/** 选区必须落在滚动容器内的 Agent 正文里；用户消息与其他面板不触发浮条。 */
+/** 选区必须落在滚动容器内的 Agent 正文里；工具与其他面板不触发浮条。 */
 function replyElement(node: Node | null): HTMLElement | null {
   if (!node) return null;
   const element = node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement;
@@ -162,12 +166,15 @@ function captureSelection(): void {
   const rect = range.getBoundingClientRect();
   // 几何不可用（隐藏节点、测试环境）时不显示浮条，避免落到视口左上角。
   if (rect.width === 0 && rect.height === 0) return;
-  const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight });
+  const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight }, {
+    halfWidth: Math.min(220, window.innerWidth / 2 - 8), barHeight: window.innerWidth < 456 ? 96 : 40,
+  });
   const text = domSelection.toString().trim();
   selection.value = {
+    range: range.cloneRange(),
     text,
     kind,
-    example: extractExampleSentence(reply.textContent ?? "", text),
+    example: selectionActions(kind).lookup ? extractExampleSentence(reply.textContent ?? "", text) : "",
     x: placement.x,
     y: placement.y,
     below: placement.below,
@@ -252,8 +259,7 @@ function closeAll(): void {
   selection.value = null;
   wordLookup.value = null;
   translation.value = null;
-  window.speechSynthesis?.cancel();
-  speaking.value = false;
+  stopTextSpeech(speechOwner);
 }
 
 /** 收起浮条并清除浏览器选区，释放 active 让自动跟随恢复。 */
@@ -272,36 +278,24 @@ function openLookup(): void {
   selection.value = null;
 }
 
-/** 朗读选中的英文：优先后端合成，失败回退浏览器语音。 */
-async function speakSelection(): Promise<void> {
-  const text = selection.value?.text;
-  if (!text || speaking.value) return;
-  speaking.value = true;
-  try {
-    const dataUrl = await synthesizeSpeech(text);
-    if (dataUrl) {
-      await new Audio(dataUrl).play();
-      speaking.value = false;
-      return;
-    }
-  } catch {
-    // 后端合成失败时回退浏览器 TTS。
-  }
-  if (typeof window.speechSynthesis === "undefined") {
-    speaking.value = false;
-    return;
-  }
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "en-US";
-  utterance.onend = () => { speaking.value = false; };
-  utterance.onerror = () => { speaking.value = false; };
-  window.speechSynthesis.speak(utterance);
+/** 只有点击才发送选区；单词使用词典真人发音，其余正文交给 DeepSeek。 */
+function speakSelection(): void {
+  const current = selection.value;
+  if (!current) return;
+  const word = current.kind === "word" ? normalizeLookupCandidate(current.text) : null;
+  closeSelection();
+  void speakSelectedText(word ?? current.text, {
+    owner: speechOwner,
+    plainText: true,
+    highlight: word ? undefined : speechHighlight(current.range),
+    synthesize: word ? synthesizeSpeech : undefined,
+  });
 }
 
 /** 请求译文：结果只写入当前浮窗，迟到的响应按令牌丢弃。 */
 async function requestTranslation(): Promise<void> {
   const state = translation.value;
-  if (!state) return;
+  if (!state || !props.translate) return;
   const token = ++translateToken;
   state.loading = true;
   state.error = "";
@@ -413,6 +407,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <TextSpeechPlayer :owner="speechOwner" />
   <Teleport to="body">
     <!-- 划词浮条：mousedown 阻止默认行为，避免按钮按下时选区先被清空。 -->
     <div
@@ -430,10 +425,10 @@ onBeforeUnmount(() => {
       <button v-if="actions.collect" type="button" class="ghost-btn" @click="openLookup">
         <BookPlus :size="13" />收词
       </button>
-      <button v-if="actions.speak" type="button" class="ghost-btn" :disabled="speaking" @click="speakSelection">
+      <button v-if="actions.speak" type="button" class="ghost-btn" @click="speakSelection">
         <Volume2 :size="13" />朗读
       </button>
-      <button v-if="actions.translate" type="button" class="ghost-btn" @click="translateSelection">
+      <button v-if="actions.translate && translate" type="button" class="ghost-btn" @click="translateSelection">
         <Languages :size="13" />翻译
       </button>
       <button v-if="actions.explain" type="button" class="ghost-btn" @click="ask('explain')">
@@ -505,3 +500,7 @@ onBeforeUnmount(() => {
     </section>
   </Teleport>
 </template>
+
+<style>
+::highlight(quailcard-speaking) { background: var(--qc-marker); color: var(--qc-ink); }
+</style>

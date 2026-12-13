@@ -1,13 +1,14 @@
 /** 单次送给 DeepSeek TTS 的目标片段上限（低于后端 1,200 字符硬上限，留出安全余量）。 */
 export const MAX_SPEECH_CHUNK_CHARS = 900;
 
-/** 一次划选朗读允许的总字符上限，避免误选整篇长文导致过多计费请求。 */
+/** 每次确认允许朗读的字符上限，避免误选整篇长文导致过多计费请求。 */
 export const MAX_SPEECH_TOTAL_CHARS = 6_000;
 
-/** 分段后的朗读载荷：包含按句切分的文本列表与是否触发总长截断。 */
+/** 分段后的朗读载荷：包含按句切分的文本列表与尚未授权合成的余文。 */
 export interface SpeechChunksResult {
   chunks: string[];
   truncated: boolean;
+  remainder: string;
 }
 
 /**
@@ -52,93 +53,48 @@ export function prepareSpeechText(raw: string): string {
     .trim();
 }
 
-/** 按句末标点切分单个段落，保留句尾标点以保证朗读语调自然。 */
-function splitParagraphSentences(paragraph: string): string[] {
-  const parts: string[] = [];
-  let buffer = "";
-  for (const char of paragraph) {
-    buffer += char;
-    if ("。！？；.!?;".includes(char)) {
-      const trimmed = buffer.trim();
-      if (trimmed) parts.push(trimmed);
-      buffer = "";
-    }
-  }
-  const rest = buffer.trim();
-  if (rest) parts.push(rest);
-  return parts;
-}
-
-/** 对超出单段上限的超长无标点句子按空白或固定字符硬切，保证不触发后端校验失败。 */
-function sliceLongUnit(unit: string, maxChars: number): string[] {
-  const chars = Array.from(unit);
-  if (chars.length <= maxChars) return [unit];
-  const slices: string[] = [];
-  let start = 0;
-  while (start < chars.length) {
-    let end = Math.min(start + maxChars, chars.length);
-    if (end < chars.length) {
-      let space = end;
-      while (space > start + Math.floor(maxChars * 0.6) && chars[space - 1] !== " ") {
-        space--;
-      }
-      if (chars[space - 1] === " ") {
-        end = space;
-      }
-    }
-    const piece = chars.slice(start, end).join("").trim();
-    if (piece) slices.push(piece);
-    start = end;
-  }
-  return slices;
-}
-
-/**
- * 将清洗后的文本按段落与句边界切分为可连续合成的朗读片段。
- *
- * 契约：每个返回片段字符数严格 <= maxChars，总字符数超过 MAX_SPEECH_TOTAL_CHARS 时截断并标注 truncated。
- */
+/** 仅清洗一次笔记；聊天正文与续读余文已经是纯文本。 */
 export function splitSpeechChunks(
   raw: string,
   maxChars = MAX_SPEECH_CHUNK_CHARS,
   maxTotal = MAX_SPEECH_TOTAL_CHARS,
+  plainText = false,
 ): SpeechChunksResult {
-  const cleaned = prepareSpeechText(raw);
-  if (!cleaned) return { chunks: [], truncated: false };
-
-  const allChars = Array.from(cleaned);
-  let truncated = false;
-  let working = cleaned;
-  if (allChars.length > maxTotal) {
-    working = allChars.slice(0, maxTotal).join("").trim();
-    truncated = true;
+  const text = plainText ? raw.trim() : prepareSpeechText(raw);
+  const limit = Math.min(MAX_SPEECH_CHUNK_CHARS, Math.max(1, Math.floor(maxChars) || 1));
+  const budget = Math.min(MAX_SPEECH_TOTAL_CHARS, Math.max(1, Math.floor(maxTotal) || 1));
+  // 按 Unicode 码点切分，按 UTF-16 偏移保存尾部，不为整篇长文创建字符数组。
+  const chars: string[] = [];
+  let offset = 0;
+  for (const char of text) {
+    chars.push(char);
+    offset += char.length;
+    if (chars.length === budget) break;
   }
-
-  const units: string[] = [];
-  for (const paragraph of working.split("\n")) {
-    const trimmed = paragraph.trim();
-    if (!trimmed) continue;
-    for (const sentence of splitParagraphSentences(trimmed)) {
-      units.push(...sliceLongUnit(sentence, maxChars));
-    }
-  }
-
+  const remainder = text.slice(offset).trimStart();
   const chunks: string[] = [];
-  let current = "";
-  for (const unit of units) {
-    if (!current) {
-      current = unit;
-      continue;
+  let start = 0;
+  while (start < chars.length) {
+    const bound = Math.min(chars.length, start + limit);
+    let end = bound;
+    let sentence = 0;
+    let space = 0;
+    for (let i = start; i < bound; i++) {
+      const char = chars[i];
+      if (char === "\n" || char === "\r") {
+        end = i + 1;
+        break;
+      }
+      if (/[。！？；!?;]/.test(char) || (char === "." && !/\d/.test(chars[i + 1] ?? ""))) sentence = i + 1;
+      if (/\s/.test(char)) space = i + 1;
+      // 同段短句合并合成，超长时优先在句末、其次在词间切开。
+      if (i + 1 === bound && bound < chars.length && !/\s/.test(chars[bound])) {
+        end = sentence || space || bound;
+      }
     }
-    const separator = /[。！？；]$/.test(current) ? "" : " ";
-    const candidate = `${current}${separator}${unit}`;
-    if (Array.from(candidate).length <= maxChars) {
-      current = candidate;
-    } else {
-      chunks.push(current);
-      current = unit;
-    }
+    const chunk = chars.slice(start, end).join("").trim();
+    if (chunk) chunks.push(chunk);
+    start = end;
   }
-  if (current) chunks.push(current);
-  return { chunks, truncated };
+  return { chunks, truncated: Boolean(remainder), remainder };
 }

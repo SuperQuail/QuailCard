@@ -67,22 +67,23 @@ export interface PanelPlacement {
   top: number;
 }
 
-/** 各类选区对应的操作表；与计划文档第 3.1 节的表格一一对应。 */
+/** 正文操作不受语言和长度限制，只有词典功能依赖英文候选。 */
+const prose = { lookup: false, speak: true, collect: false, translate: true, explain: true, followUp: true, copy: true };
 const ACTIONS: Record<SelectionKind, SelectionActions> = {
   word: { lookup: true, speak: true, collect: true, translate: false, explain: true, followUp: false, copy: false },
-  phrase: { lookup: true, speak: true, collect: false, translate: true, explain: true, followUp: false, copy: false },
-  sentence: { lookup: false, speak: true, collect: false, translate: true, explain: true, followUp: false, copy: false },
-  paragraph: { lookup: false, speak: false, collect: false, translate: true, explain: true, followUp: false, copy: true },
-  chinese: { lookup: false, speak: false, collect: false, translate: false, explain: true, followUp: true, copy: true },
+  phrase: { ...prose, lookup: true },
+  sentence: prose,
+  paragraph: prose,
+  chinese: prose,
 };
 
-/** 中日韩表意文字与全角标点：命中即视为中文知识点，不走英文查词与朗读。 */
+/** 中日韩表意文字与全角标点：命中即视为中文知识点，不走英文查词。 */
 const CJK_PATTERN = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
 /** 句末终止符：例句提取时向前后扩展到最近的边界。 */
 const TERMINATORS = ".!?\n";
 
-/** 单行文本超过该长度即按段落处理，避免把长句送去朗读或查词。 */
+/** 单行文本超过该长度即按段落处理，避免把长句送去查词。 */
 const SENTENCE_MAX_LENGTH = 280;
 
 /**
@@ -92,17 +93,14 @@ const SENTENCE_MAX_LENGTH = 280;
 export function classifySelection(raw: string): SelectionKind | null {
   const text = raw.trim();
   if (!text) return null;
-  if (CJK_PATTERN.test(text)) {
-    // 多段或超长的中文按段落处理：这类选区更需要整段翻译而不是追问。
-    return text.includes("\n") || text.length > SENTENCE_MAX_LENGTH ? "paragraph" : "chinese";
-  }
+  if (/[\r\n]/.test(text) || text.length > SENTENCE_MAX_LENGTH) return "paragraph";
+  if (CJK_PATTERN.test(text)) return "chinese";
   const candidate = normalizeLookupCandidate(text);
   if (candidate) {
     // 以句末标点收尾的多词选区按句子处理：它更像一句话而不是可查的短语。
     if (candidate.includes(" ") && /[.!?]$/.test(text)) return "sentence";
     return candidate.includes(" ") ? "phrase" : "word";
   }
-  if (text.includes("\n") || text.length > SENTENCE_MAX_LENGTH) return "paragraph";
   return "sentence";
 }
 

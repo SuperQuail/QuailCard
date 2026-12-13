@@ -25,9 +25,12 @@ describe("划词选区分类", () => {
   test("操作集合与计划表格一致", () => {
     expect(selectionActions("word")).toMatchObject({ lookup: true, speak: true, collect: true, translate: false });
     expect(selectionActions("phrase")).toMatchObject({ lookup: true, translate: true, collect: false });
-    expect(selectionActions("sentence")).toMatchObject({ lookup: false, speak: true, translate: true });
-    expect(selectionActions("paragraph")).toMatchObject({ translate: true, copy: true, speak: false });
-    expect(selectionActions("chinese")).toMatchObject({ explain: true, followUp: true, copy: true, translate: false });
+    expect(classifySelection("take\noff")).toBe("paragraph");
+    for (const text of ["中文", "中文 and English", "A long sentence. ".repeat(40), "one\ntwo", "Hello world!"]) {
+      expect(selectionActions(classifySelection(text)!)).toMatchObject({
+        lookup: false, speak: true, translate: true, explain: true, followUp: true, copy: true,
+      });
+    }
   });
 });
 

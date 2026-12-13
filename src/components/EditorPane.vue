@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { BookOpen, LoaderCircle, Pause, Play, Sparkles, Square, Volume2, X } from "@lucide/vue";
+import { BookOpen, Sparkles, Volume2, X } from "@lucide/vue";
+import TextSpeechPlayer from "./TextSpeechPlayer.vue";
 import NoteToolbar from "./NoteToolbar.vue";
 import NoteTabs from "./NoteTabs.vue";
 import ImageContextMenu from "./ImageContextMenu.vue";
@@ -147,7 +148,7 @@ const interactions = useEditorInteractions({
   },
 });
 const {
-  contextMenu, lightboxImage, speechState,
+  contextMenu, lightboxImage, speechOwner,
 } = interactions;
 const tabCache = useEditorTabCache();
 let syncingDocument = false;
@@ -518,35 +519,7 @@ onBeforeUnmount(() => {
     <!-- 宽表格、长代码行与图片会让编辑器横向溢出，横向同样用浮层表达，不留原生条。 -->
     <VirtualScrollbar :target="editorScroll" orientation="horizontal" />
 
-    <!-- DeepSeek 选中文本朗读控制胶囊：仅在合成或朗读期间显示，不打扰日常阅读。 -->
-    <div v-if="speechState.status !== 'idle'" class="speech-pill" aria-live="polite">
-      <LoaderCircle v-if="speechState.status === 'loading'" :size="13" class="animate-spin text-accent-strong" />
-      <Volume2 v-else :size="13" class="text-accent-strong" />
-      <span class="text-[11px] text-ink-2">
-        {{ speechState.status === 'loading' ? '正在合成语音…' : speechState.status === 'paused' ? '朗读已暂停' : 'DeepSeek 朗读中' }}
-        <template v-if="speechState.totalChunks > 1">（{{ speechState.currentIndex }}/{{ speechState.totalChunks }}）</template>
-      </span>
-      <button
-        v-if="speechState.status === 'playing' || speechState.status === 'paused'"
-        type="button"
-        class="icon-btn !h-6 !w-6"
-        :title="speechState.status === 'playing' ? '暂停朗读' : '继续朗读'"
-        :aria-label="speechState.status === 'playing' ? '暂停朗读' : '继续朗读'"
-        @click="interactions.toggleSpeechPause()"
-      >
-        <Pause v-if="speechState.status === 'playing'" :size="12" />
-        <Play v-else :size="12" />
-      </button>
-      <button
-        type="button"
-        class="icon-btn !h-6 !w-6"
-        title="停止朗读"
-        aria-label="停止朗读"
-        @click="interactions.stopSpeech()"
-      >
-        <Square :size="11" />
-      </button>
-    </div>
+    <TextSpeechPlayer :owner="speechOwner" />
     </div>
 
     <!-- 划词浮条：支持拆卡、DeepSeek 朗读与英文划词查词 -->

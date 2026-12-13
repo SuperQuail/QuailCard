@@ -233,9 +233,24 @@ test("选中正文右键菜单触发 DeepSeek 朗读", async () => {
   const speakBtn = Array.from(menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
     .find((button) => button.textContent?.includes("朗读选中文本"));
   expect(speakBtn).toBeTruthy();
+  // 保留实际播放器和右键接线，只替换音频与合成端口。
+  const speech = await vi.importActual<typeof import("../services/textSpeech")>("../services/textSpeech");
+  let resolve!: (src: string) => void;
+  const pending = new Promise<string>((done) => { resolve = done; });
+  const createAudio = vi.fn();
+  vi.mocked(speakSelectedText).mockImplementationOnce((text, options) =>
+    speech.speakSelectedText(text, { ...options, synthesize: () => pending, createAudio }));
   speakBtn!.click();
   await flushPromises();
   expect(speakSelectedText).toHaveBeenCalledWith("测试正文", expect.any(Object));
   expect(document.body.querySelector('[role="menu"][aria-label="编辑器操作"]')).toBeNull();
+  const task = vi.mocked(speakSelectedText).mock.results.slice(-1)[0].value;
+  expect(document.body.querySelector('[aria-label="当前段原文"]')?.textContent).toBe("测试正文");
+  await wrapper.setProps({ notePath: "课程/另一篇.md" });
+  await task;
+  resolve("late");
+  await flushPromises();
+  expect(createAudio).not.toHaveBeenCalled();
+  expect(document.body.querySelector('[aria-label="朗读播放器"]')).toBeNull();
 });
 

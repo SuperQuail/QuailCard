@@ -1,211 +1,236 @@
-import { readonly, ref } from "vue";
+import { readonly, shallowRef } from "vue";
 import { synthesizeTextSpeech } from "../api/backend";
-import { splitSpeechChunks } from "../domain/speechText";
-import { resolveError } from "../utils/errorMessage";
+import { splitSpeechChunks, type SpeechChunksResult } from "../domain/speechText";
+import { resolveError, resolveErrorCode } from "../utils/errorMessage";
 
-/** 选中文本朗读播放状态。 */
-export type TextSpeechStatus = "idle" | "loading" | "playing" | "paused";
+export type TextSpeechStatus = "idle" | "loading" | "playing" | "paused" | "error" | "waiting";
 
-/** 供编辑器状态胶囊与右键菜单展示的只读朗读快照。 */
+/** 对外只暴露当前段，余文在用户确认前仅由本地会话保管。 */
 export interface TextSpeechSnapshot {
+  owner?: symbol;
   status: TextSpeechStatus;
   currentIndex: number;
   totalChunks: number;
+  currentText: string;
+  hasMore: boolean;
+  rate: number;
+  progress: number;
+  error: string;
 }
 
-/** 可注入的音频工厂与合成函数，便于单测脱离真实音频与网络运行。 */
 export interface TextSpeechOptions {
+  owner?: symbol;
+  plainText?: boolean;
+  highlight?: import("./speechHighlight").SpeechHighlight;
   synthesize?: (text: string) => Promise<string>;
   createAudio?: (src: string) => AudioLike;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
 
-/** 最小音频接口，测试可用轻量桩替代 HTMLAudioElement。 */
+/** 原生 Audio 与离线测试桩共用的播放接口。 */
 export interface AudioLike {
   play(): Promise<void> | void;
   pause(): void;
   currentTime: number;
+  readonly duration?: number;
+  playbackRate?: number;
+  ontimeupdate?: (() => void) | null;
   onended: (() => void) | null;
   onerror: (() => void) | null;
 }
 
-const state = ref<TextSpeechSnapshot>({
-  status: "idle",
-  currentIndex: 0,
-  totalChunks: 0,
-});
+type Synthesis = { src: string } | { error: unknown };
+interface Session {
+  batch: SpeechChunksResult;
+  options: TextSpeechOptions;
+  prefetch?: { index: number; result: Promise<Synthesis> };
+  finish: () => void;
+}
 
-/** 外部音频停止器（如复习读题）登记集合，确保全局同一时刻只有一路朗读。 */
-const externalStoppers = new Set<() => void>();
-
-let sessionGeneration = 0;
-let activeAudio: AudioLike | null = null;
-
-/** 只读朗读状态供组件响应式订阅。 */
+const idle: TextSpeechSnapshot = {
+  status: "idle", currentIndex: 0, totalChunks: 0, currentText: "", hasMore: false,
+  rate: 1, progress: 0, error: "",
+};
+const state = shallowRef(idle);
 export const textSpeechState = readonly(state);
+const externalStoppers = new Set<() => void>();
+let session: Session | undefined;
+let audio: AudioLike | HTMLAudioElement | undefined;
+let segmentId = 0;
+let playId = 0;
 
-/** 登记外部音频停止回调；返回取消登记函数。 */
+/** 登记复习等其他音频通道，返回注销函数。 */
 export function registerExternalSpeechStop(stopper: () => void): () => void {
   externalStoppers.add(stopper);
-  return () => {
-    externalStoppers.delete(stopper);
-  };
+  return () => { externalStoppers.delete(stopper); };
 }
 
-/** 通知除当前通道外的其他音频源停止，避免叠音。 */
+/** 开始新朗读时先让其他通道释放音频。 */
 export function stopExternalSpeech(except?: () => void): void {
-  for (const stopper of externalStoppers) {
-    if (stopper !== except) stopper();
+  for (const stopper of externalStoppers) if (stopper !== except) stopper();
+}
+
+/** 先使迟到事件失效，再解绑定并暂停，避免 pause 引起的 play 拒绝污染新段。 */
+function releaseSegment(): void {
+  segmentId++;
+  playId++;
+  session?.options.highlight?.clear();
+  const previous = audio;
+  audio = undefined;
+  if (!previous) return;
+  previous.onended = previous.onerror = previous.ontimeupdate = null;
+  previous.pause();
+}
+
+/** 页面销毁只释放自己的任务；无 owner 的全局停止也供复习通道调用。 */
+export function stopTextSpeech(owner?: symbol): void {
+  if (owner && owner !== state.value.owner) return;
+  releaseSegment();
+  session?.finish();
+  session = undefined;
+  state.value = idle;
+}
+
+/** 将预取失败转换成普通结果，到达该段才展示错误，取消后也不会有未处理拒绝。 */
+async function synthesize(current: Session, index: number): Promise<Synthesis> {
+  try {
+    const request = current.options.synthesize ?? synthesizeTextSpeech;
+    const src = await request(current.batch.chunks[index]);
+    return src ? { src } : { error: null };
+  } catch (error) {
+    return { error };
   }
 }
 
-/** 停止当前正在合成或播放的选中文本朗读，并重置状态。 */
-export function stopTextSpeech(): void {
-  sessionGeneration++;
-  if (activeAudio) {
-    activeAudio.onended = null;
-    activeAudio.onerror = null;
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-    activeAudio = null;
-  }
-  state.value = { status: "idle", currentIndex: 0, totalChunks: 0 };
+/** 失败保留段号与后续文本，浏览器原始错误不直接展示。 */
+function fail(id: number, error?: unknown): void {
+  if (id !== segmentId || !session) return;
+  releaseSegment();
+  const message = (resolveErrorCode(error) && resolveError(error)) || "朗读失败，请重试本段";
+  state.value = { ...state.value, status: "error", error: message };
+  session.finish();
+  session.options.onError?.(message);
 }
 
-/** 暂停正在播放的音频；加载中不支持暂停。 */
-export function pauseTextSpeech(): void {
-  if (state.value.status !== "playing" || !activeAudio) return;
-  activeAudio.pause();
-  state.value = { ...state.value, status: "paused" };
-}
-
-/** 继续播放已暂停的音频。 */
-export async function resumeTextSpeech(): Promise<void> {
-  if (state.value.status !== "paused" || !activeAudio) return;
-  const generation = sessionGeneration;
+/** play 可能在暂停、恢复甚至切段后才结算；同一音频只接受最后一次播放意图。 */
+function play(element: AudioLike | HTMLAudioElement): void {
+  const id = segmentId;
+  const attempt = ++playId;
   state.value = { ...state.value, status: "playing" };
   try {
-    await activeAudio.play();
+    Promise.resolve(element.play()).then(() => {
+      if (audio !== element || state.value.status === "paused") element.pause();
+    }, () => {
+      if (attempt === playId) fail(id);
+    });
   } catch {
-    if (generation === sessionGeneration) {
-      stopTextSpeech();
-    }
+    fail(id);
   }
 }
 
-/** 播放单段音频并等待播放自然结束或被中断。 */
-function playSegment(
-  dataUrl: string,
-  generation: number,
-  createAudio: (src: string) => AudioLike,
-): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (generation !== sessionGeneration) {
-      resolve(false);
-      return;
-    }
-    const audio = createAudio(dataUrl);
-    activeAudio = audio;
-    let settled = false;
-    /** 保证每段音频只结算一次，避免暂停或清理时重复回调。 */
-    const finish = (completed: boolean, err?: Error): void => {
-      if (settled) return;
-      settled = true;
-      audio.onended = null;
-      audio.onerror = null;
-      if (activeAudio === audio) {
-        activeAudio = null;
+/** 暂停时保留当前时间和预取结果。 */
+export function pauseTextSpeech(): void {
+  if (!audio || state.value.status !== "playing") return;
+  playId++;
+  state.value = { ...state.value, status: "paused" };
+  audio.pause();
+}
+
+/** 使用原音频继续，不重新合成。 */
+export function resumeTextSpeech(): void {
+  if (audio && state.value.status === "paused") play(audio);
+}
+
+/** 倍速立即用于当前段，并随会话传给后续段。 */
+export function setTextSpeechRate(rate: number): void {
+  if (!session || !Number.isFinite(rate) || rate < 0.5 || rate > 2) return;
+  if (audio) audio.playbackRate = rate;
+  state.value = { ...state.value, rate };
+}
+
+/** 每段只预取本批下一段；批末主动结算调用方，等待显式续读。 */
+function advance(current: Session, index: number, id: number): void {
+  if (id !== segmentId) return;
+  if (index + 1 < current.batch.chunks.length) {
+    startSegment(current, index + 1);
+  } else if (current.batch.remainder) {
+    releaseSegment();
+    state.value = { ...state.value, status: "waiting", progress: 1 };
+    current.finish();
+  } else {
+    stopTextSpeech();
+  }
+}
+
+/** 每次跳转都分配独立标识，即使回到同一段也不能接受旧请求的音频。 */
+function startSegment(current: Session, index: number): void {
+  const { chunks, remainder } = current.batch;
+  if (!chunks[index]) return;
+  releaseSegment();
+  const id = segmentId;
+  state.value = {
+    owner: current.options.owner, status: "loading", currentIndex: index + 1, totalChunks: chunks.length,
+    currentText: chunks[index], hasMore: Boolean(remainder), rate: state.value.rate,
+    progress: index / chunks.length, error: "",
+  };
+  const pending = current.prefetch?.index === index ? current.prefetch.result : synthesize(current, index);
+  if (current.prefetch?.index !== index + 1) current.prefetch = undefined;
+  void pending.then((result) => {
+    if (id !== segmentId) return;
+    if ("error" in result) return fail(id, result.error);
+    try {
+      const element = current.options.createAudio?.(result.src) ?? new Audio(result.src);
+      audio = element;
+      element.playbackRate = state.value.rate;
+      element.onended = () => advance(current, index, id);
+      element.onerror = () => fail(id);
+      element.ontimeupdate = () => {
+        const duration = element.duration;
+        if (id !== segmentId || !duration || !Number.isFinite(duration)) return;
+        const fraction = Math.min(1, Math.max(0, element.currentTime / duration));
+        state.value = { ...state.value, progress: (index + fraction) / chunks.length };
+      };
+      current.options.highlight?.show(chunks, index);
+      play(audio);
+      if (id === segmentId && index + 1 < chunks.length && !current.prefetch) {
+        current.prefetch = { index: index + 1, result: synthesize(current, index + 1) };
       }
-      if (err) reject(err);
-      else resolve(completed);
-    };
-    audio.onended = () => finish(true);
-    audio.onerror = () => finish(false, new Error("音频播放失败"));
-    Promise.resolve(audio.play()).catch((error) => {
-      finish(false, error instanceof Error ? error : new Error(String(error)));
-    });
+    } catch {
+      fail(id);
+    }
   });
 }
 
-/** 包装浏览器原生 Audio 为最小 AudioLike，避免严格 DOM 事件处理器签名冲突。 */
-function createBrowserAudio(src: string): AudioLike {
-  const element = new Audio(src);
-  return {
-    play: () => element.play(),
-    pause: () => element.pause(),
-    get currentTime() { return element.currentTime; },
-    set currentTime(value: number) { element.currentTime = value; },
-    get onended() { return element.onended as (() => void) | null; },
-    set onended(handler: (() => void) | null) { element.onended = handler ? () => handler() : null; },
-    get onerror() { return element.onerror as (() => void) | null; },
-    set onerror(handler: (() => void) | null) { element.onerror = handler ? () => handler() : null; },
-  };
+/** 在已确认的批次内切段，边界处不触发请求。 */
+export function moveTextSpeech(delta: -1 | 1): void {
+  if (session) startSegment(session, state.value.currentIndex - 1 + delta);
 }
 
-/**
- * 调用 DeepSeek TTS 连续朗读选中文本：自动分段、播放当前段时预取下一段，减少停顿。
- *
- * 契约：新一次朗读会立即打断正在进行的朗读与其他页面 TTS；失败时仅通过 onError 回报安全文案。
- */
-export async function speakSelectedText(rawText: string, options: TextSpeechOptions = {}): Promise<void> {
-  const { chunks, truncated } = splitSpeechChunks(rawText);
-  if (chunks.length === 0) {
-    options.onNotice?.("所选内容没有可朗读的文字");
-    return;
-  }
+/** 失败结果不会缓存，重试只合成当前段。 */
+export function retryTextSpeech(): void {
+  if (session && state.value.status === "error") startSegment(session, state.value.currentIndex - 1);
+}
 
+/** 余文已经清洗过，不再把批次边界误判为 Markdown 文档开头。 */
+export function continueTextSpeech(): void {
+  if (!session || state.value.status !== "waiting") return;
+  session.batch = splitSpeechChunks(session.batch.remainder, undefined, undefined, true);
+  startSegment(session, 0);
+}
+
+/** 返回值只等待本次连续播放；停止、替换、出错和等待确认都会立即结算，独立于后端响应。 */
+export function speakSelectedText(rawText: string, options: TextSpeechOptions = {}): Promise<void> {
   stopTextSpeech();
+  const batch = splitSpeechChunks(rawText, undefined, undefined, options.plainText);
+  if (!batch.chunks.length) {
+    options.onNotice?.("所选内容没有可朗读的文字");
+    return Promise.resolve();
+  }
   stopExternalSpeech();
-  const generation = sessionGeneration;
-  const synthesize = options.synthesize ?? synthesizeTextSpeech;
-  const createAudio = options.createAudio ?? createBrowserAudio;
-
-  if (truncated) {
-    options.onNotice?.("选中文本较长，已截取前 6,000 字朗读");
-  }
-
-  // 缓存每段合成 Promise，播放当前段时顺带预取下一段。
-  const pending = new Map<number, Promise<string>>();
-  /** 按索引触发或复用对应片段的 DeepSeek TTS 合成任务。 */
-  const fetchChunk = (index: number): Promise<string> => {
-    const existing = pending.get(index);
-    if (existing) return existing;
-    const promise = synthesize(chunks[index]!);
-    // 防止预取在被用户提前取消后产生未捕获拒绝警告。
-    promise.catch(() => {});
-    pending.set(index, promise);
-    return promise;
-  };
-
-  try {
-    for (let index = 0; index < chunks.length; index++) {
-      if (generation !== sessionGeneration) return;
-      state.value = {
-        status: "loading",
-        currentIndex: index + 1,
-        totalChunks: chunks.length,
-      };
-      const dataUrl = await fetchChunk(index);
-      if (generation !== sessionGeneration) return;
-      if (index + 1 < chunks.length) {
-        void fetchChunk(index + 1);
-      }
-      state.value = {
-        status: "playing",
-        currentIndex: index + 1,
-        totalChunks: chunks.length,
-      };
-      const completed = await playSegment(dataUrl, generation, createAudio);
-      if (!completed || generation !== sessionGeneration) return;
-    }
-    if (generation === sessionGeneration) {
-      stopTextSpeech();
-    }
-  } catch (error) {
-    if (generation === sessionGeneration) {
-      stopTextSpeech();
-      options.onError?.(resolveError(error));
-    }
-  }
+  if (batch.truncated) options.onNotice?.("本批最多朗读 6,000 字，播完可继续余文");
+  return new Promise<void>((finish) => {
+    session = { batch, options, finish };
+    startSegment(session, 0);
+  });
 }

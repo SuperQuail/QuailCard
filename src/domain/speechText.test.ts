@@ -37,6 +37,20 @@ describe("speechText", () => {
 
     const capped = splitSpeechChunks("长句测试。".repeat(20), 20, 30);
     expect(capped.truncated).toBe(true);
-    expect(capped.chunks.join("").length).toBeLessThanOrEqual(32);
+    expect(capped.chunks.join("").length).toBe(30);
+    expect(capped.remainder).toBe("长句测试。".repeat(14));
+  });
+
+  it("按码点分三批读完，不拆代理对、不吞掉批次边界的正文", () => {
+    const text = "中😀".repeat(3000) + "---\n保留\n---\n" + "文".repeat(6000);
+    const first = splitSpeechChunks(text, 900, 6000, true);
+    const second = splitSpeechChunks(first.remainder, 900, 6000, true);
+    const last = splitSpeechChunks(second.remainder, 900, 6000, true);
+    expect(Array.from(first.chunks.join(""))).toHaveLength(6000);
+    expect(second.chunks.slice(0, 3)).toEqual(["---", "保留", "---"]);
+    expect(last.remainder).toBe("");
+    const chunks = [...first.chunks, ...second.chunks, ...last.chunks];
+    expect(chunks.every((chunk) => Array.from(chunk).length <= 900)).toBe(true);
+    expect(chunks.join("")).toBe(text.replace(/\n/g, ""));
   });
 });

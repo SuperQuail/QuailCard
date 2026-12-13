@@ -12,8 +12,6 @@ import { clampImageMenuPosition } from "../domain/imageMenu";
 import { applyMarkdownFormat, insertMarkdownBlock } from "../editor/markdownCommands";
 import { formatImageInsertion } from "../editor/imageTransfer";
 import {
-  pauseTextSpeech,
-  resumeTextSpeech,
   speakSelectedText,
   stopTextSpeech,
   textSpeechState,
@@ -40,6 +38,7 @@ export interface EditorInteractionsOptions {
  * 原因：避免 EditorPane.vue 同时承担视图装配与各种剪贴板/音频/对话框用例导致单文件膨胀。
  */
 export function useEditorInteractions(options: EditorInteractionsOptions) {
+  const speechOwner = Symbol("editor-selection");
   const contextMenu = ref<EditorContextMenuRequest | null>(null);
   const lightboxImage = ref<ImageLightboxItem | null>(null);
   let menuSelectedText = "";
@@ -83,7 +82,7 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
       lookupWord,
       readOnly: options.isReadOnly(),
       reading: options.isReading(),
-      speaking: textSpeechState.value.status !== "idle",
+      speaking: textSpeechState.value.owner === speechOwner,
     };
   }
 
@@ -101,6 +100,7 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
       return;
     }
     void speakSelectedText(payload, {
+      owner: speechOwner,
       onNotice: options.onToast,
       onError: options.onToast,
     });
@@ -109,16 +109,7 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
   /** 停止当前 DeepSeek 朗读。 */
   function stopSpeech(): void {
     closeContextMenu();
-    stopTextSpeech();
-  }
-
-  /** 暂停或继续当前 DeepSeek 朗读。 */
-  function toggleSpeechPause(): void {
-    if (textSpeechState.value.status === "playing") {
-      pauseTextSpeech();
-    } else if (textSpeechState.value.status === "paused") {
-      void resumeTextSpeech();
-    }
+    stopTextSpeech(speechOwner);
   }
 
   /** 复制选中文本到系统剪贴板。 */
@@ -248,12 +239,11 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
   return {
     contextMenu,
     lightboxImage,
-    speechState: textSpeechState,
+    speechOwner,
     openContextMenu,
     closeContextMenu,
     speakText,
     stopSpeech,
-    toggleSpeechPause,
     copySelection,
     cutSelection,
     pasteClipboard,

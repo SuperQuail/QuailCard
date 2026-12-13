@@ -2,7 +2,12 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defineComponent } from "vue";
 import AgentSelection from "./AgentSelection.vue";
+import { synthesizeTextSpeech } from "../../api/backend";
+import { synthesizeSpeech } from "../../services/stores/reviewStore";
+import { textSpeechState } from "../../services/textSpeech";
 import type { AppendWordGroupResult } from "../../domain/types";
+
+vi.mock("../../api/backend", () => ({ synthesizeTextSpeech: vi.fn() }));
 
 vi.mock("../../services/stores/reviewStore", () => ({
   synthesizeSpeech: vi.fn().mockResolvedValue(""),
@@ -84,9 +89,81 @@ afterEach(() => {
   document.body.innerHTML = "";
   window.getSelection()?.removeAllRanges();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 describe("Agent 划词浮条", () => {
+  test.each(["中文句子。", "take off", "中文 English。\n第二段", "Long English sentence. ".repeat(20).trim()])(
+    "点击才合成选区，切换会话丢弃迟到音频 %s", async (text) => {
+      let resolve!: (value: string) => void;
+      const pending = new Promise<string>((done) => { resolve = done; });
+      vi.mocked(synthesizeTextSpeech).mockReturnValueOnce(pending);
+      const Audio = vi.fn();
+      vi.stubGlobal("Audio", Audio);
+      const wrapper = mountSelection();
+      reply.textContent = text;
+      select(text);
+      await flushPromises();
+      expect(barLabels()).toEqual(expect.arrayContaining(["翻译", "解释", "追问", "复制", "朗读"]));
+      expect(synthesizeTextSpeech).not.toHaveBeenCalled();
+      click("朗读");
+      await flushPromises();
+      expect(synthesizeTextSpeech).toHaveBeenCalledWith(text.split("\n")[0]);
+      expect(synthesizeSpeech).not.toHaveBeenCalled();
+      expect(document.body.querySelector('[aria-label="朗读播放器"]')).not.toBeNull();
+      await wrapper.setProps({ sessionId: "s2" });
+      resolve("late");
+      await flushPromises();
+      expect(Audio).not.toHaveBeenCalled();
+      expect(document.body.querySelector('[aria-label="朗读播放器"]')).toBeNull();
+      wrapper.unmount();
+    },
+  );
+
+  test("连续同文段落高亮匹配原文位置，切段和会话切换后不残留", async () => {
+    const highlights = new Map<string, { range: Range }>();
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal("Highlight", class { constructor(public range: Range) {} });
+    vi.stubGlobal("Audio", class { play = vi.fn(); pause = vi.fn(); });
+    vi.mocked(synthesizeTextSpeech).mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+    const wrapper = mountSelection();
+    reply.textContent = "前缀相同\n相同后缀";
+    select("相同\n相同");
+    await flushPromises();
+    click("朗读");
+    await flushPromises();
+    expect(highlights.get("quailcard-speaking")?.range.startOffset).toBe(2);
+    document.querySelector<HTMLButtonElement>('[aria-label="下一段"]')!.click();
+    await flushPromises();
+    expect(highlights.get("quailcard-speaking")?.range.startOffset).toBe(5);
+    expect(reply.textContent).toBe("前缀相同\n相同后缀");
+    await wrapper.setProps({ sessionId: "s2" });
+    expect(highlights.size).toBe(0);
+    wrapper.unmount();
+  });
+
+  test("单词保留词典真人发音，卸载后不再播放", async () => {
+    const pause = vi.fn();
+    const play = vi.fn();
+    vi.stubGlobal("Audio", class {
+      play = play;
+      pause = pause;
+    });
+    vi.mocked(synthesizeSpeech).mockResolvedValueOnce("word-audio");
+    const wrapper = mountSelection();
+    select("ephemeral.");
+    await flushPromises();
+    click("朗读");
+    await flushPromises();
+    expect(synthesizeSpeech).toHaveBeenCalledWith("ephemeral");
+    expect(synthesizeTextSpeech).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledOnce();
+    wrapper.unmount();
+    expect(pause).toHaveBeenCalledOnce();
+    expect(textSpeechState.value.status).toBe("idle");
+  });
+
   test("英文单词提供查词、朗读、收词与解释，并上报查词与收词结果", async () => {
     const wrapper = mountSelection();
     select("ephemeral");
