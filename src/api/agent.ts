@@ -1,11 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
-import type { AgentChange, AgentChildInfo, AgentInput, AgentMemory, AgentObservation, AgentPendingWrite, AgentRun, AgentSession } from "../domain/agent";
+import type { AgentChange, AgentChildInfo, AgentInput, AgentMemory, AgentObservation, AgentPendingWrite, AgentRun, AgentSession, AgentToolInspection } from "../domain/agent";
 
 /** 浏览器仅使用独立演示数据，真实工具执行始终在后端。 */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isTauri()) return invoke<T>(command, args);
   return (await import("../dev/mockBackend/agent")).call<T>(command, args);
+}
+/** 根会话提供访问边界，目标会话与行共同定位历史。 */
+export function toolInspection(sessionId: string, targetId: string, rowId: string): Promise<AgentToolInspection> {
+  return call("agent_tool_inspection", { sessionId, targetId, rowId });
 }
 /** 查询当前知识库的会话摘要。 */
 export function sessions(): Promise<AgentSession[]> { return call("agent_sessions"); }
@@ -38,6 +42,14 @@ export function pendingWrites(id: string): Promise<AgentPendingWrite[]> { return
 /** 编辑器保存完成后确认整树中的指定执行，等待真实写入结束。 */
 export function acknowledgeWrite(id: string, executionId: string, operationId: string): Promise<void> {
   return call("agent_acknowledge_write", { id, executionId, operationId });
+}
+/** 只有点击当前确认栏才能提交决定，与自动保存握手分开。 */
+export function resolveCardConfirmation(id: string, operationId: string, approved: boolean): Promise<void> {
+  return call("agent_resolve_card_confirmation", { id, operationId, approved });
+}
+/** 暂不采纳仅更新该消息的决定，不创建或删除任何卡片。 */
+export function dismissCardDrafts(sessionId: string, messageId: string): Promise<AgentSession> {
+  return call("agent_dismiss_card_drafts", { sessionId, messageId });
 }
 /** 读取真实修改状态与恢复内容。 */
 export function change(id: string): Promise<AgentChange> { return call("agent_change", { id }); }

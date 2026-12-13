@@ -19,6 +19,7 @@ export const agentState = reactive({
   open: false, loading: false, error: "", draft: "", selectedPaths: [] as string[],
   sessions: [] as AgentSession[], session: null as AgentSession | null, run: null as AgentRun | null,
   memory: "", change: null as AgentChange | null, sending: false,
+  answeringCardOperation: null as string | null,
   images: [] as AgentImage[], readingImages: false,
   children: [] as AgentChildInfo[], childrenError: "",
   childDetail: null as AgentChildDetailState | null,
@@ -37,6 +38,33 @@ export const agentChildren = createAgentChildren(agentState, sendAgentHumanInstr
 export const agentChildDetail = createAgentChildDetail(agentState);
 // 身份和生命周期变化才重建子观察；文字序号变化不触发额外请求。
 watch([() => agentState.open, () => agentState.session?.id, () => agentState.run?.id, () => agentState.run?.state], agentChildDetail.sync, { flush: "sync" });
+
+/** 只允许当前会话可见的预览被批准，收到新快照前保持按钮锁定。 */
+export async function resolveAgentCardConfirmation(runId: string, operationId: string, approved: boolean): Promise<void> {
+  const run = agentState.run;
+  if (!run || run.id !== runId || run.state !== "running" || run.sessionId !== agentState.session?.id
+    || run.pendingCardConfirmation?.operationId !== operationId || agentState.answeringCardOperation
+    || (approved && (!agentState.open || cancelPendingSend))) return;
+  const epoch = generation;
+  agentState.answeringCardOperation = operationId;
+  agentState.error = "";
+  try {
+    await api.resolveCardConfirmation(runId, operationId, approved);
+  } catch (error) {
+    if (epoch !== generation || agentState.run?.id !== runId || agentState.answeringCardOperation !== operationId) return;
+    agentState.answeringCardOperation = null;
+    agentState.error = resolveError(error);
+    // 工作区已经关闭，撤回未能送达时停止本轮，避免无人可见的等待。
+    if (!agentState.open) await stopAgent().catch(() => undefined);
+  }
+}
+
+// 关闭工作区或在后台收到删除请求时一律拒绝。不能用自动保存确认代替用户决定。
+watch([() => agentState.open, () => agentState.run?.id, () => agentState.run?.state,
+  () => agentState.run?.pendingCardConfirmation?.operationId], ([open, runId, state, operationId]) => {
+  if (state !== "running" || operationId !== agentState.answeringCardOperation) agentState.answeringCardOperation = null;
+  if (!open && runId && state === "running" && operationId) void resolveAgentCardConfirmation(runId, operationId, false);
+}, { flush: "sync" });
 
 /** 编码期间禁止发送与切会话，避免图片落到别的草稿或迟到发送。 */
 export async function pasteAgentImages(files: File[]): Promise<void> {
@@ -235,7 +263,7 @@ async function poll(epoch: number): Promise<void> {
     agentState.sessions = sessions;
     void agentChildren.refreshChildren();
     if (agentState.run?.error) agentState.error = agentState.run.error;
-    await refreshAfterCardDeletion();
+    await refreshAfterCardEdit();
   }
 }
 
@@ -258,10 +286,10 @@ async function coordinatePendingWrites(epoch: number, sessionId: string, runId: 
   }
 }
 
-/** Agent 删除卡片后刷新当前笔记面板与统计；没有删除回合时不动卡片状态。 */
-async function refreshAfterCardDeletion(): Promise<void> {
-  const deleted = (agentState.session?.messages ?? []).some(message => message.kind === "card" && message.data?.state === "deleted");
-  if (!deleted) return;
+/** 实际修改才产生卡片消息，预览不触发刷新。 */
+async function refreshAfterCardEdit(): Promise<void> {
+  const changed = (agentState.session?.messages ?? []).some(message => message.kind === "card" && ["deleted", "updated"].includes(String(message.data?.state)));
+  if (!changed) return;
   try { await reloadActiveCards(); await refreshStats(); }
   catch (error) { agentState.error = resolveError(error); }
 }
@@ -321,14 +349,38 @@ export async function saveAgentMemory(content: string): Promise<void> {
   catch (error) { agentState.error = resolveError(error); }
 }
 
-/** 采纳固定会话中的草稿，重试使用相同身份避免重复卡片。 */
+/** 只有用户选中的草稿可以入库。空选择和明确的暂不采纳分别处理。 */
 export async function adoptAgentCards(messageId: string, ids: string[]): Promise<void> {
-  if (!agentState.session || agentState.loading || agentState.sending || agentState.run?.state === "running") return;
+  if (ids.length) await decideDrafts(messageId, [...ids]);
+}
+
+/** 暂不采纳只结束这一批的等待，保留草稿供以后选择。 */
+export async function dismissAgentCardDrafts(messageId: string): Promise<void> {
+  await decideDrafts(messageId, null);
+}
+
+/** 会话切换、关闭知识库或重复点击时，旧响应不能覆盖新的会话。 */
+async function decideDrafts(messageId: string, ids: string[] | null): Promise<void> {
+  const session = agentState.session;
+  if (!session || agentState.loading || agentState.sending || agentState.run?.state === "running") return;
+  if (!session.messages.some(m => m.id === messageId && m.kind === "drafts")) return;
+  const epoch = generation, sessionId = session.id;
+  /** 调用和返回都绑定原知识库、会话及草稿消息。 */
+  const current = () => epoch === generation && agentState.session?.id === sessionId;
   agentState.loading = true;
-  const sessionId = agentState.session.id;
+  agentState.error = "";
   try {
-    await coordinateAgentWrite(async () => { agentState.session = await api.adoptCards(sessionId, messageId, ids); });
-    if (activeNotePath.value) await loadActiveCards(activeNotePath.value);
-  } catch (error) { agentState.error = resolveError(error); }
-  finally { agentState.loading = false; }
+    /** 采纳还需要保存编辑中的正文，暂不采纳只更新对话。 */
+    async function submit(): Promise<void> {
+      if (!current()) return;
+      const next = ids ? await api.adoptCards(sessionId, messageId, ids) : await api.dismissCardDrafts(sessionId, messageId);
+      if (next.id !== sessionId) throw new Error("草稿与当前会话不匹配，请重新打开会话");
+      if (current()) agentState.session = next;
+    }
+    if (ids) {
+      await coordinateAgentWrite(submit);
+      if (current() && activeNotePath.value) await loadActiveCards(activeNotePath.value);
+    } else await submit();
+  } catch (error) { if (current()) agentState.error = resolveError(error); }
+  finally { if (current()) agentState.loading = false; }
 }

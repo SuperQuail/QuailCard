@@ -11,7 +11,7 @@ use crate::{
         AppServices,
     },
     storage::{agent::AgentFiles, Storage},
-    vaultfs::{documents::DocumentKind, VaultState},
+    vaultfs::VaultState,
 };
 use tauri::Manager;
 
@@ -270,20 +270,8 @@ pub(crate) async fn adopt(
 pub(crate) async fn undo(app: &tauri::AppHandle, id: &str) -> Result<AgentChange, CommandError> {
     app.state::<AgentTasks>().ensure_idle()?;
     let repository = files(app)?;
-    let change = repository.get_change(id)?;
     let storage = app.state::<Storage>();
-    // 单词组与独立卡组卡片在保存时就物化：撤销“新建”必须连卡片一起回收，
-    // 否则 has_cards 会永远拦住撤销；撤销已有文件的修改只是恢复正文，照常拦。
-    if change.before.is_none()
-        && matches!(
-            DocumentKind::of_path(&change.path),
-            Some(DocumentKind::WordGroup | DocumentKind::CardDeck)
-        )
-    {
-        storage.delete_note_paths(&change.path).await?;
-    }
-    let has_cards = !storage.list_note_cards(&change.path).await?.is_empty();
-    let result = repository.undo(id, has_cards)?;
+    let result = storage.undo_agent_document(&repository, id)?;
     let vault = app.state::<VaultState>();
     storage
         .rescan_vault(&vault.root()?.unwrap(), &vault.scan()?)

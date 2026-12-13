@@ -1,5 +1,5 @@
+use super::learning_observation as learning;
 use crate::ai::tools::spec::{ToolEffect, ToolSpec};
-use crate::ai::tools::validate;
 use crate::ai::ToolDefinition;
 use crate::services::agent_ports::{
     AgentCards, AgentFuture, AgentLearning, AgentRepository, AgentVideo, AgentWordGroups,
@@ -12,6 +12,10 @@ use serde_json::{json, Value};
 
 #[path = "agent_card_deck_handlers.rs"]
 mod card_deck_handlers;
+#[path = "agent_card_tools.rs"]
+mod card_registry;
+#[path = "agent_card_confirmation.rs"]
+pub(super) mod confirmation;
 #[path = "agent_handlers.rs"]
 mod handlers;
 #[path = "agent_video_tools.rs"]
@@ -35,7 +39,7 @@ pub(super) struct ToolContext<'a> {
     pub video: &'a dyn AgentVideo,
     /// 词典查询：Agent 只提交词条，校验、截断与占位规则复用生成流程。
     pub dictionary: &'a dyn DictionaryLookup,
-    /// 卡片管理：Agent 只按笔记列出与删除卡片。
+    /// 读写卡片只经过授权范围内的结构化操作。
     pub cards: &'a dyn AgentCards,
     /// 单词组：写入后由用例层同步索引与卡片，模型不碰页 id。
     pub word_groups: &'a dyn AgentWordGroups,
@@ -43,6 +47,7 @@ pub(super) struct ToolContext<'a> {
     /// 本会话的笔记写入授权：根为整库，子代理只拥有父级授予的路径。
     pub write_scope: WriteAuthority<'a>,
     pub operation: &'a str,
+    pub control: Option<&'a crate::services::agent_tasks::AgentControl>,
 }
 #[derive(Default)]
 pub(super) struct ToolOutcome {
@@ -96,17 +101,35 @@ pub(super) fn turn_registry(
     enabled: bool,
 ) -> Vec<RegisteredTool> {
     let mut tools = base_registry();
+    tools.extend(card_registry::registry());
     if enabled {
-        let list = json!({"type":"array","items":{"type":"string","maxLength":300},"maxItems":16});
-        tools.push(tool("record_learning_progress", "仅按当前对话依据记录学习观察、停止位置及下一步，不能写偏好、笔记或成绩",
-            json!({"subject":{"type":"string"},"topic":{"type":"string"},"covered":list,"difficulties":list,"corrections":list,"evidence":list,"nextSteps":list}),
-            &["subject", "topic"], false, move |context,args| {
-                context.repository.record_progress(&session, &request, args)?;
-                Ok(ToolOutcome { value: json!({"saved":true}), ..Default::default() })
-            }).with_effect(ToolEffect::Mutate));
-        tools.push(tool("get_learning_progress", "按当前资料范围从新到旧查询历史。limit=1 最近一次，offset 分页，include 选择 covered/difficulties/corrections/evidence/reviewResults/nextSteps",
-            json!({"subject":{"type":"string"},"topic":{"type":"string"},"days":{"type":"integer","minimum":1},"include":list,"limit":{"type":"integer","minimum":1,"maximum":20},"offset":{"type":"integer","minimum":0}}),
-            &[], false, handlers::get_learning_progress));
+        tools.push(
+            tool(
+                learning::RECORD,
+                learning::DESCRIPTION,
+                learning::properties(),
+                learning::REQUIRED,
+                false,
+                move |context, args| {
+                    context
+                        .repository
+                        .record_progress(&session, &request, args)?;
+                    Ok(ToolOutcome {
+                        value: json!({"saved":true}),
+                        ..Default::default()
+                    })
+                },
+            )
+            .with_effect(ToolEffect::Mutate),
+        );
+        tools.push(tool(
+            learning::QUERY,
+            "按当前资料范围从新到旧查询历史。limit=1 最近一次，offset 分页，include 选择内容",
+            learning::filters(),
+            learning::FILTERS,
+            false,
+            handlers::get_learning_progress,
+        ));
     }
     tools
 }
@@ -157,8 +180,8 @@ fn base_registry() -> Vec<RegisteredTool> {
         .with_async(handlers::create_word_group),
         tool(
             "update_word_group",
-            "整体更新单词组：提交完整词表与刚读取的 hash；按单词沿用旧页 id 保住复习历史，未出现的页会被删除（连同其复习记录）",
-            json!({"path":{"type":"string"},"words":word_group_entries_schema(),"expectedHash":{"type":"string"}}),
+            "更新单词组，每次最多 50 项，提交刚读取的 hash。改写请传已有 cardId（也支持 pageId），省略时按单词匹配。未提交页默认保留，可归档，移入回收站须明确授权。",
+            crate::structured_update::properties("words", word_group_entries_schema()),
             &["path", "words", "expectedHash"],
             true,
             handlers::update_word_group_sync,
@@ -175,8 +198,8 @@ fn base_registry() -> Vec<RegisteredTool> {
         .with_async(card_deck_handlers::create_card_deck),
         tool(
             "update_card_deck",
-            "整体更新独立卡组（.qdeck）：提交完整卡片列表与刚读取的 hash；按题型与题干沿用旧页 id 保住复习历史，未出现的卡片会被删除（连同其复习记录）",
-            json!({"path":{"type":"string"},"cards":card_deck_handlers::card_deck_entries_schema(),"expectedHash":{"type":"string"}}),
+            "更新独立卡组，每次最多 50 项，提交刚读取的 hash。改写请传已有 cardId，省略时按题型和题干匹配。未提交页默认保留，可归档，移入回收站须明确授权。",
+            crate::structured_update::properties("cards", card_deck_handlers::card_deck_entries_schema()),
             &["path", "cards", "expectedHash"],
             true,
             card_deck_handlers::update_card_deck_sync,
@@ -184,16 +207,23 @@ fn base_registry() -> Vec<RegisteredTool> {
         .with_async(card_deck_handlers::update_card_deck),
         tool(
             "start_review",
-            "展示正式复习卡并等待用户作答；today 为到期复习，notes 为指定笔记全部卡片",
-            json!({"mode":{"type":"string","enum":["today","notes"]},"paths":{"type":"array","items":{"type":"string"}}}),
-            &["mode", "paths"],
+            "展示复习卡等待用户作答。today 到期，notes 指定资料，cards 指定卡片，weak 错题及最近困难，wrong 错题，new 新卡，random 随机。路径与卡片取交集，不能超出引用。仅练习时传 practiceOnly=true，否则计入排期。",
+            json!({
+                "mode":{"type":"string","enum":["today","notes","cards","weak","wrong","new","random"]},
+                "paths":{"type":"array","items":{"type":"string"},"description":"文档路径，省略或空数组沿用引用范围"},
+                "cardIds":{"type":"array","items":{"type":"string"},"description":"cards 必填，使用真实卡片 ID"},
+                "limit":{"type":"integer","minimum":1,"maximum":200},
+                "order":{"type":"string","enum":["default","difficulty","due","weak","random","source","input"],"description":"模式默认、调度难度降序、到期、薄弱、随机、资料顺序或 cardIds 输入顺序"},
+                "practiceOnly":{"type":"boolean"}
+            }),
+            &["mode"],
             false,
             handlers::review,
         ),
         tool(
             "generate_cards",
-            "进入拆卡模式：从指定笔记准备学习卡片草稿，用户选择后采纳；单词选 vocabulary，问答选 qa",
-            json!({"path":{"type":"string"},"kind":{"type":"string","enum":["qa","vocabulary"]}}),
+            "按 scope.headings 多章节或原文行范围生成问答、填空、单词或混合草稿。可追加、补缺或重新生成差异预览，由用户采纳。",
+            crate::ai::GenerationSession::request_properties(),
             &["path", "kind"],
             false,
             handlers::generate_sync,
@@ -208,25 +238,6 @@ fn base_registry() -> Vec<RegisteredTool> {
             handlers::dictionary_sync,
         )
         .with_async(handlers::lookup_dictionary),
-        tool(
-            "list_cards",
-            "列出指定笔记的卡片（id、类型、正反面摘要）；删除前先用它确认 cardId",
-            json!({"path":{"type":"string"}}),
-            &["path"],
-            false,
-            handlers::list_cards_sync,
-        )
-        .with_async(handlers::list_cards),
-        tool(
-            "delete_card",
-            "删除指定笔记下的一张卡片，cardId 必须来自 list_cards；删除不可撤销，仅在用户明确要求时调用",
-            json!({"path":{"type":"string"},"cardId":{"type":"string"}}),
-            &["path", "cardId"],
-            false,
-            handlers::delete_card_sync,
-        )
-        .with_effect(ToolEffect::Mutate)
-        .with_async(handlers::delete_card),
         tool(
             "video_transcript",
             "把 B 站视频链接转成带时间轴的转录（字幕模式）：优先读平台字幕，无字幕时本地转写；返回摘要供你自行整理",
@@ -274,6 +285,9 @@ pub(super) const CHILD_READ_TOOLS: &[&str] = &[
     "read_note",
     "lookup_dictionary",
     "list_cards",
+    "get_cards",
+    "search_cards",
+    "get_card_sources",
 ];
 
 /// 子代理唯一允许的写工具集合；只有父级显式授予 writeScope 时才出现。
@@ -374,23 +388,65 @@ pub(super) fn definitions(tools: &[RegisteredTool]) -> Vec<ToolDefinition> {
 
 /// 参数对象只能包含注册字段，所有必填字段必须存在。
 pub(super) fn validate(tool: &RegisteredTool, args: &Value) -> Result<(), CommandError> {
-    validate::validate_arguments(&tool.spec, args)?;
+    match tool.spec.name {
+        learning::RECORD => return learning::validate(args, false),
+        learning::QUERY => return learning::validate(args, true),
+        _ => {}
+    }
     let object = args
         .as_object()
-        .expect("validate_arguments 已确认参数是对象");
+        .ok_or_else(|| CommandError::validation("工具参数必须为完整 JSON 对象"))?;
     let properties = tool.spec.schema["properties"]
         .as_object()
         .expect("注册 Schema 必须有属性");
+    if object.keys().any(|k| !properties.contains_key(k)) {
+        let known = properties.keys().cloned().collect::<Vec<_>>().join(", ");
+        return Err(CommandError::validation(format!(
+            "请删除额外字段，仅允许 {known}"
+        )));
+    }
+    for key in tool.spec.schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !object.contains_key(key) {
+            return Err(CommandError::validation(format!("请补充必填字段 {key}")));
+        }
+    }
     if tool.spec.name.starts_with("video_") {
-        return validate_video_args(args);
+        return validate_video_args(args).map_err(|error| {
+            for (key, value) in object {
+                if validate_video_args(&json!({(key): value})).is_err() {
+                    return CommandError::validation(format!(
+                        "请按定义修正视频字段 {key} 的类型或范围"
+                    ));
+                }
+            }
+            error
+        });
     }
     for (key, value) in object {
         let schema = &properties[key];
         let valid = (schema["type"] == "string" && value.is_string())
-            || (schema["type"] == "integer" && value.is_u64())
+            || (schema["type"] == "integer"
+                && value.as_i64().is_some_and(|n| {
+                    n >= schema["minimum"].as_i64().unwrap_or(0)
+                        && n <= schema["maximum"].as_i64().unwrap_or(i64::MAX)
+                }))
+            || (schema["type"] == "boolean" && value.is_boolean())
+            || (schema["type"] == "object" && value.is_object())
             || (schema["type"] == "array"
                 && value.as_array().is_some_and(|v| {
-                    v.len() <= 50
+                    v.len()
+                        <= schema["maxItems"].as_u64().unwrap_or(
+                            if tool.spec.name == "start_review" {
+                                200
+                            } else {
+                                50
+                            },
+                        ) as usize
                         && (v.iter().all(Value::is_string) || v.iter().all(Value::is_object))
                 }));
         if !valid
@@ -398,7 +454,14 @@ pub(super) fn validate(tool: &RegisteredTool, args: &Value) -> Result<(), Comman
                 .as_array()
                 .is_some_and(|values| !values.contains(value))
         {
-            return Err(CommandError::validation("工具参数类型或选项无效"));
+            let expected = schema["type"].as_str().unwrap_or("已声明的类型");
+            let mut hint = format!("字段 {key} 应为 {expected}");
+            for constraint in ["minimum", "maximum", "maxItems", "enum"] {
+                if let Some(limit) = schema.get(constraint) {
+                    hint.push_str(&format!("，{constraint}={limit}"));
+                }
+            }
+            return Err(CommandError::validation(hint));
         }
     }
     Ok(())
@@ -418,6 +481,86 @@ pub(super) fn block(kind: &str, content: &str, data: Value) -> AgentMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    /// strict 的每个属性均声明为必填，历史调用仍可省略空数组或未用的筛选条件。
+    fn learning_schema_and_runtime_agree() {
+        let tools = registry();
+        for tool in tools
+            .iter()
+            .filter(|t| t.spec.name.ends_with("learning_progress"))
+        {
+            let schema = &tool.spec.schema;
+            let required = schema["required"].as_array().unwrap();
+            assert_eq!(schema["additionalProperties"], false);
+            for key in schema["properties"].as_object().unwrap().keys() {
+                assert!(required.contains(&json!(key)));
+            }
+            if tool.spec.name == learning::QUERY {
+                validate(tool, &json!({"limit":1})).unwrap();
+                validate(tool,&json!({"subject":"","topic":"","days":null,"limit":10,"offset":0,"include":[]})).unwrap();
+                for args in [
+                    json!({"include":["秘密"]}),
+                    json!({"days":0}),
+                    json!({"limit":21}),
+                    json!({"offset":-1}),
+                ] {
+                    let error = validate(tool, &args).unwrap_err();
+                    assert_eq!(error.code, "LEARNING_INVALID_FIELD");
+                    assert!(!error.message.contains("秘密"));
+                }
+                continue;
+            }
+            let empty = json!({"subject":"课程","topic":"概括","covered":[],"evidence":[],"corrections":[],"difficulties":[],"nextSteps":[]});
+            assert_eq!(
+                validate(tool, &empty).unwrap_err().code,
+                "LEARNING_EMPTY_CONTENT"
+            );
+            for key in &learning::REQUIRED[2..] {
+                let mut args = empty.clone();
+                args[*key] = json!(["内容"]);
+                validate(tool, &args).unwrap();
+                for value in [
+                    json!(null),
+                    json!([" "]),
+                    json!(["秘密", 3]),
+                    json!(["字".repeat(301)]),
+                    json!(vec!["字"; 17]),
+                ] {
+                    args[*key] = value;
+                    let error = validate(tool, &args).unwrap_err();
+                    assert_eq!(error.code, "LEARNING_INVALID_FIELD");
+                    assert!(error.message.contains(*key) && !error.message.contains("秘密"));
+                }
+            }
+            for (key, max) in [("subject", 80), ("topic", 200)] {
+                for value in [json!(" "), json!("字".repeat(max + 1)), json!(3)] {
+                    let mut args = empty.clone();
+                    args[key] = value;
+                    let error = validate(tool, &args).unwrap_err();
+                    assert_eq!(error.code, "LEARNING_INVALID_FIELD");
+                    assert!(error.message.contains(key));
+                }
+            }
+        }
+    }
+
+    #[test]
+    /// 常规错误只回显已注册的字段名和约束。
+    fn ordinary_validation_names_only_registered_fields() {
+        let read = registry()
+            .into_iter()
+            .find(|t| t.spec.name == "read_note")
+            .unwrap();
+        for (args, key) in [
+            (json!({}), "path"),
+            (json!({"path":"秘密","limit":0}), "limit"),
+            (json!({"秘密":"值"}), "path"),
+        ] {
+            let error = validate(&read, &args).unwrap_err();
+            assert!(error.message.contains(key) && !error.message.contains("秘密"));
+        }
+    }
 
     #[test]
     /// 学习工具不能接受模型伪造的来源、成绩或文件权限，关闭和子会话均不提供。
@@ -487,6 +630,42 @@ mod tests {
             message["content"][1]["image_url"]["url"],
             "data:image/jpeg;base64,AAA"
         );
+    }
+
+    /// 内置助手在卡片工具校验前还会检查顶层类型，确保两种来源写法都能通过两层校验。
+    #[test]
+    fn card_read_and_relation_patch_pass_both_validators() {
+        let tools = registry();
+        for (name, args) in [
+            (
+                "list_cards",
+                json!({"compact":true,"include":["content","rubric","detail","source"]}),
+            ),
+            (
+                "get_cards",
+                json!({"cardIds":["c"],"include":["sourceExcerpt"]}),
+            ),
+            (
+                "search_cards",
+                json!({"query":"题","compact":true,"include":["source","sourceExcerpt"]}),
+            ),
+            (
+                "update_card",
+                json!({"path":"a.md","cardId":"c","expectedRevision":1,"source":{"relation":"unknown"}}),
+            ),
+            (
+                "update_card",
+                json!({"path":"a.md","cardId":"c","expectedRevision":1,"source":{"startLine":2,"endLine":2,"relation":"direct"}}),
+            ),
+            (
+                "batch_edit_cards",
+                json!({"path":"a.md","expectedRevision":1,"operations":[{"action":"update","cardId":"c","source":{"relation":"derived"}}]}),
+            ),
+        ] {
+            let tool = tools.iter().find(|tool| tool.spec.name == name).unwrap();
+            validate(tool, &args).unwrap();
+            crate::services::card_tools::checked(name, &args).unwrap();
+        }
     }
 
     #[test]

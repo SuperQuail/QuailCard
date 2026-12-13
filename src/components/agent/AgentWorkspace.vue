@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { History, Plus, X, Bookmark, ArrowDown, NotebookPen, LoaderCircle, BookOpen, Layers, FolderOpen } from "@lucide/vue";
 import { projectAgentAutonomy, projectAgentAutonomyRun } from "../../domain/agentAutonomy";
 import type { AgentChildDetailState, AgentChildInfo, AgentImage, AgentMessage, AgentRun, AgentSession } from "../../domain/agent";
@@ -9,8 +9,12 @@ import type { AppendWordGroupResult, NoteSummary, ProviderSummary } from "../../
 import type { ReviewSessionFlow } from "../../services/reviewSession";
 import AgentAction from "./AgentAction.vue";
 import AgentText from "./AgentText.vue";
+import AgentStudyDetails from "./AgentStudyDetails.vue";
+import { hasStudyContent, studyStages } from "../../domain/agentStudy";
 import AgentReview from "./AgentReview.vue";
 import AgentDrafts from "./AgentDrafts.vue";
+import AgentCardDecision from "./AgentCardDecision.vue";
+import { useAgentDraftSelection } from "./useAgentDraftSelection";
 import AgentComposer from "./AgentComposer.vue";
 import AgentMemoryPanel from "./AgentMemoryPanel.vue";
 import AgentContextGauge from "./AgentContextGauge.vue";
@@ -23,6 +27,7 @@ import type { AgentStudyFlow } from "../../composables/useAgentStudy";
 import AgentHistory from "./AgentHistory.vue";
 import AgentReasoning from "./AgentReasoning.vue";
 import AgentSafeToolCalls from "./AgentSafeToolCalls.vue";
+import { toolTimeline } from "../../domain/agentToolHistory";
 import AgentChildDetail from "./AgentChildDetail.vue";
 import AgentPlan from "./AgentPlan.vue";
 import AgentHeaderChips from "./AgentHeaderChips.vue";
@@ -32,6 +37,7 @@ const props = defineProps<{
   session: AgentSession | null; sessions: AgentSession[]; run: AgentRun | null; draft: string;
   selectedPaths: string[]; providerId: string; providers: ProviderSummary[]; notes: NoteSummary[];
   memory: string; error: string; loading: boolean; sending: boolean; aiGrading: boolean;
+  answeringCardOperation?: string | null;
   suspended?: boolean; study?: AgentStudyFlow; wordGroups?: Array<{ path: string; title: string }>;
   children?: AgentChildInfo[]; childrenError?: string;
   childDetail?: AgentChildDetailState | null;
@@ -43,7 +49,8 @@ const emit = defineEmits<{
   draft: [text: string]; scope: [paths: string[]]; deleteSession: [id: string]; action: [name: string, value: string];
   memory: [content: string]; collected: [result: AppendWordGroupResult];
   pasteImages: [files: File[]]; removeImage: [index: number];
-  adopt: [messageId: string, ids: string[]];
+  adopt: [messageId: string, ids: string[]]; dismissDrafts: [messageId: string];
+  resolveCardConfirmation: [runId: string, operationId: string, approved: boolean];
   openChild: [id: string]; closeChild: []; refreshChild: [];
   refreshChildren: []; interruptChild: [id: string];
   messageChild: [id: string, message: string]; resumeGoal: [];
@@ -77,7 +84,90 @@ const showReasoning = computed(() => {
 const ready = computed(() => props.providers.some(p => p.id === props.providerId && (p.hasCredential || p.hasApiKey)));
 const provider = computed(() => props.providers.find(p => p.id === props.providerId));
 const studyBusy = computed(() => !!props.study && (props.study.state.phase !== 'idle' || props.study.state.compacting));
-const blocked = computed(() => props.loading || running.value || studyBusy.value);
+// 整理和重试不占用聊天入口，压缩仍需独占聊天上下文。
+const blocked = computed(() => props.loading || running.value || !!props.study?.state.compacting);
+const studyDisabled = computed(() => props.loading || !ready.value || studyBusy.value || !!props.study?.state.recovery);
+const hasContent = computed(() => hasStudyContent(props.session));
+const recoveryLabels = { prepare: "重试整理", save: "重试保存", recreate: "重新创建", restart: "重新整理" };
+const detailsOpen = ref(false);
+const studyTrigger = ref<HTMLButtonElement>();
+const resultTrigger = ref<HTMLButtonElement>();
+const details = ref<InstanceType<typeof AgentStudyDetails>>();
+/** 按钮只显示后端报告的批次，不猜测未规划的进度。 */
+const studyLabel = computed(() => {
+  const state = props.study?.state;
+  if (state?.phase === "saving") return "保存中…";
+  if (state?.phase === "undoing") return "撤销中…";
+  if (state?.phase !== "preparing") return "学习笔记";
+  const progress = state.progress;
+  if (!progress) return "准备中…";
+  return studyStages[progress.stage] + (progress.total ? ' ' + progress.completed + '/' + progress.total : '');
+});
+/** 点击浮层外时只收起详情，保留输入焦点及正在进行的任务。 */
+function outsideDetails(event: Event): void {
+  const target = event.target as Node;
+  if (!details.value?.$el.contains(target) && !studyTrigger.value?.contains(target) && !resultTrigger.value?.contains(target)) detailsOpen.value = false;
+}
+/** 仅展开时订阅全局事件，Esc 优先关闭浮层，避免触发卡片操作。 */
+function escapeDetails(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || event.isComposing) return;
+  event.stopPropagation();
+  detailsOpen.value = false;
+}
+watch(detailsOpen, (open, _, cleanup) => {
+  if (!open) return;
+  document.addEventListener("pointerdown", outsideDetails);
+  document.addEventListener("keydown", escapeDetails, true);
+  cleanup(() => {
+    document.removeEventListener("pointerdown", outsideDetails);
+    document.removeEventListener("keydown", escapeDetails, true);
+  });
+});
+// 新快照、取消和切换授权都替换调用列表，旧详情不能跟随到新任务。
+watch(() => props.study?.state.calls, () => { detailsOpen.value = false; });
+// 工作区可能早于持有组合函数的父组件销毁。
+onBeforeUnmount(() => props.study?.cancel?.());
+const { batches, active: activeBatch, choose, closeSelection } = useAgentDraftSelection(() => props.session);
+// 破坏性操作只来自实时运行，历史消息和普通保存请求不能生成删除按钮。
+const deletion = computed(() => {
+  const run = props.run;
+  if (!run || run.state !== "running" || run.sessionId !== props.session?.id) return null;
+  return run.pendingCardConfirmation;
+});
+const decision = computed(() => deletion.value ?? (!running.value ? activeBatch.value : undefined));
+const decisionBusy = computed(() => props.loading || !!props.study?.state.compacting || props.suspended === true
+  || (!!deletion.value && props.answeringCardOperation === deletion.value.operationId));
+watch(running, busy => { if (busy) closeSelection(); });
+
+/** 定位回当前确认栏对应的草稿，避免滚动到同一会话的早期批次。 */
+function inspectDrafts(): void {
+  const section = scroll.value?.querySelector<HTMLElement>("[data-active-drafts]");
+  section?.scrollIntoView?.({ block: "nearest" });
+  section?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus({ preventScroll: true });
+}
+
+/** 只有明确选择才能采纳或授权删除。选中的 ID 保持原题顺序。 */
+function decideCards(approved: boolean): void {
+  const item = decision.value;
+  if (!item || decisionBusy.value) return;
+  if (item.action !== "adopt") {
+    if (props.run && item.operationId === deletion.value?.operationId) emit("resolveCardConfirmation", props.run.id, item.operationId, approved);
+    return;
+  }
+  if (approved && !item.selected.length) return;
+  if (approved) emit("adopt", item.messageId, [...item.selected]);
+  else emit("dismissDrafts", item.messageId);
+  closeSelection();
+}
+
+/** 输入法和更上层的面板优先处理 Esc。普通回车绝不作为删除许可。 */
+function cancelDecision(event: KeyboardEvent): void {
+  if (!decision.value || decisionBusy.value || historyOpen.value || memoryOpen.value || props.childDetail
+    || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  event.stopPropagation();
+  decideCards(false);
+}
 const { follow, selecting, trackScroll, followOutput, jumpToEnd } = useTranscriptScroll(scroll, () => props.session?.id, () => Boolean(props.childDetail || props.suspended || memoryOpen.value));
 const baseline = ref(new Set<string>());
 /** 一轮开始时记住历史身份，仅本轮新答案逐字显示，重新打开历史直接展示。 */
@@ -85,11 +175,16 @@ watch([() => props.session?.id, () => props.run?.id], () => {
   baseline.value = new Set(props.session?.messages.map(message => message.id) ?? []);
 }, { immediate: true, flush: "sync" });
 /** 当前计划在头部呈现；旧会话仅显示最后一条历史计划，避免整屏旧清单。 */
-const visible = computed(() => {
+const historyMessages = computed(() => {
   const all = props.session?.messages ?? [];
   const lastPlan = [...all].reverse().find(message => message.kind === "plan")?.id;
-  const messages = all.filter(m => m.kind !== "running" && !(m.kind === "interrupted" && running.value)
+  return all.filter(m => m.kind !== "running" && !(m.kind === "interrupted" && running.value)
     && (m.kind !== "plan" || (!props.session?.plan && m.id === lastPlan)));
+});
+/** 历史变化时才重新归并调用，流式输出仅追加临时消息，保持每组的输入引用不变。 */
+const historyTimeline = computed(() => toolTimeline(historyMessages.value));
+const timeline = computed(() => {
+  const messages = historyMessages.value;
   const run = props.run;
   const streamed = run?.text && run.sessionId === props.session?.id && !messages.some(message => run.textMessageId ? message.id === run.textMessageId : message.content === run.text)
     ? { id: run.textMessageId || `${run.id}-stream`, role: "assistant", kind: "text", content: run.text, data: null }
@@ -98,7 +193,11 @@ const visible = computed(() => {
   const liveReasoning = run && showReasoning.value
     ? { id: run.reasoningMessageId || `${run.id}-reasoning`, role: "assistant", kind: "reasoning", content: run.reasoning, data: { live: true } }
     : null;
-  return [...messages, ...(liveReasoning ? [liveReasoning] : []), ...(streamed ? [streamed] : [])];
+  if (!liveReasoning && !streamed) return historyTimeline.value;
+  const entries = [...historyTimeline.value];
+  if (liveReasoning) entries.push({ message: liveReasoning });
+  if (streamed) entries.push({ message: streamed });
+  return entries;
 });
 /** 已停止的回答立即显示剩余文字，正常完成则播放完已收到的队列。 */
 function animateMessage(message: AgentMessage): boolean {
@@ -109,9 +208,9 @@ function messageImages(message: AgentMessage): AgentImage[] {
   const images = message.data?.images;
   return Array.isArray(images) ? images.filter((image): image is AgentImage => !!image && typeof image.name === "string" && typeof image.dataBase64 === "string" && ["image/png", "image/jpeg", "image/webp"].includes(image.mimeType)) : [];
 }
-const reviews = computed(() => visible.value.filter(m => m.kind === "review"));
+const reviews = computed(() => historyMessages.value.filter(m => m.kind === "review"));
 const activeReview = computed(() => selectedReview.value || reviews.value[reviews.value.length - 1]?.id);
-const empty = computed(() => !visible.value.length && !running.value);
+const empty = computed(() => !timeline.value.length && !running.value);
 const recent = computed(() => props.study?.state.learning?.enabled ? props.study.state.learning.recentTopics : []);
 const suggestions = [
   { icon: BookOpen, label: "带我学习", text: "带我学习这些笔记，先了解我的目标" },
@@ -137,11 +236,11 @@ function selectHistory(id: string): void {
   emit("session", id);
   if (window.innerWidth < 768) historyOpen.value = false;
 }
-watch([() => props.run?.sequence, () => visible.value.length], followOutput, { flush: 'post' });
+watch([() => props.run?.sequence, () => historyMessages.value.length, () => timeline.value.length], followOutput, { flush: 'post' });
 watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.value = false; });
 </script>
 <template>
-  <section class="agent-workspace relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" aria-label="学习 Agent 工作区">
+  <section class="agent-workspace relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" aria-label="学习 Agent 工作区" @keydown.esc="cancelDecision">
     <header class="workspace-head flex min-h-14 shrink-0 flex-wrap items-center px-3 py-1.5 sm:px-5">
       <span class="shrink-0 text-[15px] font-medium">学习 Agent</span>
       <span class="session-title min-w-0 flex-1 truncate text-[12px] text-ink-2"><template v-if="session?.title && !empty">{{ session.title }}</template></span>
@@ -166,7 +265,7 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
     <div ref="outerScroll" class="flex min-h-0 flex-1 flex-col" :class="{ 'welcome overflow-y-auto soft-scrollbar': empty }">
     <div ref="scroll" class="soft-scrollbar min-h-0" :class="empty ? 'intro shrink-0' : 'flex-1 overflow-y-auto'" @scroll="trackScroll">
       <div class="mx-auto w-full max-w-[792px] space-y-8 px-4" :class="{ 'py-7': !empty }">
-        <!-- 当前计划是正文第一行折叠卡；历史 plan 消息在 visible 里被过滤，避免重复。 -->
+        <!-- 当前计划是正文第一行折叠卡，历史计划已过滤以避免重复。 -->
         <AgentPlan v-if="autonomy.plan.steps.length" :plan="autonomy.plan" :evidence="autonomy.goal?.evidence" :criteria="autonomy.goal?.acceptanceCriteria" @open-child="emit('openChild', $event)" />
         <div v-if="empty" class="text-center">
           <AgentBookMark v-if="!recent.length" />
@@ -174,59 +273,72 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
           <AgentRecentStudy v-if="recent.length" :topics="recent" :disabled="blocked || !ready || !!readingImages"
             @send="emit('send', $event)" @note="emit('action', 'note', $event)" />
         </div>
-        <article v-for="message in visible" :key="message.id" class="min-w-0" :aria-label="['agent_message', 'goal_round'].includes(message.kind) ? '任务状态' : message.role === 'user' ? '你' : '学习 Agent'" :class="message.role === 'user' && message.kind !== 'agent_message' ? 'ml-auto w-fit max-w-[80%] rounded-[22px] bg-bg-side px-5 py-3' : 'w-full'">
+        <article v-for="{ message, following } in timeline" :key="message.id" class="min-w-0" :aria-label="['agent_message', 'goal_round'].includes(message.kind) ? '任务状态' : message.role === 'user' ? '你' : '学习 Agent'" :class="message.role === 'user' && message.kind !== 'agent_message' ? 'ml-auto w-fit max-w-[80%] rounded-[22px] bg-bg-side px-5 py-3' : 'w-full'">
           <AgentImages v-if="message.role === 'user'" :images="messageImages(message)" />
           <template v-if="message.kind === 'review'">
-            <AgentReview v-if="message.id === activeReview && !running && !suspended" :flow="reviewFlow(message)" :ai-grading="aiGrading"
-              :study-enabled="!!study && ready" :study-busy="blocked" @study="study?.generate()"
+            <AgentReview v-if="message.id === activeReview && !running && !suspended" :key="JSON.stringify([session?.id, message.id, selectedPaths, session?.selectedPaths])" :flow="reviewFlow(message)" :ai-grading="aiGrading"
+              :study-enabled="!!study && ready" :study-busy="studyDisabled" :study-label="studyBusy && !study?.state.compacting ? studyLabel : undefined" @study="study?.generate()"
               @summary="emit('send', $event)" @generate="emit('send', '请帮助我从允许范围内的笔记生成学习卡片')" />
             <button v-else class="ghost-btn border border-hairline" :disabled="running" @click="selectedReview = message.id">{{ running ? '正在准备复习…' : '打开这轮复习' }}</button>
           </template>
-          <AgentDrafts v-else-if="message.kind === 'drafts'" :message="message" :disabled="running" @adopt="(id, ids) => emit('adopt', id, ids)" />
+          <AgentDrafts v-else-if="message.kind === 'drafts'" :message="message" :disabled="blocked"
+            :selection="batches.get(message.id)" :active="activeBatch?.messageId === message.id"
+            :data-active-drafts="activeBatch?.messageId === message.id ? '' : undefined" @choose="choose" />
           <AgentReasoning v-else-if="message.kind === 'reasoning'" :text="message.content" :running="running && message.data?.live === true" />
-          <AgentSafeToolCalls v-else-if="['tool_calls', 'exchange'].includes(message.kind)" :message="message" />
+          <AgentSafeToolCalls v-else-if="['tool_calls', 'exchange'].includes(message.kind)" :message="message" :following="following" :root-id="session?.id" />
           <AgentPlan v-else-if="message.kind === 'plan'" :message="message" :evidence="autonomy.goal?.evidence" :criteria="autonomy.goal?.acceptanceCriteria" @open-child="emit('openChild', $event)" />
           <AgentAutonomyNotice v-else-if="['agent_message', 'goal_round'].includes(message.kind)" :message="message" />
           <component :is="renderers[message.kind]" v-else-if="renderers[message.kind]" :message="message" :disabled="running" @action="(name: string, value: string) => emit('action', name, value)" />
           <template v-else>
-            <div :data-agent-reply="message.role === 'assistant' && message.kind === 'text' ? message.id : undefined">
+            <div :data-agent-reply="(message.role === 'assistant' || message.role === 'user') && message.kind === 'text' ? message.id : undefined">
               <AgentText :text="message.content" :animate="animateMessage(message)" @progress="followOutput" @note="emit('action', 'note', $event)" />
             </div>
             <AgentCopyReply v-if="message.role === 'assistant' && message.kind === 'text' && message.content" :text="message.content" />
           </template>
         </article>
-        <div v-if="running" class="space-y-3" role="status">
+        <div v-if="running && !deletion" class="space-y-3" role="status">
           <p class="flex items-center gap-2 text-[13px] text-ink-2"><span class="size-2 shrink-0 animate-pulse rounded-full bg-accent" />{{ run?.phase ?? '正在开始…' }}</p>
         </div>
       </div>
     </div>
-    <AgentSelection v-if="study && !suspended && !childDetail && !memoryOpen" :container="scroll" :word-groups="wordGroups ?? []"
-      :translate="study.translate" :session-id="session?.id" @active="selecting = $event" @ask="askAbout" @added="collected" @lookup="word => study?.lookup(word)" />
+    <AgentSelection v-if="!suspended && !childDetail && !memoryOpen" :container="scroll" :word-groups="wordGroups ?? []"
+      :translate="study?.translate" :session-id="session?.id" @active="selecting = $event" @ask="askAbout" @added="collected" @lookup="word => study?.lookup(word)" />
     <footer ref="composer" class="composer-area relative shrink-0 px-4 pb-4 pt-2">
       <button v-if="!follow && !empty && !selecting" class="absolute bottom-full left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-hairline bg-bg-paper px-3 py-1.5 text-xs text-ink-2 shadow-sm hover:text-ink" @click="jumpToEnd"><ArrowDown :size="14" />回到底部</button>
       <div v-if="study?.state.error || study?.state.result" class="mx-auto mb-2 flex max-w-[760px] flex-wrap items-center gap-2 rounded-xl bg-bg-side px-3 py-2 text-[13px]" role="status">
-        <span v-if="study.state.error" class="flex-1 text-danger">{{ study.state.error }}</span>
-        <template v-else-if="study.state.result">
+        <span v-if="study.state.error" class="min-w-0 flex-1 break-words text-danger">{{ study.state.error }}</span>
+        <template v-if="study.state.result">
           <span class="min-w-0 flex-1 truncate" :title="study.state.result.path">{{ study.state.result.unchanged ? '没有新增内容' : '已保存' }} · {{ study.state.result.path }}</span>
           <button class="text-accent-strong hover:underline" :disabled="studyBusy" @click="emit('action', 'note', study.state.result.path)">打开笔记</button>
-          <button v-if="study.state.result.changeId" class="text-ink-2 hover:underline" :disabled="blocked" @click="study.undo">撤销</button>
+          <button v-if="study.state.result.changeId" class="text-ink-2 hover:underline" :disabled="blocked || studyBusy" @click="study.undo">撤销</button>
         </template>
-        <button class="rounded-md p-1 hover:bg-bg-hover" aria-label="关闭笔记提示" @click="study.state.error = ''; study.state.result = null"><X :size="14" /></button>
+        <button v-if="study.state.recovery" class="text-accent-strong hover:underline" :disabled="loading || studyBusy || !ready" @click="study.retry()">{{ recoveryLabels[study.state.recovery] }}</button>
+        <button v-if="study.state.progress || study.state.calls?.length" ref="resultTrigger" class="text-ink-2 hover:underline" :aria-expanded="detailsOpen" @click="detailsOpen = !detailsOpen">详情</button>
+        <button class="rounded-md p-1 hover:bg-bg-hover" :disabled="studyBusy" :aria-label="study.state.recovery ? '放弃整理' : '关闭笔记提示'" @click="study.cancel()"><X :size="14" /></button>
       </div>
-      <AgentComposer :key="session?.id" class="mx-auto w-full max-w-[760px]" :draft="draft" :selected-paths="selectedPaths" :notes="notes" :ready="ready" :running="running" :loading="loading || studyBusy" :error="error"
+      <AgentCardDecision v-if="decision" :key="decision.action === 'adopt' ? decision.messageId : decision.operationId"
+        :decision="decision" :busy="decisionBusy" @decide="decideCards" @inspect="inspectDrafts" />
+      <AgentComposer :key="session?.id" class="mx-auto w-full max-w-[760px]" :draft="draft" :selected-paths="selectedPaths" :notes="notes" :ready="ready" :running="running" :loading="loading || !!study?.state.compacting" :error="error"
         :images="images" :reading-images="readingImages" @paste-images="emit('pasteImages', $event)" @remove-image="emit('removeImage', $event)"
         @send="emit('send', $event)" @stop="emit('stop')" @draft="emit('draft', $event)" @scope="emit('scope', $event)" @settings="emit('settings')">
         <template #context>
-          <AgentContextGauge :usage="session?.contextUsage" :provider="provider" :can-compact="!!study && !empty && ready && !blocked" :busy="study?.state.compacting"
+          <AgentContextGauge :usage="session?.contextUsage" :provider="provider" :can-compact="!!study && !empty && ready && !blocked && !studyDisabled" :busy="study?.state.compacting"
             @compact="study?.compact()" @settings="emit('settings')" />
         </template>
         <template #study>
-          <button v-if="study" type="button" class="study-button" :data-phase="study.state.phase"
-            :title="study.state.phase === 'preparing' ? '取消生成' : empty ? '有对话或复习记录后即可整理' : '将本次学习整理成 Markdown 笔记'"
-            :disabled="study.state.phase !== 'preparing' && (blocked || !ready || empty)" @click="study.state.phase === 'preparing' ? study.cancel() : study.generate()">
-            <LoaderCircle v-if="study.state.phase !== 'idle'" class="animate-spin" :size="15" /><NotebookPen v-else :size="15" :stroke-width="1.8" />
-            {{ study.state.phase === 'preparing' ? '取消整理' : study.state.phase === 'saving' ? '保存中…' : study.state.phase === 'undoing' ? '撤销中…' : '学习笔记' }}
-          </button>
+          <template v-if="study">
+            <button ref="studyTrigger" type="button" class="study-button min-w-0" :data-phase="study.state.phase"
+              :title="study.state.phase === 'preparing' ? '查看整理详情' : !hasContent ? '有完整回答或正式复习后即可整理' : '将本次学习整理成 Markdown 笔记'"
+              :aria-expanded="study.state.phase === 'preparing' ? detailsOpen : undefined"
+              :disabled="study.state.phase !== 'preparing' && (studyDisabled || !hasContent)"
+              @click="study.state.phase === 'preparing' ? detailsOpen = !detailsOpen : study.generate()">
+              <LoaderCircle v-if="study.state.phase !== 'idle'" class="shrink-0 animate-spin" :size="15" /><NotebookPen v-else :size="15" :stroke-width="1.8" />
+              <span class="truncate">{{ studyLabel }}</span>
+            </button>
+            <button v-if="study.state.phase === 'preparing'" type="button" class="shrink-0 rounded-md p-1 text-ink-2 hover:bg-bg-hover" aria-label="取消整理" title="取消整理" @click="study.cancel()"><X :size="15" /></button>
+            <AgentStudyDetails v-if="detailsOpen" ref="details" :progress="study.state.progress ?? null" :calls="study.state.calls ?? []"
+              :preparing="study.state.phase === 'preparing'" @close="detailsOpen = false" />
+          </template>
         </template>
       </AgentComposer>
       <nav v-if="empty" aria-label="快捷学习" class="quick-actions">

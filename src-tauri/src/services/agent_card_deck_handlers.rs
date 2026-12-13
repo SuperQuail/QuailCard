@@ -62,7 +62,8 @@ pub(super) fn create_card_deck<'a, 'b>(
                 "同名卡组已存在，请改用 update_card_deck",
             ));
         }
-        write_card_deck(context, path, None, &entries, None).await
+        let document = card_deck::build_document(None, &entries)?;
+        write_card_deck(context, path, &document, None).await
     })
 }
 
@@ -88,9 +89,15 @@ pub(super) fn update_card_deck<'a, 'b>(
         if expected.is_empty() {
             return Err(CommandError::validation("必须提交刚读取的 expectedHash"));
         }
-        let entries = parse_entries(args)?;
+        let (update, content) = crate::structured_update::parse(args, "cards")?;
+        let entries = parse_entries(&content)?;
         let existing = match context.word_groups.load(path).await? {
-            Some(content) => Some(card_deck::parse(&content)?),
+            Some(content) => {
+                if args["missingCardPolicy"] == "delete" {
+                    super::confirmation::check_source(&content, expected)?;
+                }
+                card_deck::parse(&content)?
+            }
             None => {
                 return Err(CommandError::new(
                     "CARD_DECK_NOT_FOUND",
@@ -98,7 +105,14 @@ pub(super) fn update_card_deck<'a, 'b>(
                 ))
             }
         };
-        write_card_deck(context, path, existing.as_ref(), &entries, Some(expected)).await
+        let document = card_deck::update_document(Some(&existing), &entries, &update)?;
+        if args["missingCardPolicy"] == "delete" {
+            super::confirmation::pages(context, path, &existing.cards, &document.cards, |page| {
+                (&page.id, page.trashed, &page.front)
+            })
+            .await?;
+        }
+        write_card_deck(context, path, &document, Some(expected)).await
     })
 }
 
@@ -106,12 +120,10 @@ pub(super) fn update_card_deck<'a, 'b>(
 async fn write_card_deck(
     context: &ToolContext<'_>,
     path: &str,
-    existing: Option<&card_deck::CardDeckDocument>,
-    entries: &[card_deck::CardDeckEntry],
+    document: &card_deck::CardDeckDocument,
     expected: Option<&str>,
 ) -> Result<ToolOutcome, CommandError> {
-    let document = card_deck::build_document(existing, entries)?;
-    let content = card_deck::serialize(&document)?;
+    let content = card_deck::serialize(document)?;
     let change = context
         .repository
         .change(context.operation, path, &content, expected)?;

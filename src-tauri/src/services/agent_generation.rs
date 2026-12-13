@@ -73,12 +73,27 @@ impl AgentTurn<'_> {
         };
         self.system.truncate(mode.system_length);
         let prepared = mode.prepared;
-        let result = prepared.session.finish(reason);
-        if !result.cards.is_empty() {
-            self.seal_tree(false)?;
-            self.waiting_user = true;
-            self.goal_runtime.wait_for_user();
+        let preview = prepared.session.draft_preview();
+        let mut result = prepared.session.finish(reason);
+        let compared: std::collections::HashSet<_> = preview["comparisons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["draft"]["draftId"].as_str())
+            .collect();
+        result
+            .cards
+            .retain(|draft| !compared.contains(draft.draft_id.as_str()));
+        let selectable = !result.cards.is_empty();
+        if selectable || !compared.is_empty() {
+            // 纯对照没有可提交的 ID，不能把目标挂在等待采纳状态。
+            if selectable {
+                self.seal_tree(false)?;
+                self.waiting_user = true;
+                self.goal_runtime.wait_for_user();
+            }
             let data = json!({
+                "preview": preview,
                 "path": prepared.path,
                 "kind": prepared.kind,
                 "expectedVaultPath": prepared.expected_vault_path,
@@ -87,7 +102,7 @@ impl AgentTurn<'_> {
                 "adoptedIds": [],
                 "goalId": self.session.goal.as_ref().map(|goal| &goal.id),
                 "goalRevision": self.session.goal.as_ref().map(|goal| goal.revision),
-                "adoptionResolved": false,
+                "adoptionResolved": !selectable,
             });
             self.session
                 .messages

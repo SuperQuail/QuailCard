@@ -122,7 +122,7 @@ const wordCount = computed(() => (activeDocumentKind.value === "markdown" ? coun
 /** 状态栏单位：单词组显示「词」，独立卡组显示「卡」，Markdown 保持「字」。 */
 const wordUnit = computed(() => (activeDocumentKind.value === "wordGroup" ? "词" : activeDocumentKind.value === "cardDeck" ? "卡" : "字"));
 
-const { cardEditor, cardSaving, reselectCardSource, openCardEditor, openCardEditorFromSelection, handleCardEditorSave, editCard, handleDeleteCard } = useCardEditorFlow({ showToast });
+const { cardEditor, cardSaving, reselectCardSource, openCardEditor, openCardEditorFromSelection, handleCardEditorSave, editCard } = useCardEditorFlow({ showToast });
 
 /** 改名或移动成功后同步已加载卡片与编辑草稿的所属笔记；同步执行才能跟上连续多次移动。 */
 watch(lastNotePathChange, (change) => {
@@ -350,19 +350,6 @@ function focusCardInPanel(cardId: string): void {
   activeCardId.value = cardId;
   sidePanelTab.value = "cards";
   panelOpen.value = true;
-}
-
-/** 删除卡片前先确认，避免误触销毁复习历史。 */
-async function confirmDeleteCard(cardId: string): Promise<void> {
-  const confirmed = await askConfirm({
-    title: "删除这张卡片？",
-    body: "该卡片及其复习记录将被删除，此操作不可恢复。",
-    confirmLabel: "删除卡片",
-    danger: true,
-  });
-  if (confirmed) {
-    await handleDeleteCard(cardId);
-  }
 }
 
 /** 保存每日复习上限偏好并给出确认提示。 */
@@ -700,7 +687,8 @@ watch(() => theme.value, applyTheme);
         @send="agent.send" @stop="agent.stop" @new-session="agent.select()" @session="agent.select" @delete-session="agent.deleteSession"
         @close="agentState.open = false" @settings="settingsOpen = true"
         @draft="agentState.draft = $event" @scope="agentState.selectedPaths = $event"
-        @action="agent.action" @memory="agent.saveMemory" @adopt="agent.adopt" />
+        :answering-card-operation="agentState.answeringCardOperation" @resolve-card-confirmation="agent.resolveCardConfirmation"
+        @action="agent.action" @memory="agent.saveMemory" @adopt="agent.adopt" @dismiss-drafts="agent.dismissDrafts" />
       <ReviewWorkspace
         v-if="reviewSession.id" v-show="reviewSession.open" :key="reviewSession.id"
         :title="reviewSession.title" :note-path="reviewSession.notePath" :include-all="reviewSession.includeAll"
@@ -801,7 +789,7 @@ watch(() => theme.value, applyTheme);
             :word-group="activeDocumentKind === 'wordGroup'"
             :card-deck="activeDocumentKind === 'cardDeck'"
             @edit-card="editCard"
-            @delete-card="(id) => void confirmDeleteCard(id)"
+            :confirm="askConfirm"
             @add-card="openCardEditor(activeNoteCards[0]?.kind ?? 'qa')"
             @open-ai-split="openAiSplit"
             @start-review="() => void startReviewCurrent()"

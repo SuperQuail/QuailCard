@@ -19,9 +19,19 @@ export interface AgentInput {
   sessionId: string; requestId: string; content: string; providerId: string; selectedPaths: string[];
   images?: NonNullable<import("./generation").GenerationInput["images"]>;
 }
+/** 仅来自当前任务的真实预览。前端只能答复操作身份，不回传路径、数量或待删卡片。 */
+export interface AgentCardConfirmation {
+  operationId: string;
+  path: string;
+  action: "trash" | "permanent";
+  count: number;
+  totalChanges: number;
+  titles: string[];
+}
 /** 完整状态快照通过 sequence 防止迟到覆盖。 */
 export interface AgentRun {
   textMessageId?: string;
+  pendingCardConfirmation?: AgentCardConfirmation | null;
   id: string; sessionId: string; state: AgentRunState;
   goalPhase?: string; waitingReason?: string | null;
   sequence: number; text: string; phase: string; pendingWrite: string | null; pendingWriteId: string | null; error: string | null;
@@ -41,7 +51,16 @@ export interface AgentObservation {
 }
 /** 后端白名单摘要不携带原始参数、结果正文或供应商重放。 */
 export interface AgentToolDetail { label: string; value: string }
+export type AgentToolDelivery = "pending" | "sent" | "compressed" | "omitted" | "unknown" | "notSent";
+/** 仅包含后端脱敏后的展示内容，缺失字段不从协议推断。 */
+export interface AgentToolInspection {
+  arguments?: unknown; result?: unknown; sent?: unknown; previousArguments?: unknown;
+  delivery: AgentToolDelivery; partialArguments: boolean; truncated: boolean;
+  imageCount: number; sentImageCount: number; thumbnails: string[];
+  durationMs?: number; resultChars: number; sentChars: number;
+}
 export interface AgentToolRow {
+  traceSessionId?: string; durationMs?: number; delivery?: AgentToolDelivery;
   id: string; name: string; state: "running" | "ok" | "error"; summary: string;
   details?: AgentToolDetail[]; errorCode?: string | null;
 }

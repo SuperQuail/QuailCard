@@ -232,6 +232,7 @@ async fn read_only_child_cannot_write_notes() {
         scope: &[],
         write_scope: WriteAuthority::Scoped(&[]),
         operation: "write-scope-test",
+        control: None,
     };
     let registry = tools::registry();
     let create = registry

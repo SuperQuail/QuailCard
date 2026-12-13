@@ -25,6 +25,22 @@ pub async fn agent_session(
     crate::agent_observation::read(&app, move |files| files.public_session(&id)).await
 }
 
+/// 按历史行身份懒加载业务详情，根与子会话复用观察接口的父链鉴权。
+#[tauri::command]
+pub async fn agent_tool_inspection(
+    app: tauri::AppHandle,
+    session_id: String,
+    target_id: String,
+    row_id: String,
+) -> Result<crate::agent_models::AgentToolInspection, CommandError> {
+    crate::agent_observation::read(&app, move |files| {
+        let child = (target_id != session_id).then_some(target_id.as_str());
+        crate::agent_observation::authorize_history(files, &session_id, child)?;
+        crate::agent_public_history::inspection::inspect(&files.session(&target_id)?, &row_id)
+    })
+    .await
+}
+
 /// 手动压缩不加载凭据，配置读取与磁盘工作均离开 UI 线程。
 #[tauri::command(async)]
 pub fn agent_compact_context(
@@ -95,6 +111,19 @@ pub async fn agent_pending_writes(
     let control = crate::agent_writes::root(&app, window.label(), &id)?;
     Ok(crate::agent_writes::pending(&control))
 }
+/// 只接收根运行所属窗口对当前预览的决定，卡片、版本和范围均由后端保管。
+#[tauri::command]
+pub fn agent_resolve_card_confirmation(
+    app: tauri::AppHandle,
+    window: Window,
+    id: String,
+    operation_id: String,
+    approved: bool,
+) -> Result<(), CommandError> {
+    crate::agent_writes::root(&app, window.label(), &id)?
+        .resolve_card_confirmation(&operation_id, approved)
+}
+
 /// 删除委派给组合层执行，命令不处理会话文件。
 #[tauri::command]
 pub fn agent_delete_session(app: tauri::AppHandle, id: String) -> Result<(), CommandError> {
@@ -148,6 +177,17 @@ pub async fn agent_adopt_cards(
     draft_ids: Vec<String>,
 ) -> Result<AgentSession, CommandError> {
     agent_bridge::adopt(&app, &session_id, &message_id, &draft_ids).await
+}
+
+/// 暂不采纳只解决当前会话的待选批次，不触发卡片写入。
+#[tauri::command]
+pub fn agent_dismiss_card_drafts(
+    app: tauri::AppHandle,
+    session_id: String,
+    message_id: String,
+) -> Result<AgentSession, CommandError> {
+    app.state::<AgentTasks>().ensure_idle()?;
+    agent_bridge::files(&app)?.dismiss_card_drafts(&session_id, &message_id)
 }
 
 /// 差异按稳定操作 ID 加载。

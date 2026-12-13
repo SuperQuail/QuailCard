@@ -39,7 +39,6 @@ mod path_locks;
 mod write_scope;
 
 /// 测试与并发契约验证使用同一把按路径锁，不另造第二套串行化。
-#[cfg(test)]
 pub(crate) use path_locks::lock as lock_note_path;
 #[cfg(test)]
 #[path = "agent_tests.rs"]
@@ -174,6 +173,25 @@ impl AgentFiles {
         let _: Option<AgentMemory> = envelope::load_json(&path, &CORRUPT)?;
         envelope::save_json(&path, &memory)?;
         Ok(memory)
+    }
+
+    /// 暂不采纳保留草稿与既有采纳记录，后续可以从原消息重新选择。
+    pub(crate) fn dismiss_card_drafts(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<AgentSession, CommandError> {
+        let mut session = self.session(session_id)?;
+        let message = session
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message_id && m.kind == "drafts" && m.data["cards"].is_array())
+            .ok_or_else(|| CommandError::validation("卡片草稿消息不存在"))?;
+        if message.data["adoptionResolved"] != true {
+            message.data["adoptionResolved"] = json!(true);
+            self.save_session(&session)?;
+        }
+        Ok(crate::agent_public_history::project(session))
     }
 
     /// 复习消息只保存界面快照，评分仍由已有复习命令负责。

@@ -1,6 +1,12 @@
 //! 单次模型请求与工具批次的执行；生命周期与续轮由外层持有。
 use super::*;
+use crate::agent_public_history::capture;
 use crate::services::agent_write_scope::WriteAuthority;
+use std::time::Instant;
+
+#[path = "agent_validation_guard.rs"]
+mod guard;
+pub(super) use guard::ValidationGuard;
 
 impl TurnStep for AgentTurn<'_> {
     /// 记录文本、执行工具并更新会话；结束原因由统一骨架解读。
@@ -17,6 +23,8 @@ impl TurnStep for AgentTurn<'_> {
                 self.receive_children()?;
             }
             let control = self.control;
+            let show_ids = crate::agent_public_history::visible::requested(&self.input.content);
+            control.set_show_ids(show_ids);
             let repository = self.ports.repository;
             let model = self.ports.model;
             let message_id = uuid::Uuid::now_v7().to_string();
@@ -42,7 +50,8 @@ impl TurnStep for AgentTurn<'_> {
                 }
             };
             // 拆卡模式下工具集随模式切换，声明在每次请求前重新生成。
-            let definitions = self.tool_definitions();
+            let mut definitions = self.tool_definitions();
+            self.rejected.filter_next(&mut definitions);
             history::prepare(
                 self.session,
                 &mut self.history,
@@ -60,11 +69,15 @@ impl TurnStep for AgentTurn<'_> {
             } else {
                 None
             };
+            let confirming = capture::attempting(self.session);
             let (reply, reported) = tokio::select! { biased;
                 _ = control.cancelled() => return self.cancel().map(|_| TurnOutcome::Finish),
                 reply = model.call_metered(&self.system, &self.history, &definitions, &delta, &reasoning, "") => reply?,
             };
             drop(_permit);
+            if confirming {
+                capture::delivered(self.session, &self.history);
+            }
             // 推理排在正文之前，历史顺序与展示顺序一致。
             let thought_text = thought
                 .lock()
@@ -73,13 +86,15 @@ impl TurnStep for AgentTurn<'_> {
             if let Some(usage) = &mut self.session.context_usage {
                 usage.settle(reported, &reply.replay, &thought_text);
             }
+            let thought_text = crate::agent_public_history::visible::clean(&thought_text, show_ids);
+            let visible_text = crate::agent_public_history::visible::clean(&reply.text, show_ids);
             if !thought_text.is_empty() {
                 let mut message = tools::block("reasoning", &thought_text, Value::Null);
                 message.id = reasoning_message_id.clone();
                 self.session.messages.push(message);
             }
-            if !reply.text.is_empty() {
-                let mut message = tools::block("text", &reply.text, Value::Null);
+            if !visible_text.trim().is_empty() {
+                let mut message = tools::block("text", &visible_text, Value::Null);
                 message.id = message_id.clone();
                 self.session.messages.push(message);
             }
@@ -111,11 +126,7 @@ impl TurnStep for AgentTurn<'_> {
             let receipt_calls = reply
                 .calls
                 .iter()
-                // 中立展示只保存类型白名单参数；禁止复制 URL、正文或供应商输入。
-                .map(|call| {
-                    json!({"id":call.id,"name":call.name,
-                    "arguments":crate::agent_public_history::safe_arguments(&call.arguments)})
-                })
+                .map(|call| capture::call(&call.id, &call.name, &call.arguments))
                 .collect::<Vec<_>>();
             let mut exchange =
                 json!({"assistant":reply.replay,"results":pending,"calls":receipt_calls});
@@ -129,7 +140,9 @@ impl TurnStep for AgentTurn<'_> {
             let mut generation_finish = None;
             // 拆卡模式：同一条响应里的生成调用合成一批交给生成管线，
             // 这样 plan→lookup→emit→finish 的执行顺序与词典延迟规则都保持生效。
+            let exchange_id = self.session.messages[exchange_index].id.clone();
             let mut generated_calls = std::collections::HashMap::new();
+            let mut batch_duration = std::time::Duration::ZERO;
             if let Some(mode) = self.generation.as_mut() {
                 let calls = reply
                     .calls
@@ -138,8 +151,10 @@ impl TurnStep for AgentTurn<'_> {
                     .cloned()
                     .collect::<Vec<_>>();
                 if !calls.is_empty() {
+                    let started = Instant::now();
                     let (contents, progressed, finished) =
                         run_generation_batch(self.ports.dictionary, mode, &calls, control).await;
+                    batch_duration = started.elapsed();
                     generated_calls = contents;
                     progress |= progressed;
                     generation_finish = finished;
@@ -158,14 +173,23 @@ impl TurnStep for AgentTurn<'_> {
                         serde_json::from_str::<Value>(&content).unwrap_or(Value::String(content));
                     let result_message = tools::tool_message(&call.id, &value, &[]);
                     exchange["results"][call_index] = result_message.clone();
+                    let call_trace = &mut exchange["calls"][call_index];
+                    call_trace["inspection"]["batch"] = json!(true);
+                    self.history.push(capture::complete(
+                        call_trace,
+                        &exchange_id,
+                        batch_duration,
+                        result_message,
+                    ));
                     self.session.messages[exchange_index].data = exchange.clone();
-                    self.history.push(result_message);
+                    self.rejected.clear();
                     repository.save_session(self.session)?;
                     continue;
                 }
                 if control.is_cancelled() {
                     return self.cancel().map(|_| TurnOutcome::Finish);
                 }
+                let started = Instant::now();
                 let operation = uuid::Uuid::now_v7().to_string();
                 // 写入授权在派生后不可变；取局部快照，避免与运行态工具的可变借用冲突。
                 let write_scope = self.session.write_scope.clone();
@@ -184,6 +208,7 @@ impl TurnStep for AgentTurn<'_> {
                     scope: &self.input.selected_paths,
                     write_scope: authority,
                     operation: &operation,
+                    control: Some(control),
                 };
                 let tool = self.registered.iter().find(|t| t.spec.name == call.name);
                 let runtime_tool = self
@@ -198,6 +223,8 @@ impl TurnStep for AgentTurn<'_> {
                         "GENERATION_ACTIVE",
                         "请先完成当前拆卡任务，不要重新开始",
                     ))
+                } else if self.rejected.blocks(&call) {
+                    Err(CommandError::new("TOOL_REPEAT_BLOCKED", "相同参数已连续校验失败，本次未再执行。请查看上次错误并修正参数，或说明缺少的依据。"))
                 } else if let Some(tool) = runtime_tool {
                     runtime_tools::invoke(&tool, self, &call.arguments).await
                 } else if let Some(tool) = tool {
@@ -208,6 +235,10 @@ impl TurnStep for AgentTurn<'_> {
                                 name: call.name.clone(),
                                 label: tool.spec.description,
                             });
+                            // 卡片批次有自己的撤销日志，实际写入前同样要等编辑器完成当前保存。
+                            let card_write = crate::services::card_tools::CARD_WRITES
+                                .contains(&tool.spec.name)
+                                && call.arguments["dryRun"] != true;
                             if tool.spec.writes() {
                                 // 日志身份先保存，崩溃后仍能从会话找到待核对改动。
                                 self.session.messages.push(tools::block(
@@ -216,6 +247,11 @@ impl TurnStep for AgentTurn<'_> {
                                     json!({"changeId":operation,"path":call.arguments["path"]}),
                                 ));
                                 repository.save_session(self.session)?;
+                            }
+                            // 删除由处理器在真实预览获批后握手，避免轮询被保存等待阻塞。
+                            if (tool.spec.writes() || card_write)
+                                && !tools::confirmation::required(tool.spec.name, &call.arguments)
+                            {
                                 // 写前继续等待编辑器确认；用户取消仍能唤醒等待并清除标记。
                                 control
                                     .confirm_write(
@@ -235,7 +271,7 @@ impl TurnStep for AgentTurn<'_> {
                             } else {
                                 (tool.handler)(&context, &call.arguments)
                             };
-                            if tool.spec.writes() {
+                            if tool.spec.writes() || card_write {
                                 control.update(|s| {
                                     s.pending_write = None;
                                     s.pending_write_id = None;
@@ -247,6 +283,8 @@ impl TurnStep for AgentTurn<'_> {
                 } else {
                     Err(CommandError::validation("模型调用了未注册工具"))
                 };
+                let elapsed = started.elapsed();
+                self.rejected.record(&call, result.as_ref().err());
                 let (value, images) = match result {
                     Ok(outcome) => {
                         // 重复调用仍然执行（文件可能已变化），但把「与上一步相同」明确回给模型。
@@ -286,6 +324,13 @@ impl TurnStep for AgentTurn<'_> {
                         }
                     }
                     Err(error) => {
+                        // 拒绝或预览过期后暂停整轮，阻止同批及后续模型自动重试删除。
+                        pause |= error.code == "CARD_DELETE_CANCELLED"
+                            || (tools::confirmation::required(&call.name, &call.arguments)
+                                && matches!(
+                                    error.code,
+                                    "CARD_REVISION_CONFLICT" | "AGENT_NOTE_CONFLICT"
+                                ));
                         if let Some(pending) = self
                             .session
                             .messages
@@ -294,11 +339,22 @@ impl TurnStep for AgentTurn<'_> {
                         {
                             pending.data["state"] = json!("failed");
                         }
-                        self.session.messages.push(tools::block(
-                            "status",
-                            &error.message,
-                            Value::Null,
-                        ));
+                        // 精确的 evidence 下标和修复提示留在工具结果供模型重试。
+                        let status = if error.code == "GOAL_INCOMPLETE"
+                            && error.message.contains("evidence")
+                        {
+                            "目标尚未通过验收，正在核对完成条件。".to_owned()
+                        } else {
+                            crate::agent_public_history::visible::clean(&error.message, show_ids)
+                        };
+                        // 终态后同批剩余调用仅记录拒绝收据，避免等待提示盖过最终总结。
+                        if !self.terminal_goal && !status.trim().is_empty() {
+                            self.session.messages.push(tools::block(
+                                "status",
+                                &status,
+                                Value::Null,
+                            ));
+                        }
                         (json!({"ok":false,"error":error}), Vec::new())
                     }
                 };
@@ -306,11 +362,22 @@ impl TurnStep for AgentTurn<'_> {
                 let mut record = tools::tool_message(&call.id, &value, &[]);
                 if !images.is_empty() {
                     record["imageCount"] = json!(images.len());
+                    capture::pictures(
+                        &mut exchange["calls"][call_index],
+                        &self.session.id,
+                        &exchange_id,
+                        call_index,
+                        images.iter().map(|image| image.data_base64.as_str()),
+                    );
                 }
                 exchange["results"][call_index] = record;
+                self.history.push(capture::complete(
+                    &mut exchange["calls"][call_index],
+                    &exchange_id,
+                    elapsed,
+                    tools::tool_message(&call.id, &value, &images),
+                ));
                 self.session.messages[exchange_index].data = exchange.clone();
-                self.history
-                    .push(tools::tool_message(&call.id, &value, &images));
                 repository.save_session(self.session)?;
             }
             // 生成结束：模型说明原因，或清单已全部落地（数量上限模式）。

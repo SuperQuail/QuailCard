@@ -136,6 +136,51 @@ pub struct AgentToolRow {
     /// 只允许已知错误码，未知代码不回显。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error_code: String,
+    /// 仅对可按当前知识库权限重新定位的调用提供懒加载入口。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<ToolDelivery>,
+}
+
+/// 只描述该调用后的首次模型请求。请求异常时无法断言服务端是否收到了内容。
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolDelivery {
+    Pending,
+    Sent,
+    Compressed,
+    Omitted,
+    NotSent,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// 仅在用户展开工具时返回；含脱敏业务内容，不含供应商回放或认证上下文。
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolInspection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_arguments: Option<Value>,
+    pub delivery: ToolDelivery,
+    pub partial_arguments: bool,
+    pub truncated: bool,
+    pub image_count: u64,
+    pub sent_image_count: u64,
+    pub thumbnails: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub result_chars: usize,
+    pub sent_chars: usize,
 }
 
 /// 标签来自静态白名单，值仅为有界数字、布尔描述或标准 UUID。
@@ -201,6 +246,18 @@ impl AgentInput {
     }
 }
 
+/// 仅供发起窗口显示的实时摘要，操作参数和一次性许可都不进入会话历史。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCardConfirmation {
+    pub operation_id: String,
+    pub path: String,
+    pub action: &'static str,
+    pub count: usize,
+    pub total_changes: usize,
+    pub titles: Vec<String>,
+}
+
 /// 状态查询返回完整快照，递增序号用于丢弃迟到响应。
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +272,7 @@ pub struct AgentRun {
     pub reasoning: String,
     pub reasoning_message_id: String,
     pub phase: String,
+    pub pending_card_confirmation: Option<PendingCardConfirmation>,
     pub pending_write: Option<String>,
     pub pending_write_id: Option<String>,
     pub error: Option<String>,

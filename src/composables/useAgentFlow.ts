@@ -1,10 +1,11 @@
 import { deleteAgentSession, agentState, openAgent, sendAgentMessage, selectAgentSession, stopAgent, showAgentChange, undoAgent, saveAgentMemory, adoptAgentCards } from "../services/stores/agentStore";
+import { expandAgentScope } from "../domain/agentScope";
 import { agentReviewFlow } from "../services/agentReview";
 import { useAgentStudy } from "./useAgentStudy";
 import { notes, activeNotePath } from "../services/stores/noteStore";
 import type { AgentMessage } from "../domain/agent";
 import { resolveError } from "../utils/errorMessage";
-import { agentChildDetail, agentChildren, pasteAgentImages, removeAgentImage } from "../services/stores/agentStore";
+import { agentChildDetail, agentChildren, pasteAgentImages, removeAgentImage, resolveAgentCardConfirmation, dismissAgentCardDrafts } from "../services/stores/agentStore";
 
 /** 工作区只将受控展示事件交给用例，不接触后端命令或全量应用状态。 */
 export function useAgentFlow(options: { selectNote: (path: string) => Promise<void>; openSplit: () => void; showToast: (message: string) => void }) {
@@ -25,8 +26,20 @@ export function useAgentFlow(options: { selectNote: (path: string) => Promise<vo
     catch (error) { options.showToast(resolveError(error)); }
   }
   /** 消息身份绑定复习状态，切换笔记后可继续同一轮。 */
-  function reviewFlow(message: AgentMessage) { return agentReviewFlow(agentState.session!.id, message); }
+  function reviewFlow(message: AgentMessage) {
+    const session = agentState.session!;
+    let scope: string[] | null = session.selectedPaths;
+    try {
+      const selected = expandAgentScope(agentState.selectedPaths, notes.value);
+      if (selected.length) {
+        scope = scope.length ? scope.filter(path => selected.includes(path)) : selected;
+        if (!scope.length) scope = null;
+      }
+    } catch { scope = null; }
+    return agentReviewFlow(session.id, message, scope);
+  }
   /** 停止失败保留任务状态供用户重试。 */
   async function stop(): Promise<void> { try { await stopAgent(); } catch (error) { agentState.error = resolveError(error); } }
-  return { study: useAgentStudy(options.showToast), ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory, adopt: adoptAgentCards };
+  return { study: useAgentStudy(options.showToast, path => action("note", path)), ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory,
+    adopt: adoptAgentCards, dismissDrafts: dismissAgentCardDrafts, resolveCardConfirmation: resolveAgentCardConfirmation };
 }

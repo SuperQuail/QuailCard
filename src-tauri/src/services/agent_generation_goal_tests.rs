@@ -156,6 +156,48 @@ async fn generated_drafts_immediately_wait_for_user() {
     assert_waiting_drafts(&files, &session, &run);
 }
 
+/// 通过真实注册与校验入口，达到目标后无需模型再调用结束工具。
+#[tokio::test]
+async fn mixed_generation_honors_options_and_stops_at_target() {
+    let (_root, files, mut session) = generation_fixture();
+    let start = fixed(reply(
+        "generate_cards",
+        json!({
+            "path":"a.md", "kind":"mixed", "mode":"supplement", "targetCount":1,
+            "scope":{"startLine":1,"endLine":1},
+            "options":{"includeDetail":false,"avoidDuplicates":false,"attachSource":false,
+                "includeRubric":false,"preserveOriginalQuestions":false}, "instructions":"挖空关键词"
+        }),
+    ));
+    let mut calls = card_calls();
+    calls.truncate(2);
+    calls[0].arguments = json!({"items":[{"itemId":"c","keyword":"考点","sourceRange":{"startLine":1,"endLine":1}}]});
+    calls[1].arguments = json!({"schema_version":1,"type_id":"cloze","itemId":"c",
+        "fields":{"front":"学习{{c1::材料}}","detail":"应清空"}});
+    let run = run_script(
+        &files,
+        &mut session,
+        "按行生成一张卡片",
+        vec![create(), start, fixed(multi_reply(calls))],
+    )
+    .await
+    .unwrap();
+    assert_waiting_drafts(&files, &session, &run);
+    let data = &session
+        .messages
+        .iter()
+        .find(|m| m.kind == "drafts")
+        .unwrap()
+        .data;
+    assert_eq!(data["cards"][0]["kind"], "cloze");
+    assert_eq!(data["cards"][0]["fields"]["detail"], "");
+    assert!(data["cards"][0]["source"].is_null());
+    assert!(data["cards"][0]["fields"].get("source").is_none());
+    assert_eq!(data["preview"]["request"]["scope"]["startLine"], 1);
+    assert_eq!(data["preview"]["request"]["options"]["avoidDuplicates"], false);
+    assert_eq!(data["preview"]["request"]["instructions"], "挖空关键词");
+}
+
 /// 仅恢复测试手动模拟已保存草稿；生产采纳路径仍由用户确认服务负责写入标记。
 async fn saved_draft(files: &AgentFiles, session: &mut AgentSession, resolved: bool) {
     run_script(files, session, "解释并生成卡片", vec![create(), wait()])

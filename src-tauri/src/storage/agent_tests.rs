@@ -1,6 +1,35 @@
 use super::*;
 use crate::storage::testutil::{self, TempDir};
 
+/// 暂不采纳只解除这一批的等待，重开后仍能看到原草稿和已处理身份。
+#[test]
+fn dismiss_drafts_preserves_choices_without_creating_cards() {
+    let root = TempDir::new();
+    let files = AgentFiles::new(root.path()).unwrap();
+    let mut session = files.create_session().unwrap();
+    for id in ["first", "second"] {
+        session.messages.push(crate::agent_models::AgentMessage {
+            id: id.into(),
+            kind: "drafts".into(),
+            data: json!({"path":"题单.md", "cards":[{"draftId":"a"},{"draftId":"b"}],
+                "adoptedIds":["a"], "adoptionResolved":false}),
+            ..Default::default()
+        });
+    }
+    files.save_session(&session).unwrap();
+    assert!(files.dismiss_card_drafts(&session.id, "missing").is_err());
+    for _ in 0..2 {
+        files.dismiss_card_drafts(&session.id, "second").unwrap();
+    }
+    let reopened = AgentFiles::new(root.path())
+        .unwrap()
+        .session(&session.id)
+        .unwrap();
+    session.messages[1].data["adoptionResolved"] = json!(true);
+    assert_eq!(json!(reopened), json!(session));
+    assert!(!root.path().join(".quailcard/题单.json").exists());
+}
+
 #[test]
 /// 删除仅移动指定会话，保留可恢复文件并拒绝路径穿越。
 fn session_deletion_is_scoped_and_recoverable() {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AgentObservation, AgentPendingWrite, AgentRun, AgentSession } from "../../domain/agent";
-vi.mock("../../api/agent", () => ({ observe: vi.fn(), pendingWrites: vi.fn(), children: vi.fn(), send: vi.fn(), status: vi.fn(), session: vi.fn(), sessions: vi.fn(), cancel: vi.fn(), acknowledgeWrite: vi.fn() }));
+vi.mock("../../api/agent", () => ({ observe: vi.fn(), pendingWrites: vi.fn(), children: vi.fn(), send: vi.fn(), status: vi.fn(), session: vi.fn(), sessions: vi.fn(), cancel: vi.fn(), acknowledgeWrite: vi.fn(), resolveCardConfirmation: vi.fn(), dismissCardDrafts: vi.fn(), adoptCards: vi.fn() }));
 vi.mock("./providerStore", () => ({ activeProviderId: { value: "model" } }));
 vi.mock("./noteStore", () => ({ noteOperationBusy: { value: false }, notePersistence: { flushAll: vi.fn() }, activeNotePath: { value: "" } }));
 vi.mock("../agentFiles", () => ({ coordinateAgentWrite: vi.fn(async (action: () => Promise<void>) => action()), undoAgentChange: vi.fn() }));
@@ -9,7 +9,9 @@ vi.mock("./cardStore", () => ({ loadActiveCards: vi.fn(), reloadActiveCards: vi.
 vi.mock("./reviewStore", () => ({ refreshStats: vi.fn() }));
 import * as api from "../../api/agent";
 import { noteOperationBusy } from "./noteStore";
-import { agentChildren, agentChildDetail, agentState, sendAgentMessage, stopAgent } from "./agentStore";
+import { agentChildren, agentChildDetail, agentState, sendAgentMessage, stopAgent,
+  resolveAgentCardConfirmation, dismissAgentCardDrafts, adoptAgentCards, selectAgentSession } from "./agentStore";
+import { coordinateAgentWrite } from "../agentFiles";
 
 /** 版本化会话只在持久内容变化时有新消息。 */
 function session(id = "root", content = "旧消息"): AgentSession {
@@ -40,6 +42,87 @@ beforeEach(() => {
 });
 /** 每个发送必须收尾，恢复时钟不会留下下一例的刷新任务。 */
 afterEach(() => { agentChildDetail.closeChild(); vi.useRealTimers(); });
+
+/** 等待删除批准与等待保存分别出现在两次观察中，测试真实轮询顺序。 */
+function startConfirmation(): Promise<void> {
+  agentState.open = true;
+  let count = 0;
+  vi.mocked(api.observe).mockImplementation(async () => {
+    count++;
+    if (count === 1) return observation("v1", session(), { ...run(2), pendingCardConfirmation: {
+      operationId: "op", action: "trash", path: "note.md", count: 1, totalChanges: 1, titles: ["原题"],
+    } });
+    if (count === 2 && agentState.open && !vi.mocked(api.cancel).mock.calls.length) {
+      return observation("v1", null, run(3), [write(requestId, "op")]);
+    }
+    return observation("v2", session(), run(4, "completed"));
+  });
+  return sendAgentMessage("移至回收站");
+}
+
+test("删除批准先匹配操作，失败可重试，双击只送达一次，之后才保存", async () => {
+  const sending = startConfirmation();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(api.acknowledgeWrite).not.toHaveBeenCalled();
+  await selectAgentSession("other");
+  expect(agentState.session?.id).toBe("root");
+  await resolveAgentCardConfirmation("another", "op", true);
+  await resolveAgentCardConfirmation(requestId, "stale", true);
+  expect(api.resolveCardConfirmation).not.toHaveBeenCalled();
+  vi.mocked(api.resolveCardConfirmation).mockRejectedValueOnce(new Error("暂时离线"));
+  await resolveAgentCardConfirmation(requestId, "op", true);
+  expect(agentState.answeringCardOperation).toBeNull();
+  expect(agentState.error).not.toBe("");
+  await Promise.all([resolveAgentCardConfirmation(requestId, "op", true), resolveAgentCardConfirmation(requestId, "op", true)]);
+  expect(api.resolveCardConfirmation).toHaveBeenCalledTimes(2);
+  expect(api.resolveCardConfirmation).toHaveBeenLastCalledWith(requestId, "op", true);
+  expect(agentState.answeringCardOperation).toBe("op");
+  await vi.advanceTimersByTimeAsync(500);
+  await sending;
+  expect(api.acknowledgeWrite).toHaveBeenCalledWith(requestId, requestId, "op");
+  expect(agentState.answeringCardOperation).toBeNull();
+  expect(agentState.error).toBe("");
+});
+
+test.each(["close", "stop"])("%s 时撤回等待，不批准、不保存，迟到点击无效", async action => {
+  const sending = startConfirmation();
+  await vi.advanceTimersByTimeAsync(0);
+  if (action === "close") agentState.open = false;
+  const stopping = action === "stop" ? stopAgent() : undefined;
+  await resolveAgentCardConfirmation(requestId, "op", true);
+  await vi.advanceTimersByTimeAsync(500);
+  await Promise.all([sending, stopping]);
+  await resolveAgentCardConfirmation(requestId, "op", true);
+  if (action === "close") expect(api.resolveCardConfirmation).toHaveBeenCalledWith(requestId, "op", false);
+  else expect(api.cancel).toHaveBeenCalledWith(requestId);
+  expect(api.resolveCardConfirmation).not.toHaveBeenCalledWith(requestId, "op", true);
+  expect(api.acknowledgeWrite).not.toHaveBeenCalled();
+});
+
+test("暂不采纳只解决草稿，后续主动选择可重试且一次只保存一份", async () => {
+  const history = session();
+  history.messages[0].kind = "drafts";
+  history.messages[0].data = { cards: [{ draftId: "id" }], adoptionResolved: false };
+  agentState.session = history;
+  const resolved = structuredClone(history);
+  resolved.messages[0].data!.adoptionResolved = true;
+  vi.mocked(api.dismissCardDrafts).mockResolvedValue(resolved);
+  await adoptAgentCards("m", []);
+  await dismissAgentCardDrafts("m");
+  expect(api.dismissCardDrafts).toHaveBeenCalledWith("root", "m");
+  expect(coordinateAgentWrite).not.toHaveBeenCalled();
+  expect(api.adoptCards).not.toHaveBeenCalled();
+  expect(agentState.session?.messages[0].data?.adoptionResolved).toBe(true);
+  vi.mocked(api.adoptCards).mockRejectedValueOnce(new Error("保存失败")).mockResolvedValueOnce(resolved);
+  await adoptAgentCards("m", ["id"]);
+  expect(agentState.loading).toBe(false);
+  expect(agentState.error).not.toBe("");
+  await Promise.all([adoptAgentCards("m", ["id"]), adoptAgentCards("m", ["id"])]);
+  expect(api.adoptCards).toHaveBeenCalledTimes(2);
+  expect(api.adoptCards).toHaveBeenCalledWith("root", "m", ["id"]);
+  expect(agentState.draft).toBe("保留");
+  expect(agentState.error).toBe("");
+});
 
 test("无变化历史不重读或替换，状态与终态仍正常推进", async () => {
   let count = 0;

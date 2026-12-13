@@ -1,7 +1,7 @@
 //! 拆卡准备适配器；只做笔记读取与已有校验，不再驱动独立的生成执行器。
 use crate::{
     agent_bridge,
-    ai::{validate_generation_input, GenerationSession},
+    ai::GenerationSession,
     card_generation::note_content_hash,
     error::CommandError,
     models::{GenerationContext, GenerationInput, ProviderConfig},
@@ -33,7 +33,12 @@ pub(crate) async fn prepare_note_generation(
         .to_string_lossy()
         .to_string();
     // 卡片类型决定学习方式，映射与拆卡对话框保持一致。
-    let modes = [("qa", "ai-review"), ("vocabulary", "dictation")];
+    let modes = [
+        ("qa", "ai-review"),
+        ("vocabulary", "dictation"),
+        ("cloze", "self-review"),
+        ("mixed", "ai-review"),
+    ];
     let mode = modes
         .iter()
         .find(|entry| entry.0 == kind)
@@ -59,7 +64,7 @@ pub(crate) async fn prepare_note_generation(
             selection: None,
         }),
     };
-    validate_generation_input(&input)?;
+    // 两个入口都在截取指定范围后校验材料大小，允许长笔记按章节拆卡。
     let storage = app.state::<Storage>();
     let snapshot = storage.validate_generation_context(&input)?;
     let session = GenerationSession::prepared(&input, snapshot.note_content, &snapshot.cards);

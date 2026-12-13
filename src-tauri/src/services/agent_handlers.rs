@@ -203,12 +203,31 @@ fn change(
 
 /// 正式复习交给用户交互，不向模型暴露写入评分工具。
 pub(super) fn review(context: &ToolContext<'_>, args: &Value) -> Result<ToolOutcome, CommandError> {
-    let mut paths = args["paths"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect::<Vec<_>>();
+    let mut filter: crate::models::ReviewQueueFilter = serde_json::from_value(args.clone())
+        .map_err(|_| CommandError::validation("复习参数格式错误"))?;
+    let practice = args.get("practiceOnly").map_or(Ok(false), |v| {
+        v.as_bool()
+            .ok_or_else(|| CommandError::validation("practiceOnly 必须是布尔值"))
+    })?;
+    if !matches!(
+        filter.mode.as_str(),
+        "today" | "notes" | "cards" | "weak" | "wrong" | "new" | "random"
+    ) || filter.limit.is_some_and(|n| !(1..=200).contains(&n))
+        || filter.order.as_deref().is_some_and(|o| {
+            !matches!(
+                o,
+                "default" | "difficulty" | "due" | "weak" | "random" | "source" | "input"
+            )
+        })
+        || filter.card_ids.iter().any(|id| id.trim().is_empty())
+        || ((filter.mode == "cards" || filter.order.as_deref() == Some("input"))
+            && filter.card_ids.is_empty())
+    {
+        return Err(CommandError::validation(
+            "复习模式、卡片范围、数量或排序无效",
+        ));
+    }
+    let mut paths = std::mem::take(&mut filter.paths);
     if paths.is_empty() {
         paths = context.scope.to_vec();
     }
@@ -219,10 +238,19 @@ pub(super) fn review(context: &ToolContext<'_>, args: &Value) -> Result<ToolOutc
     if args["mode"] == "notes" && paths.is_empty() {
         return Err(CommandError::validation("指定笔记复习需要选择笔记"));
     }
-    let data = json!({"paths":paths,"includeAll":args["mode"] == "notes"});
+    let data = json!({
+        "mode":filter.mode, "paths":paths, "includeAll":filter.mode == "notes",
+        "cardIds":filter.card_ids, "order":filter.order, "limit":filter.limit,
+        "practiceOnly":practice
+    });
+    let title = if practice {
+        "仅练习"
+    } else {
+        "正式复习"
+    };
     Ok(ToolOutcome {
         value: json!({"status":"waitingForUser"}),
-        message: Some(block("review", "正式复习", data)),
+        message: Some(block("review", title, data)),
         pause: true,
         generation: None,
         images: Vec::new(),
@@ -242,14 +270,16 @@ pub(super) fn enter_generation<'a, 'b>(
     Box::pin(async move {
         // 范围在后端执行阶段复核，模型不能借准备读取范围外的笔记。
         scoped(context.scope, string(args, "path"))?;
-        let prepared = context
+        let mut prepared = context
             .learning
             .prepare(string(args, "path"), string(args, "kind"))
             .await?;
+        let generation = prepared.session.configure(&mut prepared.input, args)?;
         Ok(ToolOutcome {
             value: json!({
                 "ok": true,
                 "mode": "cardGeneration",
+                "generation": generation,
                 "path": prepared.path,
                 "kind": prepared.kind,
                 "instruction": "已进入拆卡模式：先用 read_generation_material 分页读取固定材料快照，再用 plan_cards 提交考点与 sourceRange 行范围；有效条目保留，错误仅修正对应 itemId。emit_card 按 itemId 落地，不要重复抄写原文，最后 finish_generation 结束。"
@@ -305,61 +335,6 @@ pub(super) fn lookup_dictionary<'a, 'b>(
     })
 }
 
-/// 卡片工具必须走异步端口，同步占位只用于满足注册表结构。
-pub(super) fn list_cards_sync(_: &ToolContext<'_>, _: &Value) -> Result<ToolOutcome, CommandError> {
-    Err(CommandError::validation("卡片列表必须异步执行"))
-}
-
-/// 列出笔记卡片；先验证笔记存在且在允许范围内，模型看不到范围外卡片。
-pub(super) fn list_cards<'a, 'b>(
-    context: &'a ToolContext<'b>,
-    args: &'a Value,
-) -> AgentFuture<'a, ToolOutcome> {
-    Box::pin(async move {
-        let path = string(args, "path");
-        scoped(context.scope, path)?;
-        context.repository.read(path)?;
-        let value = context.cards.list(path).await?;
-        Ok(ToolOutcome {
-            value,
-            ..Default::default()
-        })
-    })
-}
-
-/// 删除卡片必须走异步端口，同步占位只用于满足注册表结构。
-pub(super) fn delete_card_sync(
-    _: &ToolContext<'_>,
-    _: &Value,
-) -> Result<ToolOutcome, CommandError> {
-    Err(CommandError::validation("删除卡片必须异步执行"))
-}
-
-/// 删除笔记下的一张卡片；范围与归属都在后端复核，模型不能跨范围删除。
-pub(super) fn delete_card<'a, 'b>(
-    context: &'a ToolContext<'b>,
-    args: &'a Value,
-) -> AgentFuture<'a, ToolOutcome> {
-    Box::pin(async move {
-        let path = string(args, "path");
-        scoped(context.scope, path)?;
-        context.repository.read(path)?;
-        let value = context.cards.delete(path, string(args, "cardId")).await?;
-        // 删除不可撤销：会话里留下可见的卡片块，用户能复查删了哪张。
-        let data = json!({
-            "path": value["path"],
-            "cardId": value["id"],
-            "front": value["front"],
-            "state": "deleted",
-        });
-        Ok(ToolOutcome {
-            value,
-            message: Some(block("card", "已删除卡片", data)),
-            ..Default::default()
-        })
-    })
-}
-
 /// 单词组创建必须走异步端口（写入后要同步卡片），同步占位只满足注册表结构。
 pub(super) fn create_word_group_sync(
     _: &ToolContext<'_>,
@@ -385,7 +360,8 @@ pub(super) fn create_word_group<'a, 'b>(
                 "同名单词组已存在，请改用 update_word_group",
             ));
         }
-        write_word_group(context, path, None, &entries, None).await
+        let document = word_group::build_document(None, &entries)?;
+        write_word_group(context, path, None, &document, None).await
     })
 }
 
@@ -411,9 +387,15 @@ pub(super) fn update_word_group<'a, 'b>(
         if expected.is_empty() {
             return Err(CommandError::validation("必须提交刚读取的 expectedHash"));
         }
-        let entries = word_group_entries(args)?;
+        let (update, content) = crate::structured_update::parse(args, "words")?;
+        let entries = word_group_entries(&content)?;
         let existing = match context.word_groups.load(path).await? {
-            Some(content) => Some(word_group::parse(&content)?),
+            Some(content) => {
+                if args["missingCardPolicy"] == "delete" {
+                    super::confirmation::check_source(&content, expected)?;
+                }
+                word_group::parse(&content)?
+            }
             None => {
                 return Err(CommandError::new(
                     "WORD_GROUP_NOT_FOUND",
@@ -421,7 +403,14 @@ pub(super) fn update_word_group<'a, 'b>(
                 ))
             }
         };
-        write_word_group(context, path, existing.as_ref(), &entries, Some(expected)).await
+        let document = word_group::update_document(Some(&existing), &entries, &update)?;
+        if args["missingCardPolicy"] == "delete" {
+            super::confirmation::pages(context, path, &existing.words, &document.words, |page| {
+                (&page.id, page.trashed, &page.word)
+            })
+            .await?;
+        }
+        write_word_group(context, path, Some(&existing), &document, Some(expected)).await
     })
 }
 
@@ -432,11 +421,10 @@ async fn write_word_group(
     context: &ToolContext<'_>,
     path: &str,
     existing: Option<&word_group::WordGroupDocument>,
-    entries: &[word_group::WordGroupEntry],
+    document: &word_group::WordGroupDocument,
     expected: Option<&str>,
 ) -> Result<ToolOutcome, CommandError> {
-    let document = word_group::build_document(existing, entries)?;
-    let content = word_group::serialize(&document)?;
+    let content = word_group::serialize(document)?;
     let change = context
         .repository
         .change(context.operation, path, &content, expected)?;

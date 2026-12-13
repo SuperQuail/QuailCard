@@ -38,6 +38,7 @@ mod paths;
 mod scheduler;
 mod services;
 mod storage;
+mod structured_update;
 mod vault;
 mod vault_crypto;
 mod vaultfs;
@@ -100,7 +101,9 @@ pub fn run() {
             agent_autonomy_commands::agent_interrupt_child,
             agent_autonomy_commands::agent_message_child,
             agent_commands::agent_observe_session,
+            agent_commands::agent_tool_inspection,
             agent_commands::agent_pending_writes,
+            agent_commands::agent_resolve_card_confirmation,
             agent_commands::agent_sessions,
             agent_commands::agent_create_session,
             agent_commands::agent_session,
@@ -115,6 +118,7 @@ pub fn run() {
             agent_commands::agent_save_memory,
             agent_commands::agent_save_review,
             agent_commands::agent_adopt_cards,
+            agent_commands::agent_dismiss_card_drafts,
             agent_commands::agent_compact_context,
             agent_progress_commands::agent_learning_state,
             agent_progress_commands::agent_save_learning_settings,
@@ -158,6 +162,7 @@ pub fn run() {
             commands::delete_folder,
             commands_links::get_backlinks,
             // 卡片与搜索
+            card_commands::card_maintenance,
             card_commands::save_card,
             card_commands::delete_card,
             card_commands::list_note_cards,

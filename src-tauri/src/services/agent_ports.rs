@@ -157,12 +157,27 @@ pub(crate) trait AgentLearning: Send + Sync {
     fn prepare<'a>(&'a self, path: &'a str, kind: &'a str) -> AgentFuture<'a, PreparedGeneration>;
 }
 
-/// 卡片管理端口：Agent 只按笔记列出与删除卡片，不接触卡片存储实现。
+/// 卡片管理端口绑定真实的资料范围，模型只能缩小该范围。
 pub(crate) trait AgentCards: Send + Sync {
-    /// 列出指定笔记的卡片安全摘要，供模型在删除前确认身份。
-    fn list<'a>(&'a self, note_path: &'a str) -> AgentFuture<'a, Value>;
-    /// 删除指定笔记下的一张卡片；实现方必须复核卡片确实属于该笔记。
-    fn delete<'a>(&'a self, note_path: &'a str, card_id: &'a str) -> AgentFuture<'a, Value>;
+    /// 目标完成时只核对现存文档的卡片版本。读取失败不得退回信任旧收据。
+    fn matches_revision(&self, path: &str, revision: u64, scope: &[String]) -> bool;
+
+    /// 内置删除的预览和提交均须复验运行所属知识库，提交只接收后端固定的请求。
+    fn execute_in_run(
+        &self,
+        control: &super::agent_tasks::AgentControl,
+        name: &str,
+        args: &Value,
+        scope: &[String],
+    ) -> Result<Value, CommandError>;
+
+    /// 名称经注册表固定，管理与查询共用窄端口。
+    fn manage<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+        scope: &'a [String],
+    ) -> AgentFuture<'a, Value>;
 }
 
 /// 单词组端口：Agent 只提交结构化字段，id 生成、写盘与卡片物化由用例层编排。

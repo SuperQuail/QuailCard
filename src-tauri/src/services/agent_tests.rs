@@ -73,6 +73,7 @@ fn read_note_pages_with_line_numbers_and_hash() {
         scope: &[],
         write_scope: crate::services::agent_write_scope::WriteAuthority::Root,
         operation: "read-test",
+        control: None,
     };
     let registered = tools::registry();
     let read = registered
@@ -496,6 +497,23 @@ async fn review_and_generation_pause_without_implicit_writes() {
     )
     .await;
     assert!(review.messages.iter().any(|m| m.kind == "review"));
+    for order in ["default", "difficulty"] {
+        let ordered = execute_fixture(
+            &files,
+            vec![],
+            vec![reply(
+                "start_review",
+                json!({"mode":"today","paths":[],"order":order}),
+            )],
+        )
+        .await;
+        let message = ordered
+            .messages
+            .iter()
+            .find(|m| m.kind == "review")
+            .unwrap();
+        assert_eq!(message.data["order"], order);
+    }
     files
         .change(&uuid::Uuid::now_v7().to_string(), "a.md", "material", None)
         .unwrap();
@@ -724,26 +742,40 @@ struct FakeCards {
 }
 
 impl AgentCards for FakeCards {
-    /// 固定返回一张可识别的卡片摘要，验证结果进入工具历史。
-    fn list<'a>(&'a self, note_path: &'a str) -> AgentFuture<'a, Value> {
-        Box::pin(async move {
-            Ok(json!({
-                "path": note_path,
-                "total": 1,
-                "truncated": false,
-                "items": [{"id":"card-1","kind":"qa","front":"问题","back":"答案"}],
-            }))
-        })
+    /// 测试端口和单页查询共用固定版本，用于模拟回执被后续改题作废。
+    fn matches_revision(&self, path: &str, revision: u64, scope: &[String]) -> bool {
+        revision == 2 && (scope.is_empty() || scope.iter().any(|item| item == path))
     }
 
-    /// 只记录删除参数；真实归属校验由存储适配器负责。
-    fn delete<'a>(&'a self, note_path: &'a str, card_id: &'a str) -> AgentFuture<'a, Value> {
+    /// 普通替身不模拟批准，破坏性操作另用临时知识库验证。
+    fn execute_in_run(
+        &self,
+        _: &AgentControl,
+        _: &str,
+        _: &Value,
+        _: &[String],
+    ) -> Result<Value, CommandError> {
+        panic!("未经运行授权不得访问删除端口")
+    }
+
+    /// 记录通过权限校验的请求，便于证明范围外的路径没有到达存储端口。
+    fn manage<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+        _: &'a [String],
+    ) -> AgentFuture<'a, Value> {
         Box::pin(async move {
-            self.deleted
-                .lock()
-                .unwrap()
-                .push((note_path.to_string(), card_id.to_string()));
-            Ok(json!({"path": note_path, "id": card_id, "kind": "qa", "front": "问题"}))
+            let path = args["path"].as_str().unwrap();
+            if name == "list_cards" {
+                return Ok(json!({"path":path,"total":1,"revision":2,"truncated":false,
+                    "items":[{"id":"card-1","kind":"qa","front":"问题","back":"答案"}]}));
+            }
+            let id = args["cardId"].as_str().unwrap();
+            self.deleted.lock().unwrap().push((path.into(), id.into()));
+            Ok(
+                json!({"path":path,"id":id,"kind":"qa","front":"问题","applied":true,"activeBefore":1,"activeAfter":0}),
+            )
         })
     }
 }
@@ -768,6 +800,7 @@ async fn card_tools_enforce_scope_before_port() {
         scope: &scope,
         write_scope: crate::services::agent_write_scope::WriteAuthority::Root,
         operation: "card-test",
+        control: None,
     };
     let registered = tools::registry();
     let list = registered
@@ -778,7 +811,8 @@ async fn card_tools_enforce_scope_before_port() {
         .iter()
         .find(|tool| tool.spec.name == "delete_card")
         .expect("delete_card 必须注册");
-    assert_eq!(delete.spec.schema["required"], json!(["path", "cardId"]));
+    assert_eq!(delete.spec.schema["required"], json!(["path"]));
+    assert!(delete.spec.schema["properties"]["cardIds"].is_object());
     assert_eq!(
         delete.spec.effect,
         crate::ai::tools::spec::ToolEffect::Mutate
@@ -795,21 +829,13 @@ async fn card_tools_enforce_scope_before_port() {
         .unwrap();
     assert_eq!(listed.value["items"][0]["front"], "问题");
 
-    let delete_args = json!({"path":"a.md","cardId":"card-1"});
-    let removed = (delete.async_handler.unwrap())(&context, &delete_args)
-        .await
-        .unwrap();
-    assert_eq!(removed.value["id"], "card-1");
-    assert_eq!(
-        *cards.deleted.lock().unwrap(),
-        [("a.md".to_string(), "card-1".to_string())]
-    );
-    // 删除不可撤销：必须留下用户可见的卡片块，而不是只回给模型。
-    let message = removed.message.expect("删除必须留下可见卡片块");
-    assert_eq!(message.kind, "card");
-    assert_eq!(message.data["state"], "deleted");
-    assert_eq!(message.data["front"], "问题");
+    let delete_args = json!({"path":"a.md","cardId":"card-1","confirmDelete":true});
+    let denied = (delete.async_handler.unwrap())(&context, &delete_args).await;
+    assert_eq!(denied.err().unwrap().code, "AGENT_WRITE_FORBIDDEN");
+    assert!(cards.deleted.lock().unwrap().is_empty());
 }
+
+include!("agent_card_confirmation_tests.rs");
 
 /// 单词组端口替身：默认没有已存在文件，借此覆盖"创建/更新"两条路径。
 static TEST_WORD_GROUPS: FakeWordGroups = FakeWordGroups {
@@ -887,197 +913,11 @@ fn word_group_context<'a>(
         scope: &[],
         write_scope: crate::services::agent_write_scope::WriteAuthority::Root,
         operation,
+        control: None,
     }
 }
 
-#[tokio::test]
-/// 创建单词组：后端生成页 id、真实写盘，并把内容交给同步端口物化卡片。
-async fn create_word_group_writes_document_and_syncs() {
-    let root = TempDir::new();
-    let files = AgentFiles::new(root.path()).unwrap();
-    let cards = FakeCards::default();
-    let word_groups = FakeWordGroups::with_existing(None);
-    let operation = uuid::Uuid::now_v7().to_string();
-    let context = word_group_context(&files, &cards, &word_groups, &operation);
-    let registered = tools::registry();
-    let create = registered
-        .iter()
-        .find(|tool| tool.spec.name == "create_word_group")
-        .expect("create_word_group 必须注册");
-    assert!(create.spec.writes());
-    assert!(create.async_handler.is_some());
-    assert_eq!(create.spec.schema["required"], json!(["path", "words"]));
+include!("agent_structured_tests.rs");
 
-    let args = json!({
-        "path": "英语/词汇.qword",
-        "words": [
-            {"word": "ephemeral", "phonetic": "/ɪˈfemərəl/", "meaning": "短暂的"},
-            {"word": "frugal", "meaning": "节俭的"}
-        ]
-    });
-    let outcome = (create.async_handler.unwrap())(&context, &args)
-        .await
-        .expect("创建成功");
-    assert_eq!(outcome.value["pages"], 2);
-    assert_eq!(outcome.value["cards"], 2);
-
-    // 真实落盘：目录按路径创建，文档可被领域解析且 id 非空。
-    let written = std::fs::read_to_string(root.path().join("英语/词汇.qword")).unwrap();
-    let document = crate::word_group::parse(&written).unwrap();
-    assert_eq!(document.words.len(), 2);
-    assert!(document.words.iter().all(|page| !page.id.is_empty()));
-    assert_eq!(document.words[0].meaning, "短暂的");
-
-    // 同步端口拿到同一份内容，用户可见的改动块也留下了。
-    let synced = word_groups.synced.lock().unwrap().clone();
-    assert_eq!(synced.len(), 1);
-    assert_eq!(synced[0], written);
-    let message = outcome.message.expect("写入必须留下可见改动块");
-    assert_eq!(message.kind, "change");
-    assert_eq!(message.data["pages"], 2);
-}
-
-#[tokio::test]
-/// 同名文件已存在时创建失败：不覆盖用户已有单词组。
-async fn create_word_group_rejects_existing_file() {
-    let root = TempDir::new();
-    let files = AgentFiles::new(root.path()).unwrap();
-    let cards = FakeCards::default();
-    let word_groups = FakeWordGroups::with_existing(Some("{}"));
-    let operation = uuid::Uuid::now_v7().to_string();
-    let context = word_group_context(&files, &cards, &word_groups, &operation);
-    let create = tools::registry()
-        .into_iter()
-        .find(|tool| tool.spec.name == "create_word_group")
-        .unwrap();
-    let args = json!({"path":"词汇.qword","words":[{"word":"ephemeral","meaning":"短暂的"}]});
-    let error = (create.async_handler.unwrap())(&context, &args)
-        .await
-        .err()
-        .expect("必须冲突");
-    assert_eq!(error.code, "AGENT_NOTE_CONFLICT");
-    assert!(!root.path().join("词汇.qword").exists());
-}
-
-#[tokio::test]
-/// 更新单词组：必须提交 hash，按单词沿用旧 id，未出现的页从文件里移除。
-async fn update_word_group_requires_hash_and_keeps_page_ids() {
-    let root = TempDir::new();
-    let files = AgentFiles::new(root.path()).unwrap();
-    let cards = FakeCards::default();
-    let word_groups = FakeWordGroups::for_root(root.path());
-    let create_operation = uuid::Uuid::now_v7().to_string();
-    let create = tools::registry()
-        .into_iter()
-        .find(|tool| tool.spec.name == "create_word_group")
-        .unwrap();
-    let created = json!({
-        "path": "词汇.qword",
-        "words": [
-            {"word": "ephemeral", "meaning": "短暂的"},
-            {"word": "frugal", "meaning": "节俭的"}
-        ]
-    });
-    (create.async_handler.unwrap())(
-        &word_group_context(&files, &cards, &word_groups, &create_operation),
-        &created,
-    )
-    .await
-    .unwrap();
-    let hash = files.read("词汇.qword").unwrap()["hash"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let before = crate::word_group::parse(
-        &std::fs::read_to_string(root.path().join("词汇.qword")).unwrap(),
-    )
-    .unwrap();
-    let ephemeral_id = before.words[0].id.clone();
-
-    let update = tools::registry()
-        .into_iter()
-        .find(|tool| tool.spec.name == "update_word_group")
-        .unwrap();
-    let update_operation = uuid::Uuid::now_v7().to_string();
-    let context = word_group_context(&files, &cards, &word_groups, &update_operation);
-    // 缺 hash：直接拒绝，避免覆盖并发修改。
-    let missing = json!({"path":"词汇.qword","words":[{"word":"ephemeral","meaning":"短暂的"}]});
-    assert_eq!(
-        (update.async_handler.unwrap())(&context, &missing)
-            .await
-            .err()
-            .unwrap()
-            .code,
-        "VALIDATION_ERROR"
-    );
-    // 留下其中一页：ephemeral 沿用旧 id，frugal 被删除。
-    let args = json!({
-        "path": "词汇.qword",
-        "expectedHash": hash,
-        "words": [{"word": "Ephemeral", "meaning": "短暂的（新）"}]
-    });
-    let outcome = (update.async_handler.unwrap())(&context, &args)
-        .await
-        .expect("更新成功");
-    assert_eq!(outcome.value["pages"], 1);
-    let after = crate::word_group::parse(
-        &std::fs::read_to_string(root.path().join("词汇.qword")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(after.words.len(), 1);
-    assert_eq!(after.words[0].id, ephemeral_id);
-    assert_eq!(after.words[0].meaning, "短暂的（新）");
-}
-
-#[tokio::test]
-/// 路径与内容守住边界：.md 不能用单词组工具，单词组也不能用 edit_note。
-async fn word_group_tools_enforce_path_and_field_rules() {
-    let root = TempDir::new();
-    let files = AgentFiles::new(root.path()).unwrap();
-    let cards = FakeCards::default();
-    let word_groups = FakeWordGroups::with_existing(None);
-    let operation = uuid::Uuid::now_v7().to_string();
-    let context = word_group_context(&files, &cards, &word_groups, &operation);
-    let registry = tools::registry();
-    let create = registry
-        .iter()
-        .find(|tool| tool.spec.name == "create_word_group")
-        .unwrap();
-    let md_path = json!({"path":"词汇.md","words":[{"word":"ephemeral","meaning":"短暂的"}]});
-    assert_eq!(
-        (create.async_handler.unwrap())(&context, &md_path)
-            .await
-            .err()
-            .unwrap()
-            .code,
-        "WORD_GROUP_PATH_INVALID"
-    );
-    let unknown = json!({"path":"词汇.qword","words":[{"word":"ephemeral","meaning":"短暂的","id":"hack"}]});
-    assert_eq!(
-        (create.async_handler.unwrap())(&context, &unknown)
-            .await
-            .err()
-            .unwrap()
-            .code,
-        "WORD_GROUP_INVALID"
-    );
-    let no_word = json!({"path":"词汇.qword","words":[{"meaning":"短暂的"}]});
-    assert_eq!(
-        (create.async_handler.unwrap())(&context, &no_word)
-            .await
-            .err()
-            .unwrap()
-            .code,
-        "WORD_GROUP_INVALID"
-    );
-
-    let edit = registry
-        .iter()
-        .find(|tool| tool.spec.name == "edit_note")
-        .unwrap();
-    let edit_args = json!({"path":"词汇.qword","content":"{}","expectedHash":"h"});
-    assert_eq!(
-        (edit.handler)(&context, &edit_args).err().unwrap().code,
-        "WORD_GROUP_TOOL_REQUIRED"
-    );
-}
+#[path = "agent_inspection_flow_tests.rs"]
+mod inspection_flow;

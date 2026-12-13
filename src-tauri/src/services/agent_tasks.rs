@@ -16,11 +16,14 @@ pub(crate) struct AgentControl {
     pub owner: String,
     pub root: String,
     state: Mutex<AgentRun>,
+    show_ids: AtomicBool,
     cancelled: AtomicBool,
     cancel_notify: Notify,
     ready: Notify,
     /// 已确认可写的操作身份；状态谓词不会被重复确认放大成下一次写入的许可。
     confirmed: Mutex<Option<String>>,
+    // 仅在运行状态锁内存取，保证摘要与一次性回执同时发布、同时失效。
+    card_reply: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     changed: Notify,
     /// 只保留弱引用，控制器不能与树形成生命周期环。
     subagents: Mutex<Option<std::sync::Weak<super::subagents::Subagents>>>,
@@ -100,10 +103,12 @@ impl AgentTasks {
                 phase: "准备资料".into(),
                 ..Default::default()
             }),
+            show_ids: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             cancel_notify: Notify::new(),
             ready: Notify::new(),
             confirmed: Mutex::new(None),
+            card_reply: Mutex::new(None),
             changed: Notify::new(),
             subagents: Mutex::new(None),
         });
@@ -188,9 +193,19 @@ impl AgentControl {
     pub(crate) fn is_execution(&self, id: &str) -> bool {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).id == id
     }
-    /// 快照完整克隆，客户端无需依赖不可靠的事件投递。
+    /// 仅本次请求可以显式要求列出标识，不从模型回复推断用户意图。
+    pub(crate) fn set_show_ids(&self, requested: bool) {
+        self.show_ids.store(requested, Ordering::Relaxed);
+    }
+    /// 主窗口、子任务和中断保存共用快照，先复制再处理，避免占用增量锁。
     pub(crate) fn snapshot(&self) -> AgentRun {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let mut run = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !self.show_ids.load(Ordering::Relaxed) {
+            use crate::agent_public_history::visible;
+            run.text = visible::live(&run.text, false);
+            run.reasoning = visible::live(&run.reasoning, false);
+        }
+        run
     }
     /// 每次可见变化递增序号，终态不能被迟到增量覆盖。
     pub(crate) fn update(&self, action: impl FnOnce(&mut AgentRun)) {
@@ -210,6 +225,79 @@ impl AgentControl {
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.cancel_notify.notify_waiters();
+        self.update(|state| self.clear_card_confirmation(state));
+    }
+    /// 停止或结束时销毁发送端，即使等待任务已被外层取消也不会残留可批准的摘要。
+    fn clear_card_confirmation(&self, state: &mut AgentRun) {
+        state.pending_card_confirmation = None;
+        self.card_reply
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+    /// 决定只能送达创建预览的调用栈；不占用编辑器握手，也不缓存可复用的同意标志。
+    pub(crate) async fn confirm_cards(
+        &self,
+        preview: crate::agent_models::PendingCardConfirmation,
+    ) -> Result<(), CommandError> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.update(|state| {
+            if !self.is_cancelled()
+                && state.pending_write.is_none()
+                && state.pending_card_confirmation.is_none()
+            {
+                *self.card_reply.lock().unwrap_or_else(|e| e.into_inner()) = Some(send);
+                state.pending_card_confirmation = Some(preview);
+                state.phase = "等待确认卡片操作".into();
+            }
+        });
+        let approved = receive.await == Ok(true);
+        if self.is_cancelled() {
+            return Err(CommandError::new("AGENT_CANCELLED", "已停止"));
+        }
+        if !approved {
+            return Err(CommandError::new(
+                "CARD_DELETE_CANCELLED",
+                "已取消删除，未修改卡片",
+            ));
+        }
+        Ok(())
+    }
+    /// 根窗口已校验运行和知识库；在同一临界区匹配并消费操作，迟到与重复提交均失效。
+    pub(crate) fn resolve_card_confirmation(
+        &self,
+        operation: &str,
+        approved: bool,
+    ) -> Result<(), CommandError> {
+        let mut delivered = false;
+        self.update(|state| {
+            let current = state
+                .pending_card_confirmation
+                .as_ref()
+                .map(|p| p.operation_id.as_str());
+            if self.is_cancelled() || current != Some(operation) {
+                return;
+            }
+            state.pending_card_confirmation = None;
+            state.phase = if approved {
+                "准备保存"
+            } else {
+                "已取消删除"
+            }
+            .into();
+            if let Some(send) = self
+                .card_reply
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                delivered = send.send(approved).is_ok();
+            }
+        });
+        if !delivered {
+            return Err(CommandError::validation("卡片确认已失效"));
+        }
+        Ok(())
     }
     /// 注册通知先于读标记，防止丢失停止信号。
     pub(crate) async fn cancelled(&self) {
@@ -303,6 +391,7 @@ impl AgentControl {
         self.update(|state| {
             state.pending_write = None;
             state.pending_write_id = None;
+            self.clear_card_confirmation(state);
             state.state = if stopped {
                 "cancelled"
             } else if error.is_some() {
@@ -326,6 +415,23 @@ impl AgentControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 逐块送达的收据不能绕过正文或推理过滤，明确索要 ID 时仍可读取完整原文。
+    #[test]
+    fn snapshots_filter_split_receipts_and_keep_requested_ids() {
+        let tasks = AgentTasks::default();
+        let (control, _) = tasks.register("main", "root", "run", "session").unwrap();
+        for chunk in ["正常回答。\n收据：to", "ol:call_", "private"] {
+            control.emit(AgentEvent::TextDelta { text: chunk.into() });
+            control.emit(AgentEvent::ReasoningDelta { text: chunk.into() });
+            let snapshot = control.snapshot();
+            assert!(!snapshot.text.contains("call_"));
+            assert_eq!(snapshot.text, snapshot.reasoning);
+        }
+        assert_eq!(control.snapshot().text, "正常回答。");
+        control.set_show_ids(true);
+        assert!(control.snapshot().text.ends_with("tool:call_private"));
+    }
 
     #[test]
     /// 事件投影成快照：文本、消息身份与阶段保持一致。
