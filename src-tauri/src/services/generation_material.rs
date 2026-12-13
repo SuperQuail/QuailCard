@@ -14,6 +14,7 @@ struct Window {
 /// 返回原始行文本；仅首次读到的行算进展，改变分页大小不能伪造进展。
 pub(crate) fn read_material(
     material: &str,
+    line_numbers: &[usize],
     arguments: &Value,
     seen: &mut HashSet<String>,
 ) -> Result<(Value, bool), &'static str> {
@@ -35,7 +36,8 @@ pub(crate) fn read_material(
         .iter()
         .enumerate()
         .map(|(index, text)| {
-            let number = start + index + 1;
+            let ordinal = start + index;
+            let number = line_numbers.get(ordinal).copied().unwrap_or(ordinal + 1);
             progressed |= seen.insert(format!("\0material-line:{number}"));
             json!({"number": number, "text": text})
         })
@@ -59,19 +61,21 @@ mod tests {
     fn preserves_code_and_counts_only_new_lines() {
         let material = "```gdscript\n\tif x > 0:\n\t\tdirection = -1\n\n```\n";
         let mut seen = HashSet::new();
-        let (first, progress) = read_material(material, &json!({"limit": 3}), &mut seen).unwrap();
+        let (first, progress) =
+            read_material(material, &[], &json!({"limit": 3}), &mut seen).unwrap();
         assert!(progress);
         assert_eq!(first["lines"][1], json!({"number":2,"text":"\tif x > 0:"}));
         assert_eq!(first["nextOffset"], 4);
         let (_, progress) =
-            read_material(material, &json!({"offset":2,"limit":2}), &mut seen).unwrap();
+            read_material(material, &[], &json!({"offset":2,"limit":2}), &mut seen).unwrap();
         assert!(!progress);
-        let (last, progress) = read_material(material, &json!({"offset":4}), &mut seen).unwrap();
+        let (last, progress) =
+            read_material(material, &[], &json!({"offset":4}), &mut seen).unwrap();
         assert!(progress);
         assert_eq!(last["lines"][0]["text"], "");
         assert_eq!(last["totalLines"], 6);
         assert!(last["nextOffset"].is_null());
-        let (_, progress) = read_material(material, &json!({}), &mut seen).unwrap();
+        let (_, progress) = read_material(material, &[], &json!({}), &mut seen).unwrap();
         assert!(!progress);
     }
 
@@ -86,7 +90,7 @@ mod tests {
             json!({"limit":2001}),
             json!({"offset":-1}),
         ] {
-            assert!(read_material("a\nb", &args, &mut seen).is_err());
+            assert!(read_material("a\nb", &[], &args, &mut seen).is_err());
         }
         assert!(seen.is_empty());
     }

@@ -102,7 +102,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "read_word_group",
-            "分页结构化读取单词组（.qword），返回词条列表与整份文件 hash，不暴露原始 JSON 与内部页 id",
+            "分页结构化读取单词组（.qword），返回词条列表与整份文件 hash，包含可供更新的 cardId 和归档、回收站标记",
             json!({
                 "path": {"type": "string", "description": "单词组相对路径（.qword）"},
                 "offset": {"type": "integer", "minimum": 1, "description": "可选，1-based 起始页序号，默认 1"},
@@ -128,7 +128,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "read_card_deck",
-            "分页结构化读取独立卡组（.qdeck），返回问答/填空卡片列表与整份文件 hash，不暴露原始 JSON 与内部页 id",
+            "分页结构化读取独立卡组（.qdeck），返回问答/填空卡片列表与整份文件 hash，包含可供更新的 cardId 和归档、回收站标记",
             json!({
                 "path": {"type": "string", "description": "独立卡组相对路径（.qdeck）"},
                 "offset": {"type": "integer", "minimum": 1, "description": "可选，1-based 起始卡序号，默认 1"},
@@ -539,6 +539,9 @@ fn handle_read_word_group<'a, 'b>(
             .map(|(i, page)| {
                 json!({
                     "index": start + i + 1,
+                    "cardId": page.id,
+                    "archived": page.archived,
+                    "trashed": page.trashed,
                     "word": page.word,
                     "phonetic": page.phonetic,
                     "meaning": page.meaning,
@@ -607,7 +610,8 @@ fn handle_append_word_group<'a, 'b>(
                 merged.push(entry_item);
             }
         }
-        write_word_group(ctx, path, Some(&existing), &merged, Some(expected)).await
+        let document = word_group::build_document(Some(&existing), &merged)?;
+        write_word_group(ctx, path, &document, Some(expected)).await
     })
 }
 
@@ -644,6 +648,9 @@ fn handle_read_card_deck<'a, 'b>(
             .map(|(i, page)| {
                 json!({
                     "index": start + i + 1,
+                    "cardId": page.id,
+                    "archived": page.archived,
+                    "trashed": page.trashed,
                     "kind": page.kind,
                     "front": page.front,
                     "back": page.back,
@@ -716,7 +723,8 @@ fn handle_append_card_deck<'a, 'b>(
                 merged.push(entry_item);
             }
         }
-        write_card_deck(ctx, path, Some(&existing), &merged, Some(expected)).await
+        let document = card_deck::build_document(Some(&existing), &merged)?;
+        write_card_deck(ctx, path, &document, Some(expected)).await
     })
 }
 

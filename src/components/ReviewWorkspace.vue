@@ -114,6 +114,7 @@ async function handleEditSave(draft: { kind: CardKind; front: string; back: stri
   try {
     const updated = await saveCard({
       id: card.id,
+      ...(card.revision === undefined ? {} : { expectedRevision: card.revision }),
       notePath: card.notePath,
       sourceRef: card.sourceRef,
       source: card.source ?? null,

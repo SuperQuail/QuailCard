@@ -23,10 +23,14 @@ pub(crate) mod agent;
 mod backlinks;
 #[cfg(test)]
 mod backlinks_tests;
+mod card_analytics;
 mod card_decks;
 mod card_detach;
+mod card_edits;
 mod card_files;
+mod card_queries;
 mod card_records;
+pub(crate) mod card_sources;
 mod cards;
 pub(crate) mod envelope;
 pub(crate) mod frontmatter;

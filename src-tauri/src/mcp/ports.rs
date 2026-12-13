@@ -65,14 +65,15 @@ pub(crate) trait McpHost: Send + Sync {
     /// 批量查询随应用打包的只读 ECDICT 英汉词典。
     fn lookup_dictionary<'a>(&'a self, args: &'a Value) -> McpFuture<'a, Value>;
 
-    /// 列出指定文档关联的卡片摘要。
-    fn list_cards<'a>(&'a self, note_path: &'a str) -> McpFuture<'a, Value>;
-
-    /// 删除指定文档下的一张卡片并通知前端刷新。
-    fn delete_card<'a>(&'a self, note_path: &'a str, card_id: &'a str) -> McpFuture<'a, Value>;
+    /// 受控卡片查询和维护，共用本地 Agent 的存储校验与事务。
+    fn card_tool<'a>(&'a self, name: &'a str, args: &'a Value) -> McpFuture<'a, Value>;
 
     /// 为已存在的 Markdown 笔记新增或更新单张卡片并通知前端刷新。
-    fn save_card<'a>(&'a self, input: CardInput) -> McpFuture<'a, NoteCard>;
+    fn save_card<'a>(
+        &'a self,
+        input: CardInput,
+        expected_revision: Option<u64>,
+    ) -> McpFuture<'a, NoteCard>;
 
     /// 为指定笔记准备固定材料快照的拆卡会话。
     fn prepare_generation<'a>(

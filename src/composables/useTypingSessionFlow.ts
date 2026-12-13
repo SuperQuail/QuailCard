@@ -17,10 +17,15 @@ export interface TypingSessionFlowState {
   cardKey?: string;
 }
 
+/** 与后端学习队列保持一致，旧卡缺少状态视为启用。 */
+function isStudyWord(card: NoteCard): boolean {
+  return card.kind === "vocabulary" && (!card.status || card.status === "active");
+}
+
 /** 单词卡指纹：id 与四个展示字段任一变化，都说明练习词池已经不是最新的。 */
 function vocabularyKey(cards: NoteCard[]): string {
   return cards
-    .filter((card) => card.kind === "vocabulary")
+    .filter(isStudyWord)
     .map((card) => [card.id, card.front, card.back, card.detail, card.example].join("\u0001"))
     .join("\u0002");
 }
@@ -36,7 +41,11 @@ export function useTypingSessionFlow(options: { showToast: (message: string) => 
 
   /** 从当前文档进入：单词组与 Markdown 笔记共用同一份卡片列表，只是空态说法不同。 */
   function startTypingFromNote(): void {
-    const hasVocabulary = activeNoteCards.value.some((card) => card.kind === "vocabulary");
+    const hasVocabulary = activeNoteCards.value.some(isStudyWord);
+    if (!hasVocabulary && activeNoteCards.value.some((card) => card.kind === "vocabulary")) {
+      options.showToast("当前单词卡都已暂停，恢复复习后再练习");
+      return;
+    }
     if (!hasVocabulary) {
       options.showToast(isWordGroupPath(activeNotePath.value ?? "") ? "这个单词组还没有已保存的单词，先填几页吧" : "这篇笔记还没有单词卡，先拆几张吧");
       return;

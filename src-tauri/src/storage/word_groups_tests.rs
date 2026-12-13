@@ -176,6 +176,32 @@ async fn update_preserves_review_history_and_created_at() {
 }
 
 #[tokio::test]
+/// 完整页和草稿均可进入回收站，重扫旧文件不得复活已删除的卡片。
+async fn reconcile_markers_retains_history_and_never_restores_trash() {
+    let (storage, _config, _vault) = testutil::test_storage().await;
+    let note = "状态.qword";
+    let mut doc = document(vec![page("p1", "old", "旧")]);
+    storage.sync_word_group_cards(note, &doc).unwrap();
+    review(&storage, "p1").await;
+    for (archived, trashed, meaning, expected) in [
+        (true, false, "改", "archived"),
+        (false, false, "再改", "archived"),
+        (false, true, "", "trashed"),
+        (true, false, "新", "trashed"),
+        (false, false, "更新", "trashed"),
+    ] {
+        doc.words[0].archived = archived;
+        doc.words[0].trashed = trashed;
+        doc.words[0].meaning = meaning.into();
+        storage.sync_word_group_cards(note, &doc).unwrap();
+        let records = storage.inner.cards.cards_of(note);
+        assert_eq!(records[0].status, expected);
+        assert_eq!(records[0].review.total_reviews, 1);
+        assert_eq!(records[0].history.len(), 1);
+    }
+}
+
+#[tokio::test]
 /// 跨笔记相同 id 直接跳过并记日志，不抢占原卡片。
 async fn cross_note_card_id_is_skipped() {
     let (storage, _config, _vault) = testutil::test_storage().await;

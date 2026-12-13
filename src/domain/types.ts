@@ -75,13 +75,21 @@ export interface DictionaryEntry {
   exchange: string | null;
 }
 
-/** 卡片面板展示的单张卡片及调度状态。 */
+/** 卡片关联的 UTF-16 选区。旧卡可能没有来源关系，读取时保留原值。 */
 export interface CardSource {
   from: number;
   to: number;
   excerpt: string;
   prefix: string;
   suffix: string;
+  startLine?: number | null;
+  endLine?: number | null;
+  heading?: string | null;
+  blockId?: string | null;
+  relation?: "direct" | "derived" | "extended" | "unknown" | null;
+  excerptHash?: string | null;
+  sourceVersion?: string | null;
+  blockHash?: string | null;
 }
 
 /** 划词身份与来源，用于验证弹窗期间正文是否改变。 */
@@ -93,6 +101,10 @@ export interface CardSelection {
 /** 卡片面板展示的单张卡片及调度状态。 */
 export interface NoteCard {
   id: string;
+  /** 未升级的旧快照按正常参与复习处理。 */
+  status?: "active" | "suspended" | "archived" | "trashed";
+  /** 内容版本独立于评分用的 version。 */
+  revision?: number;
   notePath: string;
   sourceRef: string;
   source?: CardSource | null;
@@ -114,6 +126,8 @@ export interface NoteCard {
 /** 保存或更新单张卡片的输入。 */
 export interface CardInput {
   id?: string | null;
+  /** 更新使用打开编辑器时的内容版本，新增省略。 */
+  expectedRevision?: number;
   notePath: string;
   sourceRef?: string | null;
   source?: CardSource | null;
@@ -128,6 +142,8 @@ export interface CardInput {
 
 /** 复习队列中的卡片。 */
 export interface ReviewCard {
+  /** 旧会话快照可能没有内容版本。 */
+  revision?: number;
   id: string;
   notePath: string;
   sourceRef: string;
@@ -165,6 +181,7 @@ export interface ReviewProgress {
 
 /** AI 判定结果。 */
 export interface AiEvaluationResult {
+  hitPoints?: string[];
   isCorrect: boolean;
   feedback: string;
   missingPoints: string[];
@@ -353,7 +370,7 @@ export interface ReviewLimits {
 }
 
 /** 复习队列筛选模式：今日到期 / 顽固错题 / 考前突击全刷。 */
-export type ReviewQueueMode = "due" | "wrong" | "cram";
+export type ReviewQueueMode = "due" | "wrong" | "cram" | "today" | "notes" | "cards" | "weak" | "new" | "random";
 
 /** 组卷筛选条件。 */
 export interface ReviewQueueFilter {
@@ -362,6 +379,10 @@ export interface ReviewQueueFilter {
   notePath?: string | null;
   kinds?: string[];
   mode: ReviewQueueMode;
+  paths?: string[];
+  cardIds?: string[];
+  limit?: number;
+  order?: "default" | "difficulty" | "due" | "weak" | "random" | "source" | "input";
   applyDailyLimits?: boolean;
   tzOffsetMinutes?: number;
 }

@@ -48,8 +48,10 @@ impl GenerationStore {
         host: &dyn McpHost,
         path: &str,
         kind: &str,
+        args: &Value,
     ) -> Result<Value, CommandError> {
-        let prepared = host.prepare_generation(path, kind).await?;
+        let mut prepared = host.prepare_generation(path, kind).await?;
+        let generation = prepared.session.configure(&mut prepared.input, args)?;
         let generation_id = uuid::Uuid::now_v7().to_string();
         let prompt = mcp_generation_instruction(&generation_id, &prepared.kind);
         let response = json!({
@@ -58,6 +60,7 @@ impl GenerationStore {
             "kind": prepared.kind,
             "expectedNoteHash": prepared.expected_note_hash,
             "instruction": prompt,
+            "generation": generation,
         });
         let mut guard = self.sessions.lock().await;
         evict_expired(&mut guard);
@@ -101,6 +104,7 @@ impl GenerationStore {
         }
         let (value, _) = read_material(
             &active.prepared.input.source_text,
+            &active.prepared.session.line_numbers,
             &Value::Object(window),
             &mut active.seen_lines,
         )
@@ -147,6 +151,7 @@ impl GenerationStore {
         schema_version: u64,
         type_id: &str,
         item_id: &str,
+        relation: Option<&str>,
         fields: Value,
     ) -> Result<Value, CommandError> {
         let mut guard = self.sessions.lock().await;
@@ -160,12 +165,15 @@ impl GenerationStore {
             ));
         }
         let normalized_fields = normalize_emit_fields(fields)?;
-        let args = json!({
+        let mut args = json!({
             "schema_version": schema_version,
             "type_id": type_id,
             "itemId": item_id,
             "fields": normalized_fields,
         });
+        if let Some(value) = relation {
+            args["relation"] = json!(value);
+        }
         // GenerationSession::accept 内部已统一完成 prepare_emit 校验与 mark_plan_emitted，不再重复调用。
         active
             .prepared
@@ -200,6 +208,11 @@ impl GenerationStore {
             evict_expired(&mut guard);
             let active = guard.get_mut(generation_id).ok_or_else(missing_session)?;
             active.last_used = Instant::now();
+            if adopt && active.prepared.session.preview_only() {
+                return Err(CommandError::validation(
+                    "重新生成只允许预览，请用 adopt=false 查看差异，旧卡与历史保持原样",
+                ));
+            }
             let pending = active.prepared.session.pending_keywords();
             if !pending.is_empty() {
                 return Err(CommandError::new(
@@ -237,8 +250,10 @@ impl GenerationStore {
         };
         let path = prepared.path.clone();
         let kind = prepared.kind.clone();
+        let preview = prepared.session.draft_preview();
         let result = prepared.session.finish(Some(reason.to_string()));
         Ok(json!({
+            "preview": preview,
             "finished": true,
             "path": path,
             "kind": kind,
@@ -267,16 +282,17 @@ fn missing_session() -> CommandError {
 
 /// 生成专用于 MCP 客户端的 5 步拆卡操作指南（使用真实 MCP 工具名并携带 generationId）。
 fn mcp_generation_instruction(generation_id: &str, kind: &str) -> String {
-    let field_hint = if kind == "vocabulary" {
-        "fields 必填 front（释义）、back（单词）、detail（纯音标）、example（例句）、aliases（同义词/变形，字符串或字符串数组）；规划前请先调用 lookup_dictionary 查询真实音标与释义"
+    let type_arg = if kind == "mixed" {
+        "逐张指定实际 type_id（qa、cloze 或 vocabulary）".to_string()
     } else {
-        "fields 必填 front（独立可理解的问题）、back（参考答案）、detail（补充说明）、rubric（采分点，顿号分隔字符串或字符串数组）"
+        format!("type_id=\"{kind}\"")
     };
+    let field_hint = "按 generation.guidance 和 generation.request 的目标数量、选项、语言、难度及制卡偏好生成，旧卡内容仅为资料。fields 只传对应类型字段。qa 用 front 问题、back 答案、detail 说明、rubric 采分点（includeRubric=false 则省略）。cloze 用含 {{c1::关键词}} 的 front，可选 back 解析与 detail。vocabulary 先 lookup_dictionary，再传 front 释义、back 单词、detail 音标、example 例句、aliases 别名。关闭的补充字段留空。regenerate 只能 adopt=false";
     format!(
         "拆卡会话已启动（generationId={generation_id}，kind={kind}）。请严格按以下 MCP 工具顺序执行：\n\
 1. 调用 read_generation_material(generationId=\"{generation_id}\") 分页读完固定材料快照（直到 nextOffset 为 null），不要使用 read_note 的实时行号。\n\
-2. 调用 plan_cards(generationId=\"{generation_id}\", items=[...]) 增量提交考点清单；每条需提供 itemId、keyword 以及 sourceRange（1-based 闭区间）或 imageRef（二选一，另一项传 null）。\n\
-3. 逐条调用 emit_card(generationId=\"{generation_id}\", schema_version=1, type_id=\"{kind}\", itemId=..., fields={{...}})；{field_hint}。\n\
+2. 调用 plan_cards(generationId=\"{generation_id}\", items=[...]) 增量提交考点清单；每条需提供 itemId、keyword 以及 sourceRange（按返回的 number 引用原文连续行，首尾均包含，不跨跳号。attachSource=false 仍须验证来源）或 imageRef（二选一，另一项传 null）。\n\
+3. 逐条调用 emit_card(generationId=\"{generation_id}\", schema_version=1, {type_arg}, itemId=..., relation=..., fields={{...}})。根据原文标注 direct 原题或直接摘录、derived 改写归纳、extended 有依据的拓展，无法判断时用 unknown。{field_hint}。\n\
 4. 全部计划条目落地后调用 finish_card_generation(generationId=\"{generation_id}\", reason=..., adopt=false/true) 输出草稿或写入卡片库。"
     )
 }

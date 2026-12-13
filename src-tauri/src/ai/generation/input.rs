@@ -3,6 +3,8 @@ use base64::{engine::general_purpose, Engine as _};
 use super::profile::generation_profile;
 use crate::{error::CommandError, models::GenerationInput};
 
+pub(super) const MAX_COUNT: usize = 50;
+
 /// 校验边界输入一次，后续提示词和工具构造仅消费已校验材料。
 pub fn validate_generation_input(input: &GenerationInput) -> Result<(), CommandError> {
     let profile = generation_profile(&input.type_id)?;
@@ -18,8 +20,10 @@ pub fn validate_generation_input(input: &GenerationInput) -> Result<(), CommandE
     if input.source_text.chars().count() > 200_000 {
         return Err(CommandError::validation("学习材料不能超过 200,000 个字符"));
     }
-    if input.requested_count != -1 && !(1..=30).contains(&input.requested_count) {
-        return Err(CommandError::validation("卡片数量必须为 AI 决定或 1-30"));
+    if input.requested_count != -1 && !(1..=MAX_COUNT as i32).contains(&input.requested_count) {
+        return Err(CommandError::validation(format!(
+            "卡片数量必须为 AI 决定或 1-{MAX_COUNT}"
+        )));
     }
     validate_images(input)
 }

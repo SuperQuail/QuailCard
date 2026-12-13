@@ -50,7 +50,7 @@ pub(crate) fn emit_status(app: &tauri::AppHandle, status: &McpStatus) {
 }
 
 /// 广播 Vault 数据变化给前端，以无打扰方式刷新文件树、卡片或提示未保存草稿冲突。
-fn emit_vault_changed(app: &tauri::AppHandle, kind: &'static str, path: Option<String>) {
+pub(crate) fn emit_vault_changed(app: &tauri::AppHandle, kind: &'static str, path: Option<String>) {
     let _ = app.emit(EVENT_VAULT_CHANGED, McpVaultChangedPayload { kind, path });
 }
 
@@ -205,34 +205,29 @@ impl McpHost for TauriMcpHost {
         })
     }
 
-    /// 列出指定文档的卡片摘要。
-    fn list_cards<'a>(&'a self, note_path: &'a str) -> McpFuture<'a, Value> {
+    /// MCP 宿主拥有当前库的读取范围，文档与卡片归属仍由存储检查。
+    fn card_tool<'a>(&'a self, name: &'a str, args: &'a Value) -> McpFuture<'a, Value> {
         Box::pin(async move {
             CardsAdapter {
                 app: self.app.clone(),
             }
-            .list(note_path)
+            .manage(name, args, &[])
             .await
         })
     }
 
-    /// 删除指定文档的一张卡片并广播刷新事件。
-    fn delete_card<'a>(&'a self, note_path: &'a str, card_id: &'a str) -> McpFuture<'a, Value> {
-        Box::pin(async move {
-            let deleted = CardsAdapter {
-                app: self.app.clone(),
-            }
-            .delete(note_path, card_id)
-            .await?;
-            emit_vault_changed(&self.app, "card", Some(note_path.to_string()));
-            Ok(deleted)
-        })
-    }
-
     /// 为 Markdown 笔记直接保存单张卡片并广播刷新事件。
-    fn save_card<'a>(&'a self, input: CardInput) -> McpFuture<'a, NoteCard> {
+    fn save_card<'a>(
+        &'a self,
+        input: CardInput,
+        expected_revision: Option<u64>,
+    ) -> McpFuture<'a, NoteCard> {
         Box::pin(async move {
-            let card = self.app.state::<Storage>().save_card(input).await?;
+            let card = self
+                .app
+                .state::<Storage>()
+                .save_card_with_revision(input, expected_revision)
+                .await?;
             emit_vault_changed(&self.app, "card", Some(card.note_path.clone()));
             Ok(card)
         })

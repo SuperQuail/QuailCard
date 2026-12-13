@@ -22,8 +22,33 @@ export interface GenerationInput {
 /** 草稿字段原样流转，UUID 在采纳后继续作为卡片身份。 */
 export interface GeneratedCard {
   draftId: string;
+  kind?: Exclude<CardKind, "ai">;
   fields: Record<string, string>;
   source: CardSource | null;
+}
+
+/** 对照项只供阅读，后端只允许采纳独立的 cards 集合。 */
+export interface GenerationPreview {
+  request: {
+    mode: "append" | "supplement" | "regenerate";
+    scope?: {
+      headings?: string[] | null;
+      startLine?: number | null;
+      endLine?: number | null;
+    } | null;
+    section: string | null;
+    startLine: number | null;
+    endLine: number | null;
+    targetCount: number | null;
+    instructions: string;
+    options: Record<string, boolean | string | null>;
+  };
+  retained: number;
+  comparisons: Array<{
+    draft: GeneratedCard;
+    outsideScope: boolean;
+    changes: Array<{ field: string; before: string; after: string }>;
+  }>;
 }
 
 /** 完成、停止或部分失败均可携带有效草稿。 */
@@ -50,7 +75,7 @@ export interface AdoptCardsInput {
   expectedVaultPath: string;
   expectedNoteHash: string;
   notePath: string;
-  kind: CardKind;
+  kind: CardKind | "mixed";
   cards: GeneratedCard[];
 }
 

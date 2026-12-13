@@ -12,7 +12,7 @@ import type {
   StudyDashboard,
 } from "../../domain/types";
 import { tagsOf } from "../../domain/tags";
-import { advanceCard, evaluateAnswer, studyStats, toReviewCard } from "./scheduling";
+import { advanceCard, evaluateAnswer, restoreSchedule, studyStats, toReviewCard } from "./scheduling";
 import { cardSequence, cards, makeCard, reviewLimits, setCardSequence } from "./state";
 import { noteSummaries, toNoteCard } from "./notes";
 
@@ -67,9 +67,48 @@ export function deleteCard(cardId: string): void {
 /** 查询指定笔记的卡片列表，按 position 升序。 */
 export function listNoteCards(notePath: string): NoteCard[] {
   return [...cards.values()]
-    .filter((card) => card.notePath === notePath)
+    .filter((card) => card.notePath === notePath && (card.status === "active" || card.status === "suspended"))
     .sort((a, b) => a.position - b.position)
     .map(toNoteCard);
+}
+
+type MaintenanceRequest = Parameters<typeof import("../../api/backend").maintainCard>[0]
+  | { name: "list_cards"; args: { path: string; status: ("archived" | "trashed")[]; offset: number; limit: number } };
+let revision = 0;
+const lastEdit = new Map<string, { undoId: string; restore: () => void }>();
+
+/** 仅预览侧栏单卡操作，每篇笔记只保留上一次状态变动。 */
+export function cardMaintenance(request: MaintenanceRequest) {
+  const { path } = request.args;
+  if (request.name === "list_cards") {
+    const { status, offset, limit } = request.args;
+    const matches = [...cards.values()]
+      .filter((card) => card.notePath === path && card.status === status[0])
+      .sort((a, b) => a.position - b.position);
+    const end = offset + limit;
+    const hasMore = end < matches.length;
+    return { items: matches.slice(offset, end).map(toNoteCard), revision, hasMore, nextOffset: hasMore ? end : null };
+  }
+  if (request.name === "undo_card_edit") {
+    const edit = lastEdit.get(path);
+    if (!edit || edit.undoId !== request.args.undoId) throw new Error("没有可撤销的操作");
+    edit.restore();
+    lastEdit.delete(path);
+    return { revision: ++revision };
+  }
+  const card = cards.get(request.args.cardIds[0]);
+  if (!card || card.notePath !== path) throw new Error("找不到这张卡片");
+  if (request.name === "delete_card" && request.args.mode === "permanent") {
+    deleteCard(card.id);
+    lastEdit.delete(path);
+    return { revision: ++revision };
+  }
+  const previous = card.status;
+  card.status = request.name === "set_card_status" ? request.args.status
+    : request.args.mode === "trash" ? "trashed" : "active";
+  const undoId = `demo-${++revision}`;
+  lastEdit.set(path, { undoId, restore: () => { card.status = previous; } });
+  return { revision, undoId };
 }
 
 /** 演示采纳保留同一 UUID 与展示字段；真实校验及原子写入由 Rust 实现。 */
@@ -82,7 +121,7 @@ export function adoptCards(input: AdoptCardsInput): AdoptCardsResult {
       continue;
     }
     const nextSequence = cardSequence + 1;
-    const card = makeCard(input.notePath, input.kind as "vocabulary" | "qa" | "cloze" | "ai", fields.front, fields.back, fields.detail ?? "", fields.example ?? "", nextSequence);
+    const card = makeCard(input.notePath, draft.kind ?? normalizeMockKind(input.kind), fields.front, fields.back, fields.detail ?? "", fields.example ?? "", nextSequence);
     card.id = draft.draftId;
     card.sourceRef = fields.source ?? "";
     card.source = draft.source;
@@ -98,7 +137,7 @@ export function adoptCards(input: AdoptCardsInput): AdoptCardsResult {
 /** 读取复习队列，可按笔记过滤，可强制包含未到期卡片。 */
 export function getReviewQueue(notePath: string | null, includeAll: boolean, now: number): ReviewCard[] {
   return [...cards.values()]
-    .filter((card) => (notePath ? card.notePath === notePath : true) && (includeAll || card.dueAt <= now))
+    .filter((card) => card.status === "active" && (!notePath || card.notePath === notePath) && (includeAll || card.dueAt <= now))
     .sort((left, right) => left.dueAt - right.dueAt || left.position - right.position)
     .map(toReviewCard);
 }
@@ -112,7 +151,16 @@ export function getFilteredReviewQueue(filter: ReviewQueueFilter, now: number): 
   const notePath = filter.notePath?.trim() || "";
   const kinds = (filter.kinds ?? []).filter(Boolean);
 
+  const ids = new Map((filter.cardIds ?? []).map((id, index) => [id, index] as const).reverse());
+  const defaults = { due: "due", today: "due", wrong: "weak", weak: "weak", random: "random",
+    cards: "input", notes: "source", new: "source", cram: "source" } as const;
+  const order = !filter.order || filter.order === "default" ? defaults[filter.mode] : filter.order;
+  if ((filter.mode === "cards" || order === "input") && !ids.size) throw new Error("需要 cardIds");
+  if (filter.mode === "notes" && !filter.paths?.length && !notePath) throw new Error("需要复习资料");
   let matched = [...cards.values()].filter((card) => {
+    if (card.status !== "active") return false;
+    if (filter.paths?.length && !filter.paths.includes(card.notePath)) return false;
+    if (ids.size && !ids.has(card.id)) return false;
     if (notePath && card.notePath !== notePath) return false;
     if (folder && !(card.notePath === folder || card.notePath.startsWith(`${folder}/`))) return false;
     if (tag) {
@@ -120,16 +168,32 @@ export function getFilteredReviewQueue(filter: ReviewQueueFilter, now: number): 
       if (!noteTags.includes(tag)) return false;
     }
     if (kinds.length > 0 && !kinds.includes(card.kind === "ai" ? "qa" : card.kind)) return false;
-    if (filter.mode === "cram") return true;
-    if (filter.mode === "wrong") {
-      return card.schedulerPhase === "relearning" || (card.totalReviews > 0 && card.intervalDays <= 1);
+    if (filter.mode === "new") return card.schedulerPhase === "new";
+    if (filter.mode === "wrong" || filter.mode === "weak") {
+      return card.lapses > 0 || card.lastResult === "again" || (filter.mode === "weak" && card.lastResult === "hard");
     }
-    return card.dueAt <= now;
+    return (filter.mode !== "due" && filter.mode !== "today") || card.dueAt <= now;
   });
 
-  matched.sort((left, right) => left.dueAt - right.dueAt || left.position - right.position);
+  if (order === "random" || (filter.mode === "random" && filter.limit)) {
+    for (let i = matched.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [matched[i], matched[j]] = [matched[j], matched[i]];
+    }
+    matched = matched.slice(0, filter.limit);
+  }
+  const phases = ["relearning", "learning", "review", "new"];
+  if (order !== "random") matched.sort((a, b) => {
+    const source = (a.notePath < b.notePath ? -1 : a.notePath > b.notePath ? 1 : 0)
+      || a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    if (order === "difficulty") return b.difficulty - a.difficulty || source;
+    if (order === "input") return ids.get(a.id)! - ids.get(b.id)!;
+    if (order === "weak") return b.lapses - a.lapses || a.dueAt - b.dueAt || source;
+    if (order === "due") return phases.indexOf(a.schedulerPhase) - phases.indexOf(b.schedulerPhase) || a.dueAt - b.dueAt || source;
+    return source;
+  });
 
-  if (filter.mode === "due" && filter.applyDailyLimits !== false) {
+  if ((filter.mode === "due" || filter.mode === "today") && filter.applyDailyLimits !== false) {
     let newTaken = 0;
     const limited = [];
     for (const card of matched) {
@@ -142,12 +206,12 @@ export function getFilteredReviewQueue(filter: ReviewQueueFilter, now: number): 
     matched = limited;
   }
 
-  return matched.map(toReviewCard);
+  return matched.slice(0, filter.limit).map(toReviewCard);
 }
 
 /** 返回演示用学习看板与近 84 天热力图。 */
 export function getStudyDashboard(now: number): StudyDashboard {
-  const all = [...cards.values()];
+  const all = [...cards.values()].filter((card) => card.status === "active");
   const base = studyStats(now);
   let newCount = 0;
   let learningCount = 0;
@@ -218,24 +282,23 @@ export function submitReview(cardId: string, rating: string): ReturnType<typeof 
   return advanceCard(card, rating);
 }
 
-/** 撤回最近一次复习评分（演示级：只回退版本号，不复刻真实快照）。 */
+/** 撤回最近一次复习评分（演示级）。 */
 export function undoLastReview(cardId: string): ReturnType<typeof advanceCard> {
   const card = cards.get(cardId);
   if (!card) {
     throw new Error("卡片不存在");
   }
-  card.version = Math.max(0, card.version - 1);
-  card.totalReviews = Math.max(0, card.totalReviews - 1);
+  restoreSchedule(card);
   return {
     dueAt: card.dueAt,
     intervalDays: card.intervalDays,
     repetitions: 0,
-    lapses: 0,
+    lapses: card.lapses,
     totalReviews: card.totalReviews,
     version: card.version,
     schedulerPhase: card.schedulerPhase,
     stability: card.intervalDays > 0 ? card.intervalDays : null,
-    difficulty: 5,
+    difficulty: card.difficulty,
   };
 }
 
@@ -245,8 +308,7 @@ export function overrideLastReviewRating(cardId: string, rating: string): Return
   if (!card) {
     throw new Error("卡片不存在");
   }
-  card.version = Math.max(0, card.version - 1);
-  card.totalReviews = Math.max(0, card.totalReviews - 1);
+  restoreSchedule(card);
   return advanceCard(card, rating);
 }
 

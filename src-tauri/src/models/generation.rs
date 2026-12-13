@@ -45,6 +45,9 @@ pub struct GenerationImage {
 pub struct GeneratedCard {
     #[serde(default)]
     pub draft_id: String,
+    /// 旧草稿省略时沿用批次类型，混合批次必须逐张声明。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub fields: HashMap<String, String>,
     #[serde(default)]
     pub source: Option<CardSource>,

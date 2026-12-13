@@ -394,7 +394,6 @@ async fn detaches_and_reattaches_word_group_cards() {
     let (storage, config, vault) = testutil::test_storage().await;
     let note = "单词/组.qword";
     std::fs::create_dir_all(vault.path().join("单词")).expect("创建单词组目录失败");
-    std::fs::write(vault.path().join(note), "{}").expect("写入单词组失败");
     let document = WordGroupDocument {
         format_version: FORMAT_VERSION,
         words: vec![WordPage {
@@ -404,6 +403,8 @@ async fn detaches_and_reattaches_word_group_cards() {
             ..WordPage::default()
         }],
     };
+    let original = word_group::serialize(&document).unwrap();
+    std::fs::write(vault.path().join(note), &original).expect("写入单词组失败");
     storage.sync_word_group_cards(note, &document).unwrap();
     assert_eq!(storage.list_note_cards(note).await.unwrap().len(), 1);
 
@@ -419,8 +420,7 @@ async fn detaches_and_reattaches_word_group_cards() {
     assert!(storage.list_note_cards(note).await.unwrap().is_empty());
 
     // 从回收站还原同名 .qword：重新打开 Vault 时卡片与历史接回。
-    let restored = word_group::serialize(&document).unwrap();
-    std::fs::write(vault.path().join(note), restored).expect("还原单词组失败");
+    std::fs::write(vault.path().join(note), original).expect("还原单词组失败");
     let reopened = Storage::open(config.path()).expect("重开存储失败");
     reopened
         .open_vault(vault.path(), &[])

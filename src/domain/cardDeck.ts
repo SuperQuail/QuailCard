@@ -22,6 +22,8 @@ export type DeckCardKind = "qa" | "cloze";
 
 export interface DeckCardEntry {
   id: string;
+  archived?: boolean;
+  trashed?: boolean;
   kind: DeckCardKind;
   front: string;
   back: string;
@@ -85,12 +87,26 @@ export function parseCardDeck(content: string): CardDeckParseResult {
     const rubric = Array.isArray(rec.rubric)
       ? rec.rubric.filter((point): point is string => typeof point === "string")
       : [];
-    cards.push({ id, kind, front, back, detail, rubric });
+    if ((rec.archived !== undefined && typeof rec.archived !== "boolean")
+      || (rec.trashed !== undefined && typeof rec.trashed !== "boolean")) {
+      return { ok: false, error: "页面归档或回收站标记无效，已转为只读。" };
+    }
+    cards.push({
+      id,
+      ...(rec.archived === true ? { archived: true } : {}),
+      ...(rec.trashed === true ? { trashed: true } : {}),
+      kind, front, back, detail, rubric,
+    });
   }
   return { ok: true, document: { formatVersion: CARD_DECK_FORMAT_VERSION, cards } };
 }
 
 /** 序列化为磁盘统一 JSON 格式（2 空格缩进 + 末尾换行，与后端一致）。 */
 export function serializeCardDeck(document: CardDeckDocument): string {
-  return `${JSON.stringify({ formatVersion: CARD_DECK_FORMAT_VERSION, cards: document.cards }, null, 2)}\n`;
+  const cards = document.cards.map((page) => ({
+    ...page,
+    archived: page.archived || undefined,
+    trashed: page.trashed || undefined,
+  }));
+  return `${JSON.stringify({ formatVersion: CARD_DECK_FORMAT_VERSION, cards }, null, 2)}\n`;
 }

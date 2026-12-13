@@ -24,6 +24,7 @@ const emit = defineEmits<{
 }>();
 
 const mode = ref<ReviewQueueMode>("due");
+const order = ref<ReviewQueueFilter["order"]>("default");
 const folder = ref("");
 const tag = ref("");
 const selectedKinds = ref<CardKind[]>([]);
@@ -84,6 +85,7 @@ function buildTitle(): string {
 function launch(): void {
   const filter: ReviewQueueFilter = {
     mode: mode.value,
+    order: order.value,
     folder: folder.value || null,
     tag: tag.value || null,
     kinds: selectedKinds.value.length > 0 ? [...selectedKinds.value] : undefined,
@@ -131,7 +133,18 @@ function launch(): void {
       </div>
 
       <!-- 范围与题型筛选 -->
-      <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label class="block">
+          <span class="mb-1 block text-[11px] text-ink-3">复习顺序</span>
+          <select v-model="order" class="field-input h-8 text-[12px]" aria-label="复习顺序">
+            <option value="default">模式默认</option>
+            <option value="difficulty">难度从高到低</option>
+            <option value="due">到期优先</option>
+            <option value="weak">薄弱优先</option>
+            <option value="random">随机</option>
+            <option value="source">资料顺序</option>
+          </select>
+        </label>
         <label class="block">
           <span class="mb-1 block text-[11px] text-ink-3">按目录筛选</span>
           <select v-model="folder" class="field-input h-8 text-[12px]" aria-label="按目录筛选">

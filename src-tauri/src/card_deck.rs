@@ -61,6 +61,10 @@ impl Default for CardDeckDocument {
 pub(crate) struct DeckCardPage {
     /// 页面与卡片的全局唯一标识：1–64 个 ASCII 字母/数字/-/_。
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "crate::structured_update::is_false")]
+    pub(crate) archived: bool,
+    #[serde(default, skip_serializing_if = "crate::structured_update::is_false")]
+    pub(crate) trashed: bool,
     /// 卡片类型：qa（问答）或 cloze（挖空填空）。
     #[serde(default = "default_page_kind")]
     pub(crate) kind: String,
@@ -79,6 +83,8 @@ impl Default for DeckCardPage {
     fn default() -> Self {
         Self {
             id: String::new(),
+            archived: false,
+            trashed: false,
             kind: default_page_kind(),
             front: String::new(),
             back: String::new(),
@@ -200,12 +206,22 @@ pub(crate) fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
-/// 由提交的结构化卡片列表构造文档；已有文档时按 `(kind, front)` 沿用旧 id 保住复习历史。
+/// 创建及兼容更新默认保留所有未提交页。
 pub(crate) fn build_document(
     existing: Option<&CardDeckDocument>,
     entries: &[CardDeckEntry],
 ) -> Result<CardDeckDocument, CommandError> {
-    let mut reused: HashSet<String> = HashSet::with_capacity(entries.len());
+    update_document(existing, entries, &Default::default())
+}
+
+/// 显式身份优先，兼容匹配只消费尚未分配的旧页；保留旧页的生命周期标记。
+pub(crate) fn update_document(
+    existing: Option<&CardDeckDocument>,
+    entries: &[CardDeckEntry],
+    update: &crate::structured_update::Update,
+) -> Result<CardDeckDocument, CommandError> {
+    let previous = existing.map_or(&[][..], |doc| doc.cards.as_slice());
+    let mut reused = update.reserve(previous.iter().map(|page| page.id.as_str()))?;
     let mut pages = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let kind = entry.kind.trim().to_lowercase();
@@ -231,9 +247,18 @@ pub(crate) fn build_document(
                 "的填空卡至少需要一处 {{c1::关键词}} 填空",
             ));
         }
-        let id = existing
-            .and_then(|document| match_id(document, &kind, &front, &reused))
-            .unwrap_or_else(new_id);
+        let old = match update.id(index) {
+            Some(id) => previous.iter().find(|page| page.id == id),
+            None => {
+                let key = front.to_lowercase();
+                previous.iter().find(|page| {
+                    !reused.contains(&page.id)
+                        && page.kind == kind
+                        && page.front.trim().to_lowercase() == key
+                })
+            }
+        };
+        let id = old.map_or_else(new_id, |page| page.id.clone());
         reused.insert(id.clone());
         let rubric = entry
             .rubric
@@ -243,6 +268,8 @@ pub(crate) fn build_document(
             .collect();
         pages.push(DeckCardPage {
             id,
+            archived: old.is_some_and(|page| page.archived),
+            trashed: old.is_some_and(|page| page.trashed),
             kind,
             front,
             back,
@@ -250,31 +277,17 @@ pub(crate) fn build_document(
             rubric,
         });
     }
+    for page in previous.iter().filter(|page| !reused.contains(&page.id)) {
+        let mut kept = page.clone();
+        update.mark_missing(&mut kept.archived, &mut kept.trashed);
+        pages.push(kept);
+    }
     let document = CardDeckDocument {
         format_version: FORMAT_VERSION,
         cards: pages,
     };
     validate(&document)?;
     Ok(document)
-}
-
-/// 按 `(kind, front)` 查找可沿用的旧页 id；同一旧 id 只沿用一次。
-fn match_id(
-    document: &CardDeckDocument,
-    kind: &str,
-    front: &str,
-    reused: &HashSet<String>,
-) -> Option<String> {
-    let key = front.to_lowercase();
-    document
-        .cards
-        .iter()
-        .find(|page| {
-            !reused.contains(&page.id)
-                && page.kind == kind
-                && page.front.trim().to_lowercase() == key
-        })
-        .map(|page| page.id.clone())
 }
 
 /// 序列化为 2 空格缩进的磁盘 JSON 格式（末尾换行）。

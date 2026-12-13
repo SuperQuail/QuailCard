@@ -37,9 +37,9 @@ export function noteSummaries(): NoteSummary[] {
     let cardCount = 0;
     let dueCount = 0;
     for (const card of cards.values()) {
-      if (card.notePath === path) {
+      if (card.notePath === path && (card.status === "active" || card.status === "suspended")) {
         cardCount += 1;
-        if (card.dueAt <= now) {
+        if (card.status === "active" && card.dueAt <= now) {
           dueCount += 1;
         }
       }
@@ -257,6 +257,7 @@ export function search(query: string): SearchResult {
     }
   }
   for (const card of cards.values()) {
+    if (card.status === "archived" || card.status === "trashed") continue;
     const haystack = `${card.front} ${card.back}`.toLowerCase();
     if (haystack.includes(q)) {
       result.cards.push({ cardId: card.id, notePath: card.notePath, front: card.front, snippet: card.back });
@@ -270,6 +271,7 @@ export function toNoteCard(card: MockCard): NoteCard {
   return {
     id: card.id,
     notePath: card.notePath,
+    status: card.status,
     sourceRef: card.sourceRef,
     source: card.source ?? null,
     kind: card.kind,

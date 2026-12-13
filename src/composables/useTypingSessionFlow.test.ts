@@ -48,6 +48,23 @@ describe("打字背诵入口兼容单词组", () => {
     expect(flow.typingSession.value.open).toBe(false);
   });
 
+  test("暂停单词后旧会话不会被复用", () => {
+    const showToast = vi.fn();
+    const flow = useTypingSessionFlow({ showToast });
+    activeNoteCards.value = [vocabularyCard("page-1"), vocabularyCard("page-2")];
+    flow.startTypingFromNote();
+    const first = flow.typingSession.value.id;
+    flow.typingSession.value.open = false;
+    activeNoteCards.value = [vocabularyCard("page-1", { status: "suspended" }), vocabularyCard("page-2")];
+    flow.startTypingFromNote();
+    expect(flow.typingSession.value.id).not.toBe(first);
+    flow.typingSession.value.open = false;
+    activeNoteCards.value = [vocabularyCard("page-1", { status: "suspended" })];
+    flow.startTypingFromNote();
+    expect(flow.typingSession.value.open).toBe(false);
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining("都已暂停"));
+  });
+
   test("从单词组进入时词池来自本组卡片，标题取组名", () => {
     activeNoteCards.value = [vocabularyCard("page-1")];
     const flow = useTypingSessionFlow({ showToast: vi.fn() });

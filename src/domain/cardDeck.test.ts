@@ -2,6 +2,19 @@ import { describe, expect, test } from "vitest";
 import { createDeckEntry, isDeckEntryComplete, parseCardDeck, serializeCardDeck } from "./cardDeck";
 
 describe("独立卡组（.qdeck）领域模型", () => {
+  test("编辑后保留归档和回收站标记，普通页省略标记", () => {
+    const parsed = parseCardDeck(JSON.stringify({ cards: [
+      { id: "a", archived: true }, { id: "b", trashed: true }, { id: "c", trashed: false },
+    ] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    parsed.document.cards[0].front = "new";
+    const pages = JSON.parse(serializeCardDeck(parsed.document)).cards;
+    expect(pages[0].archived).toBe(true);
+    expect(pages[1].trashed).toBe(true);
+    expect(pages[2]).not.toHaveProperty("trashed");
+  });
+
   test("解析并往返序列化问答卡与挖空卡，容忍未知字段与缺省字段", () => {
     const parsed = parseCardDeck(JSON.stringify({
       cards: [

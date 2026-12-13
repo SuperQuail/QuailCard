@@ -43,6 +43,23 @@ describe("划词拆卡", () => {
     expect(activeNoteContent.value).toBe(content);
   });
 
+  test("Agent 刷新列表后仍提交打开时的版本，冲突保留草稿", async () => {
+    const flow = useCardEditorFlow({ showToast: vi.fn() });
+    activeNoteCards.value = [{
+      id: "a", notePath: "笔记.md", revision: 0, version: 9, kind: "qa", front: "旧题", back: "答案",
+      sourceRef: "", aliases: [], rubricPoints: [], detail: "", example: "", position: 0,
+      schedulerPhase: "new", intervalDays: 0, totalReviews: 0, dueAt: 0,
+    }];
+    flow.editCard("a");
+    activeNoteCards.value[0]!.revision = 7;
+    activeNoteCards.value[0]!.front = "新题";
+    vi.mocked(backend.saveCard).mockRejectedValueOnce(new Error("卡片已变更"));
+    await flow.handleCardEditorSave({ kind: "qa", front: "草稿", back: "答案", detail: "", example: "", rubric: "" });
+    expect(backend.saveCard).toHaveBeenCalledWith(expect.objectContaining({ id: "a", expectedRevision: 0 }));
+    expect(flow.cardEditor.value).toMatchObject({ open: true, front: "草稿", expectedRevision: 0 });
+    expect(activeNoteCards.value[0]!.front).toBe("新题");
+  });
+
   test("来源失效拒绝保存并保留草稿", async () => {
     const flow = useCardEditorFlow({ showToast: vi.fn() });
     flow.openCardEditorFromSelection({ notePath: "笔记.md", source: captureCardSource("原文", 0, 2) });

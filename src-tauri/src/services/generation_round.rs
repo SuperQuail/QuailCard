@@ -178,7 +178,12 @@ fn read_material<'a, 'b>(
     arguments: &'a Value,
 ) -> HandlerFuture<'a> {
     Box::pin(async move {
-        match material::read_material(&context.input.source_text, arguments, context.lookups) {
+        match material::read_material(
+            &context.input.source_text,
+            &context.session.line_numbers,
+            arguments,
+            context.lookups,
+        ) {
             Ok((value, progressed)) => {
                 context.progressed |= progressed;
                 value.to_string()

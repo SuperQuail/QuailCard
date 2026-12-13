@@ -18,11 +18,17 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  rate: [rating: "again" | "hard" | "good"];
+  rate: [rating: "again" | "hard" | "good", answer?: string, answeredAt?: number];
   error: [message: string];
 }>();
 
 const answer = ref("");
+const checkedAnswer = ref<string>();
+let answeredAt: number | undefined;
+/** 只保存实际检查过的听写，不把放弃时的草稿当作回答。 */
+function rate(rating: "again" | "hard" | "good"): void {
+  emit("rate", rating, checkedAnswer.value, answeredAt);
+}
 const answerInput = ref<HTMLInputElement | null>(null);
 const correct = ref<boolean | null>(null);
 const expected = ref("");
@@ -47,7 +53,12 @@ async function check(): Promise<void> {
     return;
   }
   try {
-    const result = await checkDictation(props.card.id, answer.value);
+    const submitted = answer.value;
+    const submittedAt = performance.now();
+    const result = await checkDictation(props.card.id, submitted);
+    if (revealed.value || answer.value !== submitted) return;
+    answeredAt = submittedAt;
+    checkedAnswer.value = submitted;
     correct.value = result.correct;
     expected.value = result.expected;
     revealed.value = true;
@@ -124,7 +135,7 @@ function handleKeydown(event: KeyboardEvent): void {
     return;
   }
   if (["1", "2", "3"].includes(event.key) && revealed.value) {
-    emit("rate", event.key === "1" ? "again" : event.key === "2" ? "hard" : "good");
+    rate(event.key === "1" ? "again" : event.key === "2" ? "hard" : "good");
   }
 }
 
@@ -202,6 +213,6 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <RatingRow v-if="revealed" :busy="busy" @rate="emit('rate', $event)" />
+    <RatingRow v-if="revealed" :busy="busy" @rate="rate" />
   </div>
 </template>

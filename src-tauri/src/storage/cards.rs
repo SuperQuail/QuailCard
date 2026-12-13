@@ -1,7 +1,7 @@
 //! .quailcard 卡片内存缓存与用例：加载、增删改与统计。
 //!
 //! 每篇笔记在 .quailcard/ 下有一个镜像 JSON 文件（卡片 + 调度 + 历史），
-//! 打开 Vault 时全量加载进内存，之后所有读写先改内存再原子写透磁盘
+//! 打开 Vault 时全量加载进内存，单卡保存和批次编辑落盘成功后才发布新缓存
 //! （磁盘布局与 IO 细节见 card_files 模块）。Vault 未打开时读操作返回
 //! 空结果、写操作报错，与旧全局库行为对齐。
 
@@ -15,7 +15,7 @@ use super::{
     card_detach,
     card_files::{
         card_relative_path, cleanup_empty_parents, load_card_files, lock_write, persist_cards,
-        remove_card_from_note, remove_note_cards, require_root,
+        remove_note_cards, require_root,
     },
     card_records::CardRecord,
     now_timestamp, Storage,
@@ -70,22 +70,30 @@ impl CardStore {
         Ok(())
     }
 
-    /// 保存或更新单张卡片并写透磁盘，返回面板模型。
-    pub(crate) fn save_card(&self, input: CardInput) -> Result<NoteCard, CommandError> {
+    /// 新增由后端分配身份，更新只接受编辑时读取的单卡内容版本。
+    pub(crate) fn save_card(
+        &self,
+        input: CardInput,
+        expected_revision: Option<u64>,
+    ) -> Result<NoteCard, CommandError> {
         validate_card_input(&input)?;
         let card_id = input
             .id
             .clone()
-            .filter(|id| !id.trim().is_empty() && !id.starts_with("draft-"))
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         let now = now_timestamp();
         let mut state = lock_write(&self.state)?;
         let root = require_root(&state)?;
-        // 卡片换笔记属于异常路径：先从旧笔记移除再落入目标笔记。
-        if let Some(old_note) = state.card_note.get(&card_id).cloned() {
-            if old_note != input.note_path {
-                remove_card_from_note(&mut state, &old_note, &card_id, &root)?;
-            }
+        // 普通保存不能移走另一文档的卡片，跨文档移动必须同时校验两边并迁移历史。
+        if state
+            .card_note
+            .get(&card_id)
+            .is_some_and(|owner| owner != &input.note_path)
+        {
+            return Err(CommandError::new(
+                "CARD_DOCUMENT_MISMATCH",
+                "卡片归属已变化，请重新读取卡片",
+            ));
         }
         let note_card = {
             let mut cards = state
@@ -94,8 +102,31 @@ impl CardStore {
                 .cloned()
                 .unwrap_or_default();
             let existing = cards.iter().position(|card| card.id == card_id);
+            // 必须在同一把写锁内比对旧记录并落盘，已删除的身份不能退化为新增。
+            if let Some(index) = existing {
+                let old = &cards[index];
+                if old.status == "trashed" {
+                    return Err(CommandError::validation("请先从回收站恢复卡片，再修改内容"));
+                }
+                if input.id.is_none()
+                    || expected_revision != Some(super::card_edits::card_revision(old))
+                {
+                    return Err(CommandError::new(
+                        "CARD_REVISION_CONFLICT",
+                        "卡片已变更或缺少内容版本，请重新读取卡片后再编辑",
+                    ));
+                }
+            } else if input.id.is_some() || expected_revision.is_some() {
+                return Err(CommandError::new(
+                    "CARD_NOT_FOUND",
+                    "卡片不存在，请重新读取卡片",
+                ));
+            }
             let record = CardRecord {
                 id: card_id.clone(),
+                status: existing
+                    .map(|index| cards[index].status.clone())
+                    .unwrap_or_else(|| "active".into()),
                 kind: input.kind.clone(),
                 front: input.front.trim().to_string(),
                 back: input.back.trim().to_string(),
@@ -106,10 +137,19 @@ impl CardStore {
                     .clone()
                     .or_else(|| existing.map(|index| cards[index].source_ref.clone()))
                     .unwrap_or_default(),
-                source: input
-                    .source
-                    .clone()
-                    .or_else(|| existing.and_then(|index| cards[index].source.clone())),
+                source: {
+                    let previous = existing.and_then(|index| cards[index].source.as_ref());
+                    let mut source = input.source.as_ref().or(previous).cloned();
+                    if source.as_ref() != previous {
+                        if let Some(anchor) = source.as_mut() {
+                            super::card_sources::capture_manual(&root, &input.note_path, anchor)?;
+                        }
+                    }
+                    source
+                },
+                original_source: existing
+                    .filter(|_| input.source.is_none())
+                    .and_then(|index| cards[index].original_source.clone()),
                 aliases: input.aliases.clone(),
                 rubric_points: input.rubric.clone(),
                 position: existing
@@ -139,18 +179,6 @@ impl CardStore {
         };
         state.card_note.insert(card_id, input.note_path.clone());
         Ok(note_card)
-    }
-
-    /// 删除卡片：磁盘文件随卡片清空一并移除。
-    pub(crate) fn delete_card(&self, card_id: &str) -> Result<(), CommandError> {
-        let mut state = lock_write(&self.state)?;
-        let root = require_root(&state)?;
-        let Some(note_path) = state.card_note.remove(card_id) else {
-            return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
-        };
-        remove_card_from_note(&mut state, &note_path, card_id, &root)?;
-        state.idempotency.retain(|_, id| id != card_id);
-        Ok(())
     }
 
     /// 重命名笔记/文件夹后同步移动镜像卡片文件并更新索引。
@@ -299,9 +327,13 @@ impl CardStore {
             .map(|(note_path, cards)| {
                 let due = cards
                     .iter()
-                    .filter(|card| card.review.due_at <= now)
+                    .filter(|card| card.status == "active" && card.review.due_at <= now)
                     .count() as i64;
-                (note_path.clone(), (cards.len() as i64, due))
+                let visible = cards
+                    .iter()
+                    .filter(|card| matches!(card.status.as_str(), "active" | "suspended"))
+                    .count();
+                (note_path.clone(), (visible as i64, due))
             })
             .collect()
     }
@@ -388,18 +420,46 @@ impl Storage {
             .cards
             .cards_of(note_path)
             .iter()
+            .filter(|card| matches!(card.status.as_str(), "active" | "suspended"))
             .map(|card| card.to_note_card(note_path))
             .collect())
     }
 
-    /// 保存或更新单张卡片。
+    /// 新增夹具沿用无版本调用，经过与桌面相同的身份校验。
+    #[cfg(test)]
     pub async fn save_card(&self, input: CardInput) -> Result<NoteCard, CommandError> {
-        self.inner.cards.save_card(input)
+        self.save_card_with_revision(input, None).await
     }
 
-    /// 删除单张卡片。
+    /// 桌面与 MCP 共用保存入口，版本必须来自调用者打开的快照。
+    pub async fn save_card_with_revision(
+        &self,
+        input: CardInput,
+        expected_revision: Option<u64>,
+    ) -> Result<NoteCard, CommandError> {
+        self.inner.cards.save_card(input, expected_revision)
+    }
+
+    /// 兼容旧版面板的单卡确认操作，统一移到可恢复的回收站。
     pub async fn delete_card(&self, card_id: &str) -> Result<(), CommandError> {
-        self.inner.cards.delete_card(card_id)
+        let path = self
+            .inner
+            .cards
+            .state
+            .read()
+            .map_err(|_| CommandError::new("INTERNAL_ERROR", "卡片存储暂时不可用"))?
+            .card_note
+            .get(card_id)
+            .cloned()
+            .ok_or_else(|| CommandError::new("CARD_NOT_FOUND", "卡片不存在"))?;
+        self.card_tool(
+            "delete_card",
+            &serde_json::json!({
+                "path":path,"cardId":card_id,"confirmDelete":true
+            }),
+            &[],
+        )?;
+        Ok(())
     }
 }
 

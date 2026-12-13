@@ -48,6 +48,7 @@ impl Storage {
             .get(&context.note_path)
             .into_iter()
             .flatten()
+            .filter(|card| matches!(card.status.as_str(), "active" | "suspended"))
             .map(|card| card.to_note_card(&context.note_path))
             .collect();
         Ok(GenerationSnapshot {

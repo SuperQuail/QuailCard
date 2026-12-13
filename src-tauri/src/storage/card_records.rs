@@ -31,12 +31,23 @@ impl Default for NoteCardsFile {
     }
 }
 
+/// 跨文档移动后，原选区仍属于原笔记。与当前文档的编辑器坐标隔离并单独鉴权。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct OriginalSource {
+    pub(crate) path: String,
+    pub(crate) source_ref: String,
+    pub(crate) source: Option<CardSource>,
+}
+
 /// 单张卡片的完整记录，含调度状态与复习历史。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct CardRecord {
     /// 卡片全局唯一标识（UUID v7）。
     pub(crate) id: String,
+    /// 旧记录缺字段时继续参与复习，回收与归档不清除调度和历史。
+    pub(crate) status: String,
     /// 卡片类型：vocabulary / qa（保持开放字符串以支持未来类型）。
     pub(crate) kind: String,
     pub(crate) front: String,
@@ -46,6 +57,9 @@ pub(crate) struct CardRecord {
     /// 来源引用（如笔记内小节标题）。
     pub(crate) source_ref: String,
     pub(crate) source: Option<CardSource>,
+    /// 跨文档来源不随编辑器 DTO 返回，查询时单独检查原笔记的授权。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) original_source: Option<Box<OriginalSource>>,
     /// 听写判定的可接受别名。
     pub(crate) aliases: Vec<String>,
     /// AI 判定的评分要点。
@@ -65,6 +79,7 @@ impl Default for CardRecord {
     fn default() -> Self {
         Self {
             id: String::new(),
+            status: "active".into(),
             kind: "qa".to_string(),
             front: String::new(),
             back: String::new(),
@@ -72,6 +87,7 @@ impl Default for CardRecord {
             example: String::new(),
             source_ref: String::new(),
             source: None,
+            original_source: None,
             aliases: Vec::new(),
             rubric_points: Vec::new(),
             position: 0,
@@ -133,6 +149,12 @@ pub(crate) struct HistoryRecord {
     /// 本次复习前卡片所在的到期时间。
     pub(crate) scheduled_due_at: i64,
     pub(crate) reviewed_at: i64,
+    pub(crate) rated_at: Option<i64>,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) card_version: Option<u64>,
+    pub(crate) question: Option<String>,
+    pub(crate) reference_answer: Option<String>,
+    pub(crate) user_answer: Option<String>,
     /// 全局唯一幂等键，防止重复提交。
     pub(crate) idempotency_key: String,
     /// AI 判定原文（无 schema 的自由 JSON），普通复习为 None。
@@ -149,6 +171,12 @@ impl Default for HistoryRecord {
             result: String::new(),
             scheduled_due_at: 0,
             reviewed_at: 0,
+            rated_at: None,
+            duration_ms: None,
+            card_version: None,
+            question: None,
+            reference_answer: None,
+            user_answer: None,
             idempotency_key: String::new(),
             ai_evaluation: None,
             prev_state: None,
@@ -157,10 +185,28 @@ impl Default for HistoryRecord {
 }
 
 impl CardRecord {
+    /// 多次移动仍保留最初的原文快照，移回材料时才恢复编辑器定位。
+    pub(super) fn relocate_source(&mut self, owner: &str, target: &str) {
+        if self.original_source.is_none() && (self.source.is_some() || !self.source_ref.is_empty())
+        {
+            self.original_source = Some(Box::new(OriginalSource {
+                path: owner.to_owned(),
+                source_ref: std::mem::take(&mut self.source_ref),
+                source: self.source.take(),
+            }));
+        }
+        if let Some(origin) = self.original_source.take_if(|entry| entry.path == target) {
+            self.source = origin.source;
+            self.source_ref = origin.source_ref;
+        }
+    }
+
     /// 转换为卡片面板展示模型。
     pub(crate) fn to_note_card(&self, note_path: &str) -> NoteCard {
         NoteCard {
             id: self.id.clone(),
+            status: self.status.clone(),
+            revision: super::card_edits::card_revision(self),
             note_path: note_path.to_string(),
             source_ref: self.source_ref.clone(),
             source: self.source.clone(),

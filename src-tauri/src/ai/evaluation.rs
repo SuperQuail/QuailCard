@@ -12,6 +12,7 @@ struct RawEvaluationResponse {
     schema_version: u32,
     is_correct: bool,
     feedback: String,
+    hit_points: Option<Vec<String>>,
     missing_points: Vec<String>,
     suggested_answer: String,
 }
@@ -30,7 +31,7 @@ pub fn build_evaluation_prompt(
         "reference_answer": context.reference_answer,
         "rubric_points": context.rubric_points,
     });
-    let system = "你是严格但允许同义表达的学习答案判定器。只判断知识内容，不根据长度或文风判断。每次请求相互独立。必须调用 submit_evaluation 工具提交判定，禁止使用普通文本回答。".to_string();
+    let system = "你是严格但允许同义表达的学习答案判定器。只判断知识内容，不根据长度或文风判断。每次请求相互独立。在 hit_points 与 missing_points 中分别列出实际命中和遗漏的采分点，不要复述用户原文。必须调用 submit_evaluation 工具提交判定，禁止使用普通文本回答。".to_string();
     Ok((system, payload.to_string()))
 }
 
@@ -45,6 +46,7 @@ pub fn evaluation_tool() -> ToolSpec {
                 "schema_version": { "type": "integer", "enum": [1] },
                 "is_correct": { "type": "boolean" },
                 "feedback": { "type": "string" },
+                "hit_points": { "type": "array", "items": { "type": "string" } },
                 "missing_points": {
                     "type": "array",
                     "items": { "type": "string" }
@@ -55,6 +57,7 @@ pub fn evaluation_tool() -> ToolSpec {
                 "schema_version",
                 "is_correct",
                 "feedback",
+                "hit_points",
                 "missing_points",
                 "suggested_answer"
             ],
@@ -81,6 +84,7 @@ pub fn parse_evaluation_response(arguments: Value) -> Result<AiEvaluationResult,
     Ok(AiEvaluationResult {
         is_correct: raw.is_correct,
         feedback: raw.feedback,
+        hit_points: raw.hit_points,
         missing_points: raw.missing_points,
         suggested_answer: raw.suggested_answer,
         progress: None,
@@ -98,11 +102,13 @@ mod tests {
             "schema_version": 1,
             "is_correct": false,
             "feedback": "缺少关键关系",
+            "hit_points": ["借用"],
             "missing_points": ["所有权"],
             "suggested_answer": "补充所有权关系"
         }))
         .expect("解析判定失败");
         assert!(!result.is_correct);
+        assert_eq!(result.hit_points.unwrap(), ["借用"]);
         assert_eq!(result.missing_points, ["所有权"]);
     }
 

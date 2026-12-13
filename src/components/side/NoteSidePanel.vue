@@ -8,7 +8,10 @@ import { buildOutline } from "../../domain/outline";
 import type { Backlink, NoteCard } from "../../domain/types";
 import { sidePanelTab } from "../../services/stores/uiStore";
 
+import type { ConfirmRequest } from "../../composables/useConfirm";
+
 const props = defineProps<{
+  confirm?: (request: ConfirmRequest) => Promise<boolean>;
   cards: NoteCard[];
   /** 正文：大纲在这里现算，避免编辑时每次按键都让父层重算。 */
   content: string;
@@ -24,7 +27,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "edit-card": [cardId: string];
-  "delete-card": [cardId: string];
   "add-card": [];
   "open-ai-split": [];
   "start-review": [];
@@ -89,7 +91,7 @@ function selectTab(id: string): void {
         :word-group="wordGroup"
         :card-deck="cardDeck"
         @edit-card="emit('edit-card', $event)"
-        @delete-card="emit('delete-card', $event)"
+        :confirm="confirm"
         @add-card="emit('add-card')"
         @open-ai-split="emit('open-ai-split')"
         @start-review="emit('start-review')"

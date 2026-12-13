@@ -91,6 +91,8 @@ mod tests {
             cards: vec![
                 DeckCardPage {
                     id: "c-qa".into(),
+                    archived: false,
+                    trashed: false,
                     kind: "qa".into(),
                     front: "synchronized 与 ReentrantLock 的区别？".into(),
                     back: "前者是 JVM 关键字自动释放，后者是 API 支持中断与公平锁。".into(),
@@ -99,6 +101,8 @@ mod tests {
                 },
                 DeckCardPage {
                     id: "c-cloze".into(),
+                    archived: false,
+                    trashed: false,
                     kind: "cloze".into(),
                     front: "volatile 保证 {{c1::可见性}} 与 {{c2::禁止指令重排}}".into(),
                     back: "但不保证复合操作原子性".into(),

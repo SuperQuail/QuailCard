@@ -138,14 +138,19 @@ fn initial_stability(difficulty: f64) -> f64 {
     (4.5 - difficulty * 0.35).clamp(1.0, 4.0)
 }
 
+/// 调度与只读分析共用同一遗忘曲线和最短间隔。
+pub(crate) fn retrievability(stability: f64, last: i64, now: i64) -> f64 {
+    let elapsed = (now.saturating_sub(last) as f64 / 86_400.0).max(0.01);
+    0.9_f64.powf(elapsed / stability.clamp(0.5, 365.0))
+}
+
 /// 根据实际经过时间、预测回忆率和评分增长稳定性。
 fn grow_stability(current: &ReviewState, difficulty: f64, good: bool, now: i64) -> f64 {
     let stability = current.stability.unwrap_or(1.0).clamp(0.5, 365.0);
-    let elapsed_days = current
+    let retrievability = current
         .last_review_at
-        .map(|last| ((now - last).max(0) as f64 / 86_400.0).max(0.01))
-        .unwrap_or(stability);
-    let retrievability = 0.9_f64.powf(elapsed_days / stability);
+        .map(|last| retrievability(stability, last, now))
+        .unwrap_or(0.9);
     let desirable_difficulty = (1.0 - retrievability).clamp(0.0, 0.8);
     let factor = if good {
         1.55 + desirable_difficulty * 2.0 + (10.0 - difficulty) * 0.025

@@ -24,9 +24,72 @@ const PROFILES: &[GenerationProfile] = &[
         instruction: "front=可独立理解的明确问题，一卡一个考点，back=有材料依据的独立完整参考答案，detail=材料来源摘要",
         fields: &["front", "back", "detail"],
     },
+    GenerationProfile {
+        type_id: "cloze", study_modes: &["self-review"], dictionary: false,
+        instruction: "front 为语义完整的句子，至少一处 {{c1::关键词}}，back 为可空解析，detail 为补充说明",
+        fields: &["front", "back", "detail"],
+    },
+    GenerationProfile {
+        type_id: "mixed", study_modes: &["self-review", "ai-review"], dictionary: true,
+        instruction: "按材料混合选用不同类型，逐张传实际 type_id，禁止传 mixed。qa 用 front 问题、back 答案、detail 说明；cloze 用含 {{c1::关键词}} 的 front、可空解析 back、detail 说明；vocabulary 用 front 释义、back 单词、detail 音标、example 例句、aliases 别名。只传该类型字段",
+        fields: &["front", "back", "detail", "example", "aliases"],
+    },
 ];
 
+/// 混合仅是请求策略，落卡和持久化都使用具体类型。
+pub(super) fn allows(requested: &str, actual: &str) -> bool {
+    actual != "mixed" && (requested == "mixed" || requested == actual)
+}
+
 impl GenerationProfile {
+    /// 混合请求按实际类型选用学习方式，关闭的字段即使模型提交也不会落卡。
+    pub(super) fn validate_draft(
+        &self,
+        input: &crate::models::GenerationInput,
+        mut fields: HashMap<String, String>,
+        options: &super::request::Options,
+    ) -> Result<HashMap<String, String>, GenerationCallError> {
+        let mode = if self.study_modes.contains(&input.study_mode_id.as_str()) {
+            input.study_mode_id.as_str()
+        } else {
+            self.study_modes[0]
+        };
+        if self.type_id == "cloze" {
+            if !fields
+                .get("front")
+                .is_some_and(|s| crate::card_deck::has_cloze_blank(s))
+            {
+                return Err(generation_error(
+                    "INVALID_CLOZE",
+                    "填空正面须包含 {{c1::关键词}}",
+                ));
+            }
+            fields.entry("back".into()).or_default();
+            fields.entry("detail".into()).or_default();
+        }
+        if options.include_rubric == Some(false) {
+            fields.remove("rubric");
+        }
+        for (key, enabled) in [
+            ("example", options.include_examples),
+            ("aliases", options.include_aliases),
+            ("detail", options.include_detail),
+        ] {
+            if !self.fields.contains(&key) {
+                continue;
+            }
+            if enabled == Some(false) {
+                fields.insert(key.into(), String::new());
+            } else if enabled == Some(true) && fields.get(key).is_none_or(|v| v.trim().is_empty()) {
+                return Err(generation_error(
+                    "MISSING_FIELD",
+                    format!("用户要求提供 {key}"),
+                ));
+            }
+        }
+        self.validate_fields(mode, fields)
+    }
+
     /// 学习方式扩展只在字段规则处追加评分要求。
     pub fn fields(&self, mode: &str) -> Vec<&'static str> {
         let mut fields = self.fields.to_vec();
@@ -50,7 +113,9 @@ impl GenerationProfile {
             let value = fields
                 .get(key)
                 .ok_or_else(|| generation_error("MISSING_FIELD", format!("缺少字段 {key}")))?;
-            if ["front", "back", "rubric"].contains(&key) && value.trim().is_empty() {
+            if (key == "front" || key == "rubric" || (key == "back" && self.type_id != "cloze"))
+                && value.trim().is_empty()
+            {
                 return Err(generation_error(
                     "MISSING_FIELD",
                     format!("字段 {key} 不能为空"),

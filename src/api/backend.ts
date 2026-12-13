@@ -226,15 +226,36 @@ export function deleteFolder(path: string, permanent: boolean): Promise<void> {
 
 /** 保存或更新单张卡片。 */
 export function saveCard(input: CardInput): Promise<NoteCard> {
-  return call<NoteCard>("save_card", { input });
+  const { expectedRevision, ...card } = input;
+  return call<NoteCard>("save_card", { input: card, expectedRevision });
 }
 
-/** 删除单张卡片。 */
-export function deleteCard(cardId: string): Promise<void> {
-  return call<void>("delete_card", { cardId });
+export interface MaintenancePage {
+  items: NoteCard[];
+  revision: number;
+  hasMore: boolean;
+  nextOffset: number | null;
 }
 
-/** 查询指定笔记的全部卡片。 */
+/** 按需读取隐藏卡片，完整字段用于预览和恢复。 */
+export function listHiddenCards(path: string, status: "archived" | "trashed", offset: number): Promise<MaintenancePage> {
+  return call("card_maintenance", {
+    name: "list_cards", args: { path, status: [status], detailLevel: "full", limit: 200, offset },
+  });
+}
+
+type CardTarget = { path: string; cardIds: string[]; expectedRevision?: number };
+type MaintenanceRequest =
+  | { name: "set_card_status"; args: CardTarget & { status: "active" | "suspended" | "archived" } }
+  | { name: "delete_card"; args: CardTarget & ({ mode: "restore" } | { mode: "trash" | "permanent"; confirmDelete: true }) }
+  | { name: "undo_card_edit"; args: { path: string; undoId: string } };
+
+/** 仅开放面板使用的操作，删除请求必须携带明确确认。 */
+export function maintainCard(request: MaintenanceRequest): Promise<{ undoId?: string | null; revision: number }> {
+  return call("card_maintenance", request);
+}
+
+/** 普通列表只展示正常和暂停的卡片。 */
 export function listNoteCards(notePath: string): Promise<NoteCard[]> {
   return call<NoteCard[]>("list_note_cards", { notePath });
 }
@@ -275,8 +296,8 @@ export function checkDictation(cardId: string, answer: string): Promise<Dictatio
 }
 
 /** 幂等提交评分。 */
-export function submitReview(cardId: string, rating: ReviewRating, expectedVersion: number, idempotencyKey: string): Promise<ReviewProgress> {
-  return call<ReviewProgress>("submit_review", { input: { cardId, rating, expectedVersion, idempotencyKey } });
+export function submitReview(cardId: string, rating: ReviewRating, expectedVersion: number, idempotencyKey: string, durationMs?: number, userAnswer?: string, expectedRevision?: number): Promise<ReviewProgress> {
+  return call<ReviewProgress>("submit_review", { input: { cardId, rating, expectedVersion, expectedRevision, idempotencyKey, durationMs, userAnswer } });
 }
 
 /** 撤回卡片最近一次匹配幂等键的复习提交。 */
@@ -290,10 +311,10 @@ export function overrideLastReviewRating(cardId: string, idempotencyKey: string,
 }
 
 /** AI 判定单题回答；practice 为 true 时仅作答不改写正式复习排期。 */
-export function evaluateAnswer(cardId: string, userAnswer: string, expectedVersion: number, idempotencyKey: string, practice = false): Promise<AiEvaluationResult> {
+export function evaluateAnswer(cardId: string, userAnswer: string, expectedVersion: number, idempotencyKey: string, practice = false, durationMs?: number, expectedRevision?: number): Promise<AiEvaluationResult> {
   const input = practice
-    ? { cardId, userAnswer, expectedVersion, idempotencyKey, practice: true }
-    : { cardId, userAnswer, expectedVersion, idempotencyKey };
+    ? { cardId, userAnswer, expectedVersion, expectedRevision, idempotencyKey, practice: true }
+    : { cardId, userAnswer, expectedVersion, expectedRevision, idempotencyKey, durationMs };
   return call<AiEvaluationResult>("evaluate_answer", { input });
 }
 

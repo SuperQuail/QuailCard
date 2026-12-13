@@ -10,6 +10,8 @@ pub(super) struct ResolvedSource {
     pub excerpt: String,
     pub source: Option<CardSource>,
     pub unresolved_text: bool,
+    /// 快照内从零开始的闭区间，独立于持久化的全文 UTF-16 锚点。
+    pub lines: Option<(usize, usize)>,
 }
 
 #[derive(Deserialize)]
@@ -37,7 +39,22 @@ impl GenerationSession {
         if let Some(range) = range {
             let range: SourceRange = serde_json::from_value(range.clone())
                 .map_err(|_| generation_error("INVALID_SOURCE_RANGE", "行号必须是正整数"))?;
-            let lines: Vec<&str> = self.snapshot.split('\n').collect();
+            // 分页可跳过未选章节，单条来源绝不能跨过这些空隙。
+            let (material, first) = if self.line_numbers.is_empty() {
+                (&self.snapshot, range.start_line.saturating_sub(1))
+            } else {
+                let start = self.line_numbers.binary_search(&range.start_line);
+                let end = self.line_numbers.binary_search(&range.end_line);
+                if !matches!((start, end), (Ok(a), Ok(b)) if b >= a && b - a == range.end_line - range.start_line)
+                {
+                    return Err(generation_error(
+                        "INVALID_SOURCE_RANGE",
+                        "请使用选中范围内连续的原文行号",
+                    ));
+                }
+                (&self.document, start.expect("validated selected line"))
+            };
+            let lines: Vec<&str> = material.split('\n').collect();
             if range.start_line == 0
                 || range.end_line < range.start_line
                 || range.end_line > lines.len()
@@ -58,7 +75,7 @@ impl GenerationSession {
                     .sum::<usize>()
                 + range.end_line
                 - range.start_line;
-            let excerpt = self.snapshot[start..end].to_string();
+            let excerpt = material[start..end].to_string();
             if excerpt.chars().count() > 4_000 {
                 return Err(generation_error(
                     "INVALID_SOURCE_RANGE",
@@ -68,23 +85,25 @@ impl GenerationSession {
             if excerpt.trim().is_empty() {
                 return Err(generation_error("INVALID_SOURCE", "来源不能只有空白"));
             }
-            let scope = self.snapshot_scope.as_ref();
-            let base = if self.document == self.snapshot {
+            let scope = self.scopes.first();
+            let base = if &self.document == material {
                 Some(0)
             } else {
                 resolve_source(&self.document, &self.snapshot, scope).map(|s| s.from)
             };
             let source = base.and_then(|base| {
                 let scope = CardSource {
-                    from: base + self.snapshot[..start].encode_utf16().count(),
-                    to: base + self.snapshot[..end].encode_utf16().count(),
+                    from: base + material[..start].encode_utf16().count(),
+                    to: base + material[..end].encode_utf16().count(),
                     excerpt: excerpt.clone(),
                     prefix: String::new(),
                     suffix: String::new(),
+                    ..Default::default()
                 };
                 resolve_source(&self.document, &excerpt, Some(&scope))
             });
             return Ok(ResolvedSource {
+                lines: Some((first, first + range.end_line - range.start_line)),
                 unresolved_text: source.is_none(),
                 excerpt,
                 source,
@@ -111,6 +130,7 @@ impl GenerationSession {
             return Ok(ResolvedSource {
                 excerpt: matches[0].1.clone(),
                 source: None,
+                lines: None,
                 unresolved_text: false,
             });
         }
@@ -133,23 +153,92 @@ impl GenerationSession {
                 "source 必须是 1-4000 字符的原文摘录或图片来源说明",
             ));
         }
-        let in_text = self.snapshot.contains(excerpt);
+        let mut matches = self.scopes.iter().filter(|s| s.excerpt.contains(excerpt));
+        let scope = matches.next();
+        let in_text = if self.scopes.is_empty() {
+            self.snapshot.contains(excerpt)
+        } else {
+            scope.is_some()
+        };
         if !in_text && !self.image_names.iter().any(|name| excerpt.contains(name)) {
             return Err(generation_error(
                 "SOURCE_NOT_FOUND",
                 "source 摘录不存在于学习材料",
             ));
         }
-        let scope = self.snapshot_scope.as_ref();
-        let source = in_text
+        let source = (in_text && matches.next().is_none())
             .then(|| resolve_source(&self.document, excerpt, scope))
             .flatten();
         Ok(ResolvedSource {
             excerpt: excerpt.to_string(),
+            lines: in_text
+                .then(|| {
+                    let start = self.snapshot.find(excerpt)?;
+                    if self.snapshot.rfind(excerpt)? != start {
+                        return None;
+                    }
+                    let first = self.snapshot[..start].matches('\n').count();
+                    Some((first, first + excerpt.matches('\n').count()))
+                })
+                .flatten(),
             unresolved_text: in_text && source.is_none(),
             source,
         })
     }
+}
+
+/// 保留可识别的原题与选项。普通陈述材料仍由模型拟题，多题时要求缩小来源。
+pub(super) fn original_question(excerpt: &str) -> Result<Option<String>, GenerationCallError> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static ANSWER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:参考答案|正确答案|答案|解析|答|\banswer)\s*[:：]|【(?:答案|解析)】")
+            .unwrap()
+    });
+    static STEM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:问题|问|题目|question|Q)\s*[:：]|[?？]").unwrap());
+    static CHOICE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[-*+]\s+)?[（(]?[A-HＡ-Ｈ][.．、)）:：]").unwrap());
+    // 区分 Q/A 格式的答案与 A、B 并列的选项。
+    let has_choices = excerpt.lines().any(|line| {
+        let line = line.trim();
+        CHOICE.is_match(line) && line.contains(['B', 'Ｂ'])
+    });
+    let mut question = Vec::new();
+    let mut previous = None;
+    for line in excerpt.lines() {
+        let line = line.trim();
+        if !has_choices && (line.starts_with("A:") || line.starts_with("A：")) {
+            break;
+        }
+        let answer = ANSWER.find(line);
+        let text = line[..answer.map_or(line.len(), |m| m.start())].trim_end();
+        if CHOICE.is_match(text) {
+            if question.is_empty() {
+                if let Some(stem) = previous {
+                    question.push(stem);
+                }
+            }
+            if !question.is_empty() {
+                question.push(text);
+            }
+        } else if STEM.is_match(text) {
+            if !question.is_empty() {
+                return Err(generation_error(
+                    "AMBIGUOUS_QUESTION",
+                    "请为每道原题分别指定来源范围",
+                ));
+            }
+            question.push(text);
+        }
+        if answer.is_some() {
+            break;
+        }
+        if !text.is_empty() {
+            previous = Some(text);
+        }
+    }
+    Ok((!question.is_empty()).then(|| question.join("\n")))
 }
 
 /// 编号只用于引用；JSON 字符串保留缩进、空行和 CRLF，不把编号混入摘录。

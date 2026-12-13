@@ -212,31 +212,6 @@ fn ensure_card_path_in_vault(root: &Path, path: &Path) -> Result<(), CommandErro
     Ok(())
 }
 
-/// 从笔记卡片列表移除单张卡片并同步磁盘与索引。
-pub(super) fn remove_card_from_note(
-    state: &mut CardState,
-    note_path: &str,
-    card_id: &str,
-    root: &Path,
-) -> Result<(), CommandError> {
-    let Some(cards) = state.notes.get_mut(note_path) else {
-        return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
-    };
-    let before = cards.len();
-    cards.retain(|card| card.id != card_id);
-    if cards.len() == before {
-        return Err(CommandError::new("CARD_NOT_FOUND", "卡片不存在"));
-    }
-    let remaining = if cards.is_empty() {
-        state.notes.remove(note_path);
-        Vec::new()
-    } else {
-        cards.clone()
-    };
-    persist_cards(root, note_path, &remaining)?;
-    Ok(())
-}
-
 /// 移除一篇笔记的全部卡片、镜像文件与索引项。
 pub(super) fn remove_note_cards(
     state: &mut CardState,

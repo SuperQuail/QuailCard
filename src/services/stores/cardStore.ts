@@ -32,9 +32,14 @@ export function clearActiveCards(): void {
 
 /** 重新加载当前笔记的卡片（保留现有语义，不额外清空选中）。 */
 export async function reloadActiveCards(): Promise<void> {
-  if (activeNotePath.value) {
-    activeNoteCards.value = await backend.listNoteCards(activeNotePath.value);
-  }
+  const path = activeNotePath.value;
+  if (!path) return;
+  const previous = activeNoteCards.value;
+  const cards = await backend.listNoteCards(path);
+  // 切换笔记或期间已保存新卡时，丢弃过期快照。
+  if (activeNotePath.value !== path || activeNoteCards.value !== previous) return;
+  activeNoteCards.value = cards;
+  if (!cards.some((card) => card.id === activeCardId.value)) activeCardId.value = null;
 }
 
 /** 保存单张卡片（新建或更新）并同步统计。 */
@@ -45,16 +50,6 @@ export async function saveCard(input: CardInput): Promise<NoteCard> {
   }
   void refreshStats().catch(() => {});
   return card;
-}
-
-/** 删除单张卡片：若是选中卡片则清除选中，并同步统计。 */
-export async function deleteCard(cardId: string): Promise<void> {
-  await backend.deleteCard(cardId);
-  if (activeCardId.value === cardId) {
-    activeCardId.value = null;
-  }
-  await reloadActiveCards();
-  await refreshStats();
 }
 
 /** 仅返回采纳提交结果，刷新由用例处理，不能把刷新失败误报为提交失败。 */

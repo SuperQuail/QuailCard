@@ -169,6 +169,8 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
     case "delete_card":
       cardsDomain.deleteCard(String(args?.cardId ?? ""));
       return undefined as T;
+    case "card_maintenance":
+      return cardsDomain.cardMaintenance(args as Parameters<typeof cardsDomain.cardMaintenance>[0]) as T;
     case "list_note_cards":
       return cardsDomain.listNoteCards(String(args?.notePath ?? "")) as T;
     case "search":

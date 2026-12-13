@@ -26,7 +26,8 @@ impl Storage {
             .snapshot_cards()
             .into_iter()
             .filter(|(card_note, card)| {
-                note_path.is_none_or(|filter| card_note == filter)
+                card.status == "active"
+                    && note_path.is_none_or(|filter| card_note == filter)
                     && (include_all || card.review.due_at <= now)
             })
             .collect::<Vec<_>>();
@@ -41,6 +42,7 @@ impl Storage {
         Ok(matched
             .into_iter()
             .map(|(card_note, card)| ReviewCard {
+                revision: super::card_edits::card_revision(&card),
                 id: card.id,
                 note_path: card_note,
                 source_ref: card.source_ref,
@@ -125,6 +127,9 @@ impl Storage {
         }
         let mut cards = Vec::new();
         for (note_path, card) in self.inner.cards.snapshot_cards() {
+            if !matches!(card.status.as_str(), "active" | "suspended") {
+                continue;
+            }
             if cards.len() >= MAX_HITS {
                 break;
             }
@@ -243,7 +248,9 @@ mod tests {
     #[tokio::test]
     /// 删除卡片后队列不再包含它。
     async fn deleted_card_leaves_queue() {
-        let (storage, _config, _vault) = testutil::test_storage().await;
+        let (storage, _config, vault) = testutil::test_storage().await;
+        std::fs::create_dir_all(vault.path().join("测试")).unwrap();
+        std::fs::write(vault.path().join("测试/笔记.md"), "正文").unwrap();
         let saved = storage
             .save_card(test_card("测试/笔记.md", "qa"))
             .await

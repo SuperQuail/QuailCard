@@ -14,8 +14,8 @@ use crate::{
     },
     error::CommandError,
     models::{
-        AiEvaluationResult, EvaluateAnswerInput, InterviewFollowUpInput, InterviewFollowUpResult,
-        ProviderConfig, ReviewRating, SubmitReviewInput,
+        AiEvaluationResult, AnsweredReviewInput, EvaluateAnswerInput, InterviewFollowUpInput,
+        InterviewFollowUpResult, ProviderConfig, ReviewRating, SubmitReviewInput,
     },
     storage::Storage,
 };
@@ -28,6 +28,8 @@ impl AppServices {
         input: EvaluateAnswerInput,
     ) -> Result<AiEvaluationResult, CommandError> {
         validate_evaluation_input(&input)?;
+        // 先取快照再查重，避免同键并发提交在两次读取之间推进调度而误报冲突。
+        let context = storage.get_ai_evaluation_context(&input.card_id).await?;
         if !input.practice {
             if let Some(recorded) = storage
                 .get_recorded_ai_evaluation(&input.idempotency_key, &input.card_id)
@@ -37,7 +39,18 @@ impl AppServices {
             }
         }
 
-        let context = storage.get_ai_evaluation_context(&input.card_id).await?;
+        let check_version = |current: &crate::models::AiEvaluationContext| {
+            if current.schedule_version != input.expected_version
+                || Some(current.card_version) != input.expected_revision
+            {
+                return Err(CommandError::new(
+                    "REVIEW_CONFLICT",
+                    "卡片状态已在其他会话更新，请刷新队列",
+                ));
+            }
+            Ok(())
+        };
+        check_version(&context)?;
         let (system_prompt, user_prompt) = build_evaluation_prompt(&context, &input.user_answer)?;
         let tool = evaluation_tool().definition();
         let config = storage.get_active_provider_config().await?;
@@ -63,21 +76,27 @@ impl AppServices {
             format!("evaluation.done: correct={}", evaluation.is_correct),
         );
         if input.practice {
+            check_version(&storage.get_ai_evaluation_context(&input.card_id).await?)?;
             return Ok(evaluation);
         }
         let evaluation_json = serde_json::to_string(&evaluation)
             .map_err(|error| CommandError::new("SERIALIZATION_ERROR", error.to_string()))?;
         storage
-            .submit_review_with_evaluation(
-                SubmitReviewInput {
-                    card_id: input.card_id.clone(),
-                    rating: if evaluation.is_correct {
-                        ReviewRating::Good
-                    } else {
-                        ReviewRating::Again
+            .submit_answered_review(
+                AnsweredReviewInput {
+                    expected_revision: input.expected_revision,
+                    review: SubmitReviewInput {
+                        card_id: input.card_id.clone(),
+                        rating: if evaluation.is_correct {
+                            ReviewRating::Good
+                        } else {
+                            ReviewRating::Again
+                        },
+                        expected_version: input.expected_version,
+                        idempotency_key: input.idempotency_key.clone(),
                     },
-                    expected_version: input.expected_version,
-                    idempotency_key: input.idempotency_key.clone(),
+                    user_answer: Some(input.user_answer),
+                    duration_ms: input.duration_ms,
                 },
                 Some(&evaluation_json),
             )

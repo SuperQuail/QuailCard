@@ -7,70 +7,21 @@
 use std::{collections::HashSet, path::Path};
 
 use super::{
-    card_files::{lock_write, persist_cards, require_root},
-    card_records::CardRecord,
-    cards::CardState,
-    now_timestamp, Storage,
+    card_files::persist_cards, card_records::CardRecord, cards::CardState, now_timestamp, Storage,
 };
 use crate::{
     error::CommandError,
-    vaultfs::documents::DocumentKind,
     word_group::{self, WordCardFields, WordGroupDocument},
 };
 
 impl Storage {
-    /// 把一份已校验的单词组文档物化为卡片；返回卡片集合是否发生变化。
-    ///
-    /// 调用方（保存用例）必须已完成 parse 校验；这里再持写锁，先写盘成功
-    /// 再发布内存缓存，失败时缓存保持旧版本，脏稿可安全重试。
+    /// 保存回调可能晚于另一笔事务，交由共享同步入口在卡片锁内核实当前文档。
     pub(crate) fn sync_word_group_cards(
         &self,
         note_path: &str,
         document: &WordGroupDocument,
     ) -> Result<bool, CommandError> {
-        let mut state = lock_write(&self.inner.cards.state)?;
-        let root = require_root(&state)?;
-        materialize(&mut state, &root, note_path, document)
-    }
-
-    /// 打开/重扫 Vault 时对账全部单词组卡片。
-    ///
-    /// 契约：解析失败的单词组只记日志跳过（文件仍出现在列表里，编辑器
-    /// 只读提示）；单组卡片同步失败也不阻断 Vault 打开，避免一个坏文件
-    /// 让整个知识库打不开。无变化时不写盘。
-    pub(crate) fn reconcile_word_group_cards(&self, files: &[(String, String, i64)]) {
-        if !files
-            .iter()
-            .any(|(path, ..)| DocumentKind::of_path(path) == Some(DocumentKind::WordGroup))
-        {
-            return;
-        }
-        let mut state = match lock_write(&self.inner.cards.state) {
-            Ok(state) => state,
-            Err(error) => {
-                eprintln!("WORD_GROUP_RECONCILE_LOCK_ERROR(detail): {error}");
-                return;
-            }
-        };
-        let root = match require_root(&state) {
-            Ok(root) => root,
-            Err(_) => return,
-        };
-        for (path, content, _) in files {
-            if DocumentKind::of_path(path) != Some(DocumentKind::WordGroup) {
-                continue;
-            }
-            let document = match word_group::parse(content) {
-                Ok(document) => document,
-                Err(error) => {
-                    eprintln!("WORD_GROUP_RECONCILE_SKIP(detail): {error} path={path}");
-                    continue;
-                }
-            };
-            if let Err(error) = materialize(&mut state, &root, path, &document) {
-                eprintln!("WORD_GROUP_RECONCILE_ERROR(detail): {error} path={path}");
-            }
-        }
+        self.sync_structured_cards(note_path, document, word_group::parse, materialize)
     }
 }
 
@@ -82,7 +33,7 @@ impl Storage {
 ///   位置错乱），防止编辑中间态删掉复习历史；
 /// - 页面 id 消失才删卡（连同历史与幂等键）；
 /// - id 属于其它笔记时跳过并记日志，不抢占。
-fn materialize(
+pub(super) fn materialize(
     state: &mut CardState,
     root: &Path,
     note_path: &str,
@@ -101,19 +52,20 @@ fn materialize(
             );
             continue;
         }
-        match word_group::card_fields(page) {
-            Some(fields) => next.push(match current {
+        let mut card = match word_group::card_fields(page) {
+            Some(fields) => match current {
                 Some(card) => update_complete_card(card, &fields, position, now),
                 None => new_complete_card(&page.id, &fields, position, now),
-            }),
+            },
             None => {
-                if let Some(card) = current {
-                    let mut kept = card.clone();
-                    kept.position = position;
-                    next.push(kept);
-                }
+                let Some(card) = current else { continue };
+                let mut kept = card.clone();
+                kept.position = position;
+                kept
             }
-        }
+        };
+        crate::structured_update::reconcile_status(&mut card.status, page.archived, page.trashed);
+        next.push(card);
     }
     if next == existing {
         return Ok(false);
@@ -153,6 +105,7 @@ fn update_complete_card(
         || !card.rubric_points.is_empty();
     CardRecord {
         id: card.id.clone(),
+        status: card.status.clone(),
         kind: "vocabulary".to_string(),
         front: fields.front.clone(),
         back: fields.back.clone(),
@@ -160,6 +113,7 @@ fn update_complete_card(
         example: fields.example.clone(),
         source_ref: String::new(),
         source: None,
+        original_source: card.original_source.clone(),
         aliases: Vec::new(),
         rubric_points: Vec::new(),
         position,

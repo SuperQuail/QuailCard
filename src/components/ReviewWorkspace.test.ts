@@ -342,6 +342,7 @@ describe("复习工作区", () => {
       title: "考前突击 · Java面试",
       filter: {
         mode: "cram",
+        order: "default",
         folder: "Java面试",
         tag: null,
         kinds: ["cloze"],

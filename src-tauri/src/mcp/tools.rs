@@ -144,7 +144,7 @@ pub(crate) fn entry(
     }
 }
 
-/// 汇总全部 37 个 MCP 工具声明与执行器。
+/// 汇总文档、卡片和学习工具，名称必须唯一。
 pub(crate) fn registry() -> Vec<McpToolEntry> {
     let mut tools = vec![
         entry(
@@ -211,12 +211,8 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "update_word_group",
-            "整体覆写单词组（.qword，最多 50 词）：按单词沿用旧页 id 保住复习历史，未出现的页会连同复习记录删除；增量追加或大于 50 词请用 append_word_group",
-            json!({
-                "path": {"type": "string", "description": "单词组相对路径（以 .qword 结尾）"},
-                "words": word_group_entries_schema(),
-                "expectedHash": {"type": "string", "description": "刚读取到的文件 SHA-256 哈希"}
-            }),
+            "更新单词组，每次最多 50 项，提交刚读取的 hash。改写请传已有 cardId（也支持 pageId），省略时按单词匹配。未提交页默认保留，可归档，移入回收站须明确授权。",
+            crate::structured_update::properties("words", word_group_entries_schema()),
             &["path", "words", "expectedHash"],
             ToolEffect::Write,
             ToolAnnotations::local_write(),
@@ -236,12 +232,8 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "update_card_deck",
-            "整体覆写独立卡组（.qdeck，最多 50 张）：按题型与题干沿用旧页 id 保住复习历史，未出现的卡片会连同复习记录删除；增量追加或大于 50 张请用 append_card_deck",
-            json!({
-                "path": {"type": "string", "description": "独立卡组相对路径（以 .qdeck 结尾）"},
-                "cards": card_deck_entries_schema(),
-                "expectedHash": {"type": "string", "description": "刚读取到的文件 SHA-256 哈希"}
-            }),
+            "更新独立卡组，每次最多 50 项，提交刚读取的 hash。改写请传已有 cardId，省略时按题型和题干匹配。未提交页默认保留，可归档，移入回收站须明确授权。",
+            crate::structured_update::properties("cards", card_deck_entries_schema()),
             &["path", "cards", "expectedHash"],
             ToolEffect::Write,
             ToolAnnotations::local_write(),
@@ -250,6 +242,7 @@ pub(crate) fn registry() -> Vec<McpToolEntry> {
     ];
     tools.extend(tools_vault::registry());
     tools.extend(tools_learning::registry());
+    tools.extend(tools_learning::card_registry());
     tools
 }
 
@@ -590,7 +583,8 @@ fn handle_create_word_group<'a, 'b>(
                 "同名单词组已存在，请改用 update_word_group",
             ));
         }
-        write_word_group(ctx, path, None, &entries, None).await
+        let document = word_group::build_document(None, &entries)?;
+        write_word_group(ctx, path, &document, None).await
     })
 }
 
@@ -611,7 +605,8 @@ fn handle_update_word_group<'a, 'b>(
         if expected.is_empty() {
             return Err(CommandError::validation("必须提交刚读取的 expectedHash"));
         }
-        let entries = parse_word_group_entries(args)?;
+        let (update, content) = crate::structured_update::parse(args, "words")?;
+        let entries = parse_word_group_entries(&content)?;
         let existing = match ctx.host.load_structured_doc(path).await? {
             Some(content) => Some(word_group::parse(&content)?),
             None => {
@@ -621,7 +616,8 @@ fn handle_update_word_group<'a, 'b>(
                 ))
             }
         };
-        write_word_group(ctx, path, existing.as_ref(), &entries, Some(expected)).await
+        let document = word_group::update_document(existing.as_ref(), &entries, &update)?;
+        write_word_group(ctx, path, &document, Some(expected)).await
     })
 }
 
@@ -645,7 +641,8 @@ fn handle_create_card_deck<'a, 'b>(
                 "同名卡组已存在，请改用 update_card_deck",
             ));
         }
-        write_card_deck(ctx, path, None, &entries, None).await
+        let document = card_deck::build_document(None, &entries)?;
+        write_card_deck(ctx, path, &document, None).await
     })
 }
 
@@ -666,7 +663,8 @@ fn handle_update_card_deck<'a, 'b>(
         if expected.is_empty() {
             return Err(CommandError::validation("必须提交刚读取的 expectedHash"));
         }
-        let entries = parse_card_deck_entries(args)?;
+        let (update, content) = crate::structured_update::parse(args, "cards")?;
+        let entries = parse_card_deck_entries(&content)?;
         let existing = match ctx.host.load_structured_doc(path).await? {
             Some(content) => Some(card_deck::parse(&content)?),
             None => {
@@ -676,7 +674,8 @@ fn handle_update_card_deck<'a, 'b>(
                 ))
             }
         };
-        write_card_deck(ctx, path, existing.as_ref(), &entries, Some(expected)).await
+        let document = card_deck::update_document(existing.as_ref(), &entries, &update)?;
+        write_card_deck(ctx, path, &document, Some(expected)).await
     })
 }
 
@@ -842,12 +841,10 @@ fn optional_string(
 pub(super) async fn write_word_group(
     ctx: &McpToolContext<'_>,
     path: &str,
-    existing: Option<&word_group::WordGroupDocument>,
-    entries: &[word_group::WordGroupEntry],
+    document: &word_group::WordGroupDocument,
     expected: Option<&str>,
 ) -> Result<McpToolOutput, CommandError> {
-    let document = word_group::build_document(existing, entries)?;
-    let content = word_group::serialize(&document)?;
+    let content = word_group::serialize(document)?;
     let op = uuid::Uuid::now_v7().to_string();
     let change = ctx
         .host
@@ -874,12 +871,10 @@ pub(super) async fn write_word_group(
 pub(super) async fn write_card_deck(
     ctx: &McpToolContext<'_>,
     path: &str,
-    existing: Option<&card_deck::CardDeckDocument>,
-    entries: &[card_deck::CardDeckEntry],
+    document: &card_deck::CardDeckDocument,
     expected: Option<&str>,
 ) -> Result<McpToolOutput, CommandError> {
-    let document = card_deck::build_document(existing, entries)?;
-    let content = card_deck::serialize(&document)?;
+    let content = card_deck::serialize(document)?;
     let op = uuid::Uuid::now_v7().to_string();
     let change = ctx
         .host

@@ -58,6 +58,10 @@ impl Default for WordGroupDocument {
 pub(crate) struct WordPage {
     /// 页面与卡片的全局唯一标识：1–64 个 ASCII 字母/数字/-/_。
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "crate::structured_update::is_false")]
+    pub(crate) archived: bool,
+    #[serde(default, skip_serializing_if = "crate::structured_update::is_false")]
+    pub(crate) trashed: bool,
     /// 单词，卡片背面（听写答案）。
     pub(crate) word: String,
     /// 音标，卡片 detail。
@@ -143,32 +147,53 @@ pub(crate) fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
-/// 由提交的字段构造文档；已有文档时按单词沿用旧 id，保住对应卡片的复习历史。
-///
-/// 契约：单词 trim + 小写后相等才视为同一页，且同一个旧 id 只沿用一次；匹配不到
-/// 的页生成新 id。新列表里消失的旧页由调用方负责把卡片一起删除——这里不碰存储。
+/// 创建及兼容更新默认保留所有未提交页。
 pub(crate) fn build_document(
     existing: Option<&WordGroupDocument>,
     entries: &[WordGroupEntry],
 ) -> Result<WordGroupDocument, CommandError> {
-    let mut reused: HashSet<String> = HashSet::with_capacity(entries.len());
+    update_document(existing, entries, &Default::default())
+}
+
+/// 显式身份优先，兼容匹配只消费尚未分配的旧页；保留旧页的生命周期标记。
+pub(crate) fn update_document(
+    existing: Option<&WordGroupDocument>,
+    entries: &[WordGroupEntry],
+    update: &crate::structured_update::Update,
+) -> Result<WordGroupDocument, CommandError> {
+    let previous = existing.map_or(&[][..], |doc| doc.words.as_slice());
+    let mut reused = update.reserve(previous.iter().map(|page| page.id.as_str()))?;
     let mut pages = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let word = entry.word.trim().to_string();
         if word.is_empty() {
             return Err(page_error(index, "缺少单词"));
         }
-        let id = existing
-            .and_then(|document| match_id(document, &word, &reused))
-            .unwrap_or_else(new_id);
+        let old = match update.id(index) {
+            Some(id) => previous.iter().find(|page| page.id == id),
+            None => {
+                let key = word.to_lowercase();
+                previous.iter().find(|page| {
+                    !reused.contains(&page.id) && page.word.trim().to_lowercase() == key
+                })
+            }
+        };
+        let id = old.map_or_else(new_id, |page| page.id.clone());
         reused.insert(id.clone());
         pages.push(WordPage {
             id,
+            archived: old.is_some_and(|page| page.archived),
+            trashed: old.is_some_and(|page| page.trashed),
             word,
             phonetic: entry.phonetic.trim().to_string(),
             meaning: entry.meaning.trim().to_string(),
             example: entry.example.trim().to_string(),
         });
+    }
+    for page in previous.iter().filter(|page| !reused.contains(&page.id)) {
+        let mut kept = page.clone();
+        update.mark_missing(&mut kept.archived, &mut kept.trashed);
+        pages.push(kept);
     }
     let document = WordGroupDocument {
         format_version: FORMAT_VERSION,
@@ -176,16 +201,6 @@ pub(crate) fn build_document(
     };
     validate(&document)?;
     Ok(document)
-}
-
-/// 按单词找可沿用的旧页 id；已用过的 id 不再重复匹配，避免两页抢同一张卡片。
-fn match_id(document: &WordGroupDocument, word: &str, reused: &HashSet<String>) -> Option<String> {
-    let key = word.to_lowercase();
-    document
-        .words
-        .iter()
-        .find(|page| !reused.contains(&page.id) && page.word.trim().to_lowercase() == key)
-        .map(|page| page.id.clone())
 }
 
 /// 把文档序列化为磁盘格式：2 空格缩进、末尾换行（与前端序列化一致）。

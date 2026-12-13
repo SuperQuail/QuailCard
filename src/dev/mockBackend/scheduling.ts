@@ -9,6 +9,16 @@ import { cards, type MockCard } from "./state";
  * 真实 AI 判定流程位于 src-tauri/src/ai/ 与 services/，本文件不得复制它们。
  */
 
+const previous = new WeakMap<MockCard, Partial<MockCard>>();
+
+/** 撤回和改分只恢复调度字段，保留现场编辑。 */
+export function restoreSchedule(card: MockCard): void {
+  const saved = previous.get(card);
+  if (!saved) throw new Error("没有可撤回的评分");
+  Object.assign(card, saved);
+  previous.delete(card);
+}
+
 /**
  * 推进卡片调度状态（演示级简化）。
  *
@@ -18,6 +28,11 @@ import { cards, type MockCard } from "./state";
  */
 export function advanceCard(card: MockCard, rating: string): ReviewProgress {
   const now = Math.floor(Date.now() / 1000);
+  const { difficulty, lapses, lastResult, schedulerPhase, intervalDays, dueAt, version, totalReviews } = card;
+  previous.set(card, { difficulty, lapses, lastResult, schedulerPhase, intervalDays, dueAt, version, totalReviews });
+  card.lastResult = rating;
+  card.difficulty = Math.min(10, Math.max(1, card.difficulty + (rating === "again" ? 1 : rating === "hard" ? 0.35 : -0.25)));
+  if (rating === "again") card.lapses += 1;
   card.totalReviews += 1;
   card.version += 1;
   if (rating === "again") {
@@ -34,12 +49,12 @@ export function advanceCard(card: MockCard, rating: string): ReviewProgress {
     dueAt: card.dueAt,
     intervalDays: card.intervalDays,
     repetitions: 0,
-    lapses: rating === "again" ? 1 : 0,
+    lapses: card.lapses,
     totalReviews: card.totalReviews,
     version: card.version,
     schedulerPhase: card.schedulerPhase,
     stability: card.intervalDays > 0 ? card.intervalDays : null,
-    difficulty: 5,
+    difficulty: card.difficulty,
   };
 }
 
@@ -92,14 +107,17 @@ export function toReviewCard(card: MockCard): ReviewCard {
 /** 统计到期卡片数量（演示级）。 */
 export function studyStats(now: number): StudyStats {
   let dueCount = 0;
+  let totalCards = 0;
   for (const card of cards.values()) {
+    if (card.status !== "active") continue;
+    totalCards += 1;
     if (card.dueAt <= now) {
       dueCount += 1;
     }
   }
   return {
     dueCount,
-    totalCards: cards.size,
+    totalCards,
     weeklyCompletionRate: null,
     weeklyCompletedCount: 0,
   };

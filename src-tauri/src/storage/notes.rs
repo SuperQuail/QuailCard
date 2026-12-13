@@ -3,6 +3,10 @@
 //! 原方案把笔记正文缓存在 SQLite（note_index + FTS）；文件方案下
 //! 磁盘上的 .md 文件本身就是事实来源，内存索引只为列表与搜索加速。
 
+mod structured;
+#[cfg(test)]
+mod structured_tests;
+
 use std::sync::RwLock;
 
 use super::{frontmatter, helpers, links, notes_summary_sort_key, Storage};
@@ -105,10 +109,15 @@ pub(crate) struct NoteEntry {
 impl NoteIndex {
     /// 用一次完整扫描结果整体替换索引。
     pub(crate) fn rebuild(&self, files: &[(String, String, i64)]) {
-        let mut entries: Vec<NoteEntry> = files
+        let entries = files
             .iter()
             .map(|(path, content, mtime)| build_entry(path, content, *mtime))
             .collect();
+        self.replace(entries);
+    }
+
+    /// 一次发布整批条目，避免对账每篇文档时重复排序。
+    fn replace(&self, mut entries: Vec<NoteEntry>) {
         entries.sort_by(|left, right| {
             notes_summary_sort_key(&left.title, &left.path)
                 .cmp(&notes_summary_sort_key(&right.title, &right.path))
@@ -189,12 +198,7 @@ impl Storage {
         root: &std::path::Path,
         files: &[(String, String, i64)],
     ) -> Result<(), CommandError> {
-        self.inner.cards.set_root(root)?;
-        self.inner.notes.rebuild(files);
-        // 单词组与独立卡组以文件为事实来源：打开/重扫时补齐卡片，无变化不写盘。
-        self.reconcile_word_group_cards(files);
-        self.reconcile_card_deck_cards(files);
-        Ok(())
+        self.reload_documents(root, files)
     }
 
     /// 关闭当前 Vault：清空卡片缓存与笔记内存索引，不触碰磁盘文件。
@@ -210,11 +214,7 @@ impl Storage {
         root: &std::path::Path,
         files: &[(String, String, i64)],
     ) -> Result<(), CommandError> {
-        self.inner.cards.set_root(root)?;
-        self.inner.notes.rebuild(files);
-        self.reconcile_word_group_cards(files);
-        self.reconcile_card_deck_cards(files);
-        Ok(())
+        self.reload_documents(root, files)
     }
 
     /// 新增或更新单篇笔记的索引缓存。
@@ -224,6 +224,9 @@ impl Storage {
         content: &str,
         mtime: i64,
     ) -> Result<(), CommandError> {
+        if structured::is_structured(path) {
+            return self.index_structured_document(path, content, mtime);
+        }
         self.inner.notes.upsert(path, content, mtime);
         Ok(())
     }

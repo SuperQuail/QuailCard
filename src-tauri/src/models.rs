@@ -129,6 +129,7 @@ pub struct SaveNoteInput {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewCard {
+    pub revision: u64,
     pub id: String,
     pub note_path: String,
     pub source_ref: String,
@@ -153,6 +154,8 @@ pub use card_source::CardSource;
 #[serde(rename_all = "camelCase")]
 pub struct NoteCard {
     pub id: String,
+    pub status: String,
+    pub revision: u64,
     pub note_path: String,
     pub source_ref: String,
     pub source: Option<CardSource>,
@@ -268,6 +271,17 @@ pub struct SubmitReviewInput {
     pub idempotency_key: String,
 }
 
+/// 自评命令携带可选作答，内部仅评分调用仍复用原提交类型。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnsweredReviewInput {
+    pub expected_revision: Option<u64>,
+    #[serde(flatten)]
+    pub review: SubmitReviewInput,
+    pub user_answer: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
 /// 撤回最近一次复习提交的输入：按幂等键精准匹配，防止误删更早历史。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -304,6 +318,8 @@ pub struct ReviewProgress {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvaluateAnswerInput {
+    pub expected_revision: Option<u64>,
+    pub duration_ms: Option<u64>,
     pub card_id: String,
     pub user_answer: String,
     pub expected_version: i64,
@@ -315,6 +331,8 @@ pub struct EvaluateAnswerInput {
 /// AI 判定所需且只从数据库读取的卡片上下文。
 #[derive(Debug)]
 pub struct AiEvaluationContext {
+    pub schedule_version: i64,
+    pub card_version: u64,
     pub question: String,
     pub reference_answer: String,
     pub rubric_points: Vec<String>,
@@ -324,6 +342,8 @@ pub struct AiEvaluationContext {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiEvaluationResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_points: Option<Vec<String>>,
     pub is_correct: bool,
     pub feedback: String,
     pub missing_points: Vec<String>,
@@ -487,7 +507,12 @@ pub struct ReviewQueueFilter {
     pub tag: Option<String>,
     pub note_path: Option<String>,
     pub kinds: Vec<String>,
-    /// due（今日到期）/ wrong（顽固错题）/ cram（考前突击全刷）。
+    /// 多文档和卡片身份取交集，空列表表示未附加该条件。
+    pub paths: Vec<String>,
+    pub card_ids: Vec<String>,
+    pub limit: Option<usize>,
+    pub order: Option<String>,
+    /// 兼容原组卷模式和 Agent 自定义模式。
     pub mode: String,
     /// 仅 mode=due 时生效：按每日新卡/总复习上限截断队列。
     pub apply_daily_limits: bool,
@@ -502,6 +527,10 @@ impl Default for ReviewQueueFilter {
             tag: None,
             note_path: None,
             kinds: Vec::new(),
+            paths: Vec::new(),
+            card_ids: Vec::new(),
+            limit: None,
+            order: None,
             mode: "due".to_string(),
             apply_daily_limits: false,
             tz_offset_minutes: 0,

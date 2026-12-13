@@ -19,11 +19,13 @@ const props = withDefaults(defineProps<{
   vocabMode: "dictation",
 });
 
-const emit = defineEmits<{ rate: [rating: ReviewRating]; error: [message: string]; next: [] }>();
+const emit = defineEmits<{ rate: [rating: ReviewRating, answer?: string, answeredAt?: number]; error: [message: string]; next: [] }>();
 /** 仅把组件需要的属性和事件交给对应学习方式。 */
 function commonProps() { return { card: props.card, busy: props.busy, suspended: props.suspended }; }
 /** 评分事件属于用户动作，由外层共享用例执行。 */
-function rate(rating: ReviewRating): void { emit("rate", rating); }
+function rate(rating: ReviewRating, answer?: string, answeredAt?: number): void {
+  emit("rate", rating, answer, answeredAt);
+}
 /** 子卡片只上报安全错误消息。 */
 function error(message: string): void { emit("error", message); }
 /** 下一题只推进已经提交的当前卡片。 */
@@ -59,7 +61,7 @@ const kindStrategies: Record<CardKind, () => StrategyEntry> = {
 
 const entry = computed<StrategyEntry>(() => (kindStrategies[props.card.kind] ?? kindStrategies.qa)());
 /** 模式切换时同步重建单卡状态，避免跨模式残留未提交作答。 */
-const cardKey = computed(() => `${props.card.id}:${props.card.version}:${entry.value.modeKey}`);
+const cardKey = computed(() => `${props.card.id}:${props.card.version}:${props.card.revision}:${entry.value.modeKey}`);
 </script>
 <template>
   <component :is="entry.component" :key="cardKey" v-bind="entry.bindings()" v-on="entry.events" />

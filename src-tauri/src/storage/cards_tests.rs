@@ -53,16 +53,42 @@ async fn save_card_persists_mirror_file() {
 }
 
 #[tokio::test]
-/// 删除最后一张卡片时镜像文件一并移除。
-async fn delete_card_removes_empty_mirror_file() {
+/// 普通删除保留镜像与身份，只有明确清空回收站卡片才移除空镜像。
+async fn delete_card_keeps_mirror_until_purged() {
     let (storage, _config, vault) = testutil::test_storage().await;
+    std::fs::create_dir_all(vault.path().join("测试")).unwrap();
+    std::fs::write(vault.path().join("测试/笔记.md"), "正文").unwrap();
     let saved = storage
         .save_card(test_card("测试/笔记.md", "qa"))
         .await
         .expect("保存卡片失败");
     storage.delete_card(&saved.id).await.expect("删除卡片失败");
     let mirror = vault.path().join(".quailcard/测试/笔记.json");
-    assert!(!mirror.exists(), "空镜像文件应被移除");
+    assert!(mirror.is_file(), "回收站仍需保存卡片与复习历史");
+    assert!(storage
+        .list_note_cards("测试/笔记.md")
+        .await
+        .unwrap()
+        .is_empty());
+    storage
+        .card_tool(
+            "delete_card",
+            &serde_json::json!({
+                "path":"测试/笔记.md", "cardId":saved.id, "mode":"permanent", "confirmDelete":true
+            }),
+            &[],
+        )
+        .unwrap();
+    assert!(!mirror.exists(), "清空最后一张卡片时应移除空镜像");
+    // 旧窗口即使持有删除前的正确版本，也不能把已清空的身份重新写回。
+    let mut stale = test_card("测试/笔记.md", "qa");
+    stale.id = Some(saved.id);
+    let error = storage
+        .save_card_with_revision(stale, Some(saved.revision))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "CARD_NOT_FOUND");
+    assert!(!mirror.exists(), "拒绝失效编辑时不能重建镜像");
     assert!(storage
         .list_note_cards("测试/笔记.md")
         .await
@@ -124,12 +150,16 @@ async fn source_survives_save_edit_and_reload() {
         excerpt: "答案".into(),
         prefix: "前文".into(),
         suffix: "后文".into(),
+        ..Default::default()
     });
     let saved = storage.save_card(input).await.expect("保存失败");
     let mut edit = test_card("测试/笔记.md", "qa");
     edit.id = Some(saved.id);
     edit.front = "修改问题".into();
-    storage.save_card(edit).await.expect("编辑失败");
+    storage
+        .save_card_with_revision(edit, Some(saved.revision))
+        .await
+        .expect("编辑失败");
     let reopened = Storage::open(config.path()).expect("重开存储失败");
     reopened
         .open_vault(vault.path(), &[])
@@ -145,6 +175,46 @@ async fn source_survives_save_edit_and_reload() {
         "答案"
     );
     assert_eq!(cards[0].source.as_ref().expect("来源应保留").from, 12);
+}
+
+#[tokio::test]
+/// 编辑窗口持有的单卡快照在 Agent 改题后失效，拒绝写入时缓存和镜像均保持新题。
+async fn stale_editor_cannot_overwrite_agent_edit() {
+    let (storage, _config, vault) = testutil::test_storage().await;
+    let path = "笔记.md";
+    std::fs::write(vault.path().join(path), "正文").unwrap();
+    storage.save_card(test_card(path, "qa")).await.unwrap();
+    let snapshot = storage.list_note_cards(path).await.unwrap().remove(0);
+    let mut draft = test_card(path, "qa");
+    draft.id = Some(snapshot.id.clone());
+    storage
+        .card_tool(
+            "update_card",
+            &serde_json::json!({
+                "path": path, "cardId": snapshot.id, "expectedRevision": snapshot.revision,
+                "front": "新题"
+            }),
+            &[],
+        )
+        .unwrap();
+    let mirror = vault.path().join(".quailcard/笔记.json");
+    let saved = std::fs::read(&mirror).unwrap();
+    for revision in [None, Some(snapshot.revision)] {
+        let error = storage
+            .save_card_with_revision(draft.clone(), revision)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "CARD_REVISION_CONFLICT");
+    }
+    let latest = storage.list_note_cards(path).await.unwrap().remove(0);
+    assert_eq!(latest.front, "新题");
+    draft.note_path = "其他.md".into();
+    let error = storage
+        .save_card_with_revision(draft, Some(latest.revision))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "CARD_DOCUMENT_MISMATCH");
+    assert_eq!(std::fs::read(mirror).unwrap(), saved);
 }
 
 #[tokio::test]

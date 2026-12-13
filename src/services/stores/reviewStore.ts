@@ -70,13 +70,13 @@ export function checkDictation(cardId: string, answer: string): Promise<Dictatio
 }
 
 /** 提交评分：会话 ID 由前端生成，保证重试幂等。 */
-export async function submitReview(cardId: string, rating: ReviewRating, expectedVersion: number): Promise<ReviewProgress> {
-  return backend.submitReview(cardId, rating, expectedVersion, crypto.randomUUID());
+export async function submitReview(cardId: string, rating: ReviewRating, expectedVersion: number, expectedRevision: number): Promise<ReviewProgress> {
+  return backend.submitReview(cardId, rating, expectedVersion, crypto.randomUUID(), undefined, undefined, expectedRevision);
 }
 
 /** AI 判定回答。 */
-export async function evaluateAnswer(cardId: string, userAnswer: string, expectedVersion: number, operationId = crypto.randomUUID()): Promise<AiEvaluationResult> {
-  return backend.evaluateAnswer(cardId, userAnswer, expectedVersion, operationId);
+export async function evaluateAnswer(cardId: string, userAnswer: string, expectedVersion: number, operationId = crypto.randomUUID(), expectedRevision?: number): Promise<AiEvaluationResult> {
+  return backend.evaluateAnswer(cardId, userAnswer, expectedVersion, operationId, false, undefined, expectedRevision);
 }
 
 /** 合成单词发音（失败时返回空串由前端回退浏览器 TTS）。 */

@@ -56,6 +56,11 @@ impl Storage {
             return Ok(result);
         }
         ensure_note_hash(&content, &input.expected_note_hash)?;
+        super::card_sources::capture_new(
+            &content,
+            &input.expected_note_hash,
+            pending.iter_mut().filter_map(|card| card.source.as_mut()),
+        )?;
         let mut cards = state
             .notes
             .get(&input.note_path)
@@ -63,6 +68,7 @@ impl Storage {
             .unwrap_or_default();
         let mut identities: HashSet<String> = cards
             .iter()
+            .filter(|card| matches!(card.status.as_str(), "active" | "suspended"))
             .map(|card| card_identity(&card.kind, &card.front, &card.back))
             .collect();
         let mut position = cards.iter().map(|card| card.position).max().unwrap_or(-1);
@@ -128,12 +134,16 @@ fn draft_to_card(
             .map(|value| value.trim().to_string())
             .unwrap_or_default()
     };
+    let kind = draft.kind.as_deref().unwrap_or(&input.kind);
+    if input.kind != "mixed" && kind != input.kind {
+        return Err(CommandError::validation("草稿类型与生成批次不一致"));
+    }
     let card_input = CardInput {
         id: Some(draft.draft_id.clone()),
         note_path: input.note_path.clone(),
         source_ref: Some(field("source")),
         source: draft.source.clone(),
-        kind: input.kind.clone(),
+        kind: kind.to_string(),
         front: field("front"),
         back: field("back"),
         detail: Some(field("detail")),

@@ -1,5 +1,6 @@
 //! 组卷筛选（目录/标签/题型/错题本/考前突击）、防雪崩每日上限与 12 周学习热力图看板。
 
+use rand::seq::SliceRandom;
 use std::collections::{HashMap, HashSet};
 
 use super::{card_records::CardRecord, now_timestamp, Storage};
@@ -20,9 +21,47 @@ impl Storage {
         filter: ReviewQueueFilter,
     ) -> Result<Vec<ReviewCard>, CommandError> {
         let mode = filter.mode.trim().to_ascii_lowercase();
-        if !matches!(mode.as_str(), "due" | "wrong" | "cram") {
+        if !matches!(
+            mode.as_str(),
+            "due" | "today" | "notes" | "cards" | "weak" | "wrong" | "new" | "random" | "cram"
+        ) {
             return Err(CommandError::validation("不支持的复习模式"));
         }
+        if (mode == "notes"
+            && filter.paths.is_empty()
+            && filter
+                .note_path
+                .as_deref()
+                .is_none_or(|p| p.trim().is_empty()))
+            || (mode == "cards" && filter.card_ids.is_empty())
+            || filter.limit.is_some_and(|n| !(1..=200).contains(&n))
+            || filter
+                .paths
+                .iter()
+                .chain(&filter.card_ids)
+                .any(|v| v.trim().is_empty())
+        {
+            return Err(CommandError::validation("复习范围或数量无效"));
+        }
+        let paths: HashSet<_> = filter.paths.iter().collect();
+        let ids: HashMap<_, _> = filter
+            .card_ids
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, id)| (id, i))
+            .collect();
+        let order = filter
+            .order
+            .as_deref()
+            .filter(|order| *order != "default")
+            .unwrap_or(match mode.as_str() {
+                "due" | "today" => "due",
+                "wrong" | "weak" => "weak",
+                "random" => "random",
+                "cards" => "input",
+                _ => "source",
+            });
         let now = now_timestamp();
         let offset_secs = clamp_tz_offset(filter.tz_offset_minutes);
         let today_day = local_day_index(now, offset_secs);
@@ -66,6 +105,12 @@ impl Storage {
         let mut matched: Vec<(String, CardRecord)> = snapshot
             .into_iter()
             .filter(|(card_note, card)| {
+                if card.status != "active"
+                    || (!paths.is_empty() && !paths.contains(card_note))
+                    || (!ids.is_empty() && !ids.contains_key(&card.id))
+                {
+                    return false;
+                }
                 if let Some(exact) = note_filter {
                     if card_note != exact {
                         return false;
@@ -86,15 +131,26 @@ impl Storage {
                     return false;
                 }
                 match mode.as_str() {
-                    "due" => card.review.due_at <= now,
+                    "today" | "due" => card.review.due_at <= now,
                     "wrong" => is_wrong_card(card),
-                    "cram" => true,
+                    "weak" => {
+                        is_wrong_card(card) || card.review.last_result.as_deref() == Some("hard")
+                    }
+                    "new" => card.review.scheduler_phase == "new",
+                    "cram" | "notes" | "cards" | "random" => true,
                     _ => false,
                 }
             })
             .collect();
 
-        match mode.as_str() {
+        // 随机模式指定展示顺序时，先抽样再排序，避免总是截取同一批卡片。
+        if mode == "random" && order != "random" {
+            if let Some(limit) = filter.limit {
+                matched.shuffle(&mut rand::thread_rng());
+                matched.truncate(limit);
+            }
+        }
+        match order {
             "due" => {
                 matched.sort_by(|(left_note, left), (right_note, right)| {
                     phase_rank(&left.review.scheduler_phase)
@@ -103,18 +159,19 @@ impl Storage {
                         .then_with(|| left_note.cmp(right_note))
                         .then_with(|| left.position.cmp(&right.position))
                 });
-                if filter.apply_daily_limits {
-                    let limits = self.get_review_limits().await;
-                    matched = apply_limits(
-                        matched,
-                        limits.daily_new_limit,
-                        limits.daily_review_limit,
-                        today_new_learned,
-                        today_reviewed,
-                    );
-                }
             }
-            "wrong" => {
+            "difficulty" => {
+                matched.sort_by(|(left_note, left), (right_note, right)| {
+                    right
+                        .review
+                        .difficulty
+                        .total_cmp(&left.review.difficulty)
+                        .then_with(|| left_note.cmp(right_note))
+                        .then_with(|| left.position.cmp(&right.position))
+                        .then_with(|| left.id.cmp(&right.id))
+                });
+            }
+            "weak" => {
                 matched.sort_by(|(left_note, left), (right_note, right)| {
                     right
                         .review
@@ -125,19 +182,35 @@ impl Storage {
                         .then_with(|| left.position.cmp(&right.position))
                 });
             }
-            "cram" => {
+            "source" => {
                 matched.sort_by(|(left_note, left), (right_note, right)| {
                     left_note
                         .cmp(right_note)
                         .then_with(|| left.position.cmp(&right.position))
                 });
             }
-            _ => {}
+            "input" if !ids.is_empty() => matched.sort_by_key(|(_, card)| ids[&card.id]),
+            "random" => matched.shuffle(&mut rand::thread_rng()),
+            _ => return Err(CommandError::validation("复习顺序无效，input 需要 cardIds")),
+        }
+        if matches!(mode.as_str(), "due" | "today") && filter.apply_daily_limits {
+            let limits = self.get_review_limits().await;
+            matched = apply_limits(
+                matched,
+                limits.daily_new_limit,
+                limits.daily_review_limit,
+                today_new_learned,
+                today_reviewed,
+            );
+        }
+        if let Some(limit) = filter.limit {
+            matched.truncate(limit);
         }
 
         Ok(matched
             .into_iter()
             .map(|(card_note, card)| ReviewCard {
+                revision: super::card_edits::card_revision(&card),
                 id: card.id,
                 note_path: card_note,
                 source_ref: card.source_ref,
@@ -176,19 +249,6 @@ impl Storage {
         let mut today_new_learned = 0i64;
 
         for (_, card) in &snapshot {
-            if card.review.due_at <= now {
-                due_count += 1;
-            }
-            match card.review.scheduler_phase.as_str() {
-                "new" => new_count += 1,
-                "learning" | "relearning" => learning_count += 1,
-                "review" if card.review.interval_days >= MATURE_INTERVAL_DAYS => mature_count += 1,
-                "review" => young_count += 1,
-                _ => new_count += 1,
-            }
-            if is_wrong_card(card) {
-                wrong_count += 1;
-            }
             for (idx, record) in card.history.iter().enumerate() {
                 let day = local_day_index(record.reviewed_at, offset_secs);
                 *daily_counts.entry(day).or_insert(0) += 1;
@@ -202,6 +262,22 @@ impl Storage {
                 {
                     today_new_learned += 1;
                 }
+            }
+            if card.status != "active" {
+                continue;
+            }
+            if card.review.due_at <= now {
+                due_count += 1;
+            }
+            match card.review.scheduler_phase.as_str() {
+                "new" => new_count += 1,
+                "learning" | "relearning" => learning_count += 1,
+                "review" if card.review.interval_days >= MATURE_INTERVAL_DAYS => mature_count += 1,
+                "review" => young_count += 1,
+                _ => new_count += 1,
+            }
+            if is_wrong_card(card) {
+                wrong_count += 1;
             }
         }
 
@@ -217,7 +293,10 @@ impl Storage {
 
         Ok(StudyDashboard {
             due_count,
-            total_cards: snapshot.len() as i64,
+            total_cards: snapshot
+                .iter()
+                .filter(|(_, card)| matches!(card.status.as_str(), "active" | "suspended"))
+                .count() as i64,
             today_reviewed,
             today_new_learned,
             streak_days,
@@ -423,7 +502,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        let _vocab = storage
+        let vocab = storage
             .save_card(make_card(
                 "英语/词汇.md",
                 "vocabulary",
@@ -501,6 +580,115 @@ mod tests {
         assert_eq!(dashboard.streak_days, 1);
         assert_eq!(dashboard.wrong_count, 1);
         assert_eq!(dashboard.heatmap.len(), HEATMAP_DAYS as usize);
+        assert_eq!(dashboard.heatmap.last().unwrap().count, 1);
+
+        let scoped = ReviewQueueFilter {
+            mode: "cards".into(),
+            paths: vec!["面试/并发.md".into()],
+            card_ids: vec![vocab.id.clone(), cloze.id.clone(), qa.id.clone()],
+            limit: Some(1),
+            ..Default::default()
+        };
+        let cards = storage
+            .get_filtered_review_queue(scoped.clone())
+            .await
+            .unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, cloze.id);
+        for (order, first) in [("default", &cloze.id), ("difficulty", &qa.id)] {
+            let ordered = storage
+                .get_filtered_review_queue(ReviewQueueFilter {
+                    order: Some(order.into()),
+                    ..scoped.clone()
+                })
+                .await
+                .unwrap();
+            assert_eq!(&ordered[0].id, first);
+        }
+        // 同难度按资料、位置稳定排序，调度难度优先于遗忘次数和输入顺序。
+        {
+            let mut state = storage.inner.cards.state.write().unwrap();
+            for card in state.notes.values_mut().flatten() {
+                card.review.difficulty = if card.id == vocab.id { 8.25 } else { 8.0 };
+            }
+        }
+        let ordered = storage
+            .get_filtered_review_queue(ReviewQueueFilter {
+                order: Some("difficulty".into()),
+                paths: vec![],
+                limit: None,
+                ..scoped.clone()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            ordered.iter().map(|card| &card.id).collect::<Vec<_>>(),
+            vec![&vocab.id, &qa.id, &cloze.id]
+        );
+        for (mode, expected) in [("weak", 1), ("new", 1), ("notes", 2), ("random", 2)] {
+            let cards = storage
+                .get_filtered_review_queue(ReviewQueueFilter {
+                    mode: mode.into(),
+                    limit: None,
+                    ..scoped.clone()
+                })
+                .await
+                .unwrap();
+            assert_eq!(cards.len(), expected);
+            assert!(cards.iter().all(|card| card.note_path == "面试/并发.md"));
+        }
+        for mode in ["notes", "cards"] {
+            assert!(storage
+                .get_filtered_review_queue(ReviewQueueFilter {
+                    mode: mode.into(),
+                    ..Default::default()
+                })
+                .await
+                .is_err());
+        }
+        {
+            let mut state = storage.inner.cards.state.write().unwrap();
+            for card in state.notes.values_mut().flatten() {
+                card.status = if card.id == qa.id {
+                    "archived"
+                } else if card.id == cloze.id {
+                    "suspended"
+                } else {
+                    "trashed"
+                }
+                .into();
+            }
+        }
+        for mode in [
+            "due", "today", "wrong", "weak", "new", "random", "cram", "cards", "notes",
+        ] {
+            assert!(storage
+                .get_filtered_review_queue(ReviewQueueFilter {
+                    mode: mode.into(),
+                    ..scoped.clone()
+                })
+                .await
+                .unwrap()
+                .is_empty());
+        }
+        assert!(storage
+            .get_review_queue(None, true)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(storage.search("CAS").await.unwrap().cards.is_empty());
+        assert!(storage.search("ephemeral").await.unwrap().cards.is_empty());
+        assert_eq!(storage.search("volatile").await.unwrap().cards.len(), 1);
+        let dashboard = storage.get_study_dashboard(480).await.unwrap();
+        assert_eq!(dashboard.total_cards, 1);
+        assert_eq!(
+            dashboard.due_count + dashboard.wrong_count + dashboard.new_count,
+            0
+        );
+        assert_eq!(
+            dashboard.learning_count + dashboard.young_count + dashboard.mature_count,
+            0
+        );
         assert_eq!(dashboard.heatmap.last().unwrap().count, 1);
     }
 }

@@ -25,6 +25,8 @@ export const WORD_ENTRY_LIMITS = {
 export interface WordEntry {
   /** 1–64 个 ASCII 字母/数字/-/_，全局唯一；即物化卡片的 id。 */
   id: string;
+  archived?: boolean;
+  trashed?: boolean;
   word: string;
   /** 音标，通常形如 /ɪˈfemərəl/；空串表示未填。 */
   phonetic: string;
@@ -127,7 +129,16 @@ export function parseWordGroup(content: string): WordGroupParseResult {
     if (word === null || phonetic === null || meaning === null || example === null) {
       return { ok: false, error: `第 ${index + 1} 页的字段类型不正确，已转为只读。` };
     }
-    words.push({ id, word, phonetic, meaning, example });
+    if ((entry.archived !== undefined && typeof entry.archived !== "boolean")
+      || (entry.trashed !== undefined && typeof entry.trashed !== "boolean")) {
+      return { ok: false, error: "页面归档或回收站标记无效，已转为只读。" };
+    }
+    words.push({
+      id,
+      ...(entry.archived === true ? { archived: true } : {}),
+      ...(entry.trashed === true ? { trashed: true } : {}),
+      word, phonetic, meaning, example,
+    });
   }
   return { ok: true, document: { formatVersion: rawVersion, words } };
 }
@@ -143,6 +154,8 @@ export function serializeWordGroup(document: WordGroupDocument): string {
     formatVersion: WORD_GROUP_FORMAT_VERSION,
     words: document.words.map((entry) => ({
       id: entry.id,
+      ...(entry.archived === true ? { archived: true } : {}),
+      ...(entry.trashed === true ? { trashed: true } : {}),
       word: entry.word,
       phonetic: entry.phonetic,
       meaning: entry.meaning,
@@ -168,6 +181,8 @@ function samePage(left: WordEntry, right: WordEntry): boolean {
     && left.phonetic.trim() === right.phonetic.trim()
     && left.meaning.trim() === right.meaning.trim()
     && left.example.trim() === right.example.trim()
+    && !!left.archived === !!right.archived
+    && !!left.trashed === !!right.trashed
   );
 }
 

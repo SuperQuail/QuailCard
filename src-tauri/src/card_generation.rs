@@ -128,6 +128,7 @@ pub(crate) fn resolve_source(
         excerpt: excerpt.to_string(),
         prefix: nearby_context(&document[..from], true),
         suffix: nearby_context(&document[to..], false),
+        ..Default::default()
     })
 }
 
@@ -158,6 +159,7 @@ mod tests {
             excerpt: "甲乙".into(),
             prefix: "甲乙 ".into(),
             suffix: String::new(),
+            ..Default::default()
         };
         assert!(resolve_source("甲乙 甲乙", "甲乙", None).is_none());
         assert_eq!(

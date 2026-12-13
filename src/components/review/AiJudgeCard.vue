@@ -142,7 +142,7 @@ async function submit(): Promise<void> {
   try {
     const result = props.evaluate
       ? await props.evaluate(props.card.id, answer.value, props.card.version)
-      : await evaluateAnswer(props.card.id, answer.value, props.card.version, operationId);
+      : await evaluateAnswer(props.card.id, answer.value, props.card.version, operationId, props.card.revision);
     state.value = result.isCorrect ? "correct" : "incorrect";
     feedback.value = result.feedback;
     suggested.value = result.suggestedAnswer;

@@ -98,8 +98,11 @@ pub(crate) async fn append_entry(
         phonetic: input.phonetic.trim().to_string(),
         meaning: input.meaning.trim().to_string(),
         example: input.example.trim().to_string(),
+        ..WordPage::default()
     };
     let reuse_single_empty = document.words.len() == 1
+        && !document.words[0].archived
+        && !document.words[0].trashed
         && document.words[0].word.trim().is_empty()
         && document.words[0].meaning.trim().is_empty();
     if reuse_single_empty {

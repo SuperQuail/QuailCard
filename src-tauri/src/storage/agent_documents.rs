@@ -11,7 +11,7 @@ use std::{
     time::SystemTime,
 };
 
-const MAX_RANGE_READ_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_RANGE_READ_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 

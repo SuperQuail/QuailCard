@@ -1,4 +1,4 @@
-import type { CardSource, McpSettings, PracticeSettings, ProviderSummary, ReviewLimits, VoiceSettings } from "../../domain/types";
+import type { CardSource, NoteCard, McpSettings, PracticeSettings, ProviderSummary, ReviewLimits, VoiceSettings } from "../../domain/types";
 import { serializeWordGroup, type WordEntry } from "../../domain/wordGroup";
 
 /**
@@ -22,6 +22,7 @@ export interface MockCard {
   notePath: string;
   sourceRef: string;
   source?: CardSource | null;
+  status: NonNullable<NoteCard["status"]>;
   kind: "vocabulary" | "qa" | "cloze" | "ai";
   front: string;
   back: string;
@@ -31,6 +32,9 @@ export interface MockCard {
   rubric: string[];
   position: number;
   schedulerPhase: string;
+  difficulty: number;
+  lapses: number;
+  lastResult?: string;
   dueAt: number;
   intervalDays: number;
   totalReviews: number;
@@ -241,6 +245,7 @@ A resilient system recovers without losing its structure. ^qc-card-resilient
     ["card-retrieval", makeCard("认知科学/记忆与学习策略.md", "qa", "什么是提取练习，它为什么有效？", "提取练习要求学习者主动从记忆中召回信息。主动提取会强化检索路径，比重复阅读更能提高长期保持率。", "来源：4.5 学习策略", "", 1)],
   ];
   for (const [id, card] of seedCards) {
+    card.id = id;
     card.sourceRef = `^qc-${id}`;
     // 仅演示：让少数卡片到期，方便直接进入复习演示，不代表真实调度结果。
     if (id === "card-resilient" || id === "card-borrow") {
@@ -294,6 +299,7 @@ export function makeCard(
   const now = Math.floor(Date.now() / 1000);
   return {
     id: `card-${Date.now()}-${position}`,
+    status: "active",
     notePath,
     sourceRef: "",
     kind,
@@ -306,6 +312,8 @@ export function makeCard(
     rubric: kind === "qa" ? ["关键要点一", "关键要点二"] : [],
     position,
     schedulerPhase: "new",
+    difficulty: 5,
+    lapses: 0,
     dueAt: now,
     intervalDays: 0,
     totalReviews: 0,

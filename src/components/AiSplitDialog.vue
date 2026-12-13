@@ -81,7 +81,7 @@ function handleBackdropClose(): void {
                 <Check v-if="state.accepted.has(draft.draftId)" :size="11" />
               </button>
               <div class="min-w-0 flex-1">
-                <p class="text-[12px] leading-5 font-medium">{{ draft.fields.front }}</p>
+                <p class="whitespace-pre-wrap break-words text-[12px] leading-5 font-medium">{{ draft.fields.front }}</p>
                 <p class="mt-0.5 line-clamp-2 text-[11px] leading-4 text-ink-3">{{ draft.fields.back }}</p>
                 <p class="mt-1 text-[10px] text-ink-3">来源：{{ (draft.fields.source || draft.source?.excerpt || '未提供原文摘录').slice(0, 30) }}</p>
               </div>

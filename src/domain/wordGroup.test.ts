@@ -17,6 +17,19 @@ function entry(overrides: Partial<WordEntry> = {}): WordEntry {
 }
 
 describe("单词组解析", () => {
+  test("编辑后保留归档和回收站标记，普通页省略标记", () => {
+    const parsed = parseWordGroup(JSON.stringify({ words: [
+      { id: "a", archived: true }, { id: "b", trashed: true }, { id: "c", trashed: false },
+    ] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    parsed.document.words[0].word = "new";
+    const pages = JSON.parse(serializeWordGroup(parsed.document)).words;
+    expect(pages[0].archived).toBe(true);
+    expect(pages[1].trashed).toBe(true);
+    expect(pages[2]).not.toHaveProperty("trashed");
+  });
+
   /** 读容忍：缺字段取空串，未知字段忽略，缺失 formatVersion 按 1。 */
   test("合法文档按页返回，缺字段与未知字段都不影响解析", () => {
     const result = parseWordGroup(JSON.stringify({ words: [

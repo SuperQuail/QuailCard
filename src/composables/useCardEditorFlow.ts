@@ -1,7 +1,7 @@
 import { ref } from "vue";
 import { resolveError } from "../utils/errorMessage";
-import { activeNoteCards, activeCardId, deleteCard, saveCard } from "../services/stores/cardStore";
-import { activeNoteContent, activeNotePath, notePersistence, saveNoteContent } from "../services/stores/noteStore";
+import { activeNoteCards, activeCardId, saveCard } from "../services/stores/cardStore";
+import { activeNoteContent, activeNotePath, notePersistence } from "../services/stores/noteStore";
 import type { CardKind, CardSelection, CardSource } from "../domain/types";
 import { isCardSourceCurrent } from "../domain/cardSource";
 
@@ -10,6 +10,8 @@ export interface CardEditorState {
   open: boolean;
   kind: CardKind;
   editingId: string | null;
+  /** 列表刷新不能替换已打开草稿所依据的版本。 */
+  expectedRevision?: number;
   front: string;
   back: string;
   detail: string;
@@ -79,6 +81,7 @@ export function useCardEditorFlow(options: { showToast: (message: string) => voi
       }
       const card = await saveCard({
         id: editor.editingId, notePath: editor.notePath, source: editor.source, sourceRef: editor.sourceRef,
+        ...(editor.expectedRevision === undefined ? {} : { expectedRevision: editor.expectedRevision }),
         aliases: editor.aliases, kind: draft.kind, front: draft.front, back: draft.back,
         detail: draft.detail, example: draft.example, rubric: splitRubric(draft.rubric),
       });
@@ -97,19 +100,10 @@ export function useCardEditorFlow(options: { showToast: (message: string) => voi
     const card = activeNoteCards.value.find((item) => item.id === cardId);
     if (!card) return;
     activeCardId.value = cardId;
-    openCardEditor(card.kind, { editingId: card.id, front: card.front, back: card.back,
+    openCardEditor(card.kind, { editingId: card.id, expectedRevision: card.revision, front: card.front, back: card.back,
       detail: card.detail, example: card.example, rubric: card.rubricPoints.join("、"),
       source: card.source ?? null, sourceRef: card.sourceRef, aliases: card.aliases, notePath: card.notePath });
   }
 
-  /** 旧卡只清理自身标记，不再归一化全文空白；新卡无需改动原文。 */
-  async function handleDeleteCard(cardId: string): Promise<void> {
-    const marker = "^qc-" + cardId;
-    const content = activeNoteContent.value;
-    const nextContent = content.split(marker).join("");
-    if (activeNotePath.value && nextContent !== content) await saveNoteContent(activeNotePath.value, nextContent);
-    await deleteCard(cardId);
-  }
-
-  return { cardEditor, cardSaving, reselectCardSource, openCardEditor, openCardEditorFromSelection, handleCardEditorSave, editCard, handleDeleteCard };
+  return { cardEditor, cardSaving, reselectCardSource, openCardEditor, openCardEditorFromSelection, handleCardEditorSave, editCard };
 }

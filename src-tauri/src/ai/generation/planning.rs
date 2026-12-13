@@ -101,7 +101,24 @@ impl GenerationSession {
                 }
             });
             let existing = self.plan.iter().position(|p| p.id == id);
-            let resolved = self.resolve_item(input, item);
+            // 超额计划不占用槽位，避免达到上限后仍有无法落地的待办。
+            if existing.is_none() && self.target.is_some_and(|limit| self.plan.len() >= limit) {
+                errors.push(PlanItemError {
+                    item_id: id,
+                    code: "COUNT_LIMIT_REACHED",
+                    message: "考点数已达到目标，请先删除未落地的条目".into(),
+                });
+                continue;
+            }
+            // 问答在规划阶段就能修复范围，混合类型等选定具体卡型后再校验。
+            let resolved = self.resolve_item(input, item).and_then(|source| {
+                if input.type_id == "qa"
+                    && self.request.options.preserve_original_questions != Some(false)
+                {
+                    self.original_question(&source)?;
+                }
+                Ok(source)
+            });
             let error = if !seen.insert(id.clone()) {
                 Some(generation_error(
                     "DUPLICATE_ITEM_ID",
@@ -114,11 +131,13 @@ impl GenerationSession {
                 ))
             } else if keyword.is_empty() {
                 Some(generation_error("INVALID_PLAN_ITEM", "keyword 不能为空"))
-            } else if self.plan.iter().any(|p| {
-                p.id != id
-                    && p.keyword.to_lowercase() == keyword.to_lowercase()
-                    && p.resolved.is_some()
-            }) {
+            } else if self.request.options.avoid_duplicates != Some(false)
+                && self.plan.iter().any(|p| {
+                    p.id != id
+                        && p.keyword.to_lowercase() == keyword.to_lowercase()
+                        && p.resolved.is_some()
+                })
+            {
                 Some(generation_error(
                     "DUPLICATE_PLAN_ITEM",
                     "keyword 与已有条目重复",

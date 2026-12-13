@@ -4,10 +4,10 @@ use crate::{
     dictionary,
     error::CommandError,
     models::{
-        AdoptCardsInput, AdoptCardsResult, AiEvaluationResult, CardInput, DictationInput,
-        DictationResult, EvaluateAnswerInput, GenerationInput, GenerationResult, NoteCard,
-        OverrideReviewRatingInput, ReviewCard, ReviewProgress, ReviewQueueFilter, SearchResult,
-        StudyDashboard, SubmitReviewInput, UndoReviewInput,
+        AdoptCardsInput, AdoptCardsResult, AiEvaluationResult, AnsweredReviewInput, CardInput,
+        DictationInput, DictationResult, EvaluateAnswerInput, GenerationInput, GenerationResult,
+        NoteCard, OverrideReviewRatingInput, ReviewCard, ReviewProgress, ReviewQueueFilter,
+        SearchResult, StudyDashboard, UndoReviewInput,
     },
     services::AppServices,
     storage::Storage,
@@ -17,18 +17,42 @@ use crate::{
 // 卡片与搜索
 // ============================================================
 
+/// 卡片面板与 Agent 共用版本、预览和回收站语义，不能注入会话身份。
+#[tauri::command]
+pub async fn card_maintenance(
+    app: tauri::AppHandle,
+    name: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    // 面板在提交前已展示卡片确认框。模型工具使用独立端口，不能借用面板确认。
+    crate::agent_cards::CardsAdapter { app }.execute(&name, &args, &[])
+}
+
 /// 保存或更新单张卡片。
 #[tauri::command]
 pub async fn save_card(
     storage: State<'_, Storage>,
     input: CardInput,
+    expected_revision: Option<u64>,
 ) -> Result<NoteCard, CommandError> {
-    storage.save_card(input).await
+    storage
+        .save_card_with_revision(input, expected_revision)
+        .await
 }
 
-/// 删除单张卡片。
+/// 旧版单卡命令仍需明确确认，只把卡片移到可恢复的回收站。
 #[tauri::command]
-pub async fn delete_card(storage: State<'_, Storage>, card_id: String) -> Result<(), CommandError> {
+pub async fn delete_card(
+    storage: State<'_, Storage>,
+    card_id: String,
+    confirm_delete: Option<bool>,
+) -> Result<(), CommandError> {
+    if confirm_delete != Some(true) {
+        return Err(CommandError::new(
+            "CARD_DELETE_CONFIRMATION_REQUIRED",
+            "请先确认移至回收站",
+        ));
+    }
     storage.delete_card(&card_id).await
 }
 
@@ -106,9 +130,9 @@ pub async fn check_dictation(
 #[tauri::command]
 pub async fn submit_review(
     storage: State<'_, Storage>,
-    input: SubmitReviewInput,
+    input: AnsweredReviewInput,
 ) -> Result<ReviewProgress, CommandError> {
-    storage.submit_review(input).await
+    storage.submit_answered_review(input, None).await
 }
 
 /// 撤回卡片最近一次匹配幂等键的复习提交。

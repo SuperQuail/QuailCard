@@ -188,7 +188,7 @@ async fn shifts_card_sources_around_edits() {
     /// 构造一条锚点固定的来源卡片。
     fn card_input(note: &str, from: usize, to: usize) -> crate::models::CardInput {
         crate::models::CardInput {
-            id: Some(format!("card-{from}")),
+            id: None,
             note_path: note.to_string(),
             source_ref: None,
             source: Some(crate::models::CardSource {
@@ -197,6 +197,7 @@ async fn shifts_card_sources_around_edits() {
                 excerpt: "x".into(),
                 prefix: String::new(),
                 suffix: String::new(),
+                ..Default::default()
             }),
             kind: "qa".to_string(),
             front: "问".to_string(),
@@ -214,9 +215,9 @@ async fn shifts_card_sources_around_edits() {
         to: 6,
         new_len: 4,
     };
-    storage.save_card(card_input(note, 0, 2)).await.unwrap();
-    storage.save_card(card_input(note, 8, 10)).await.unwrap();
-    storage.save_card(card_input(note, 5, 6)).await.unwrap();
+    let before = storage.save_card(card_input(note, 0, 2)).await.unwrap();
+    let after = storage.save_card(card_input(note, 8, 10)).await.unwrap();
+    let overlap = storage.save_card(card_input(note, 5, 6)).await.unwrap();
     storage.shift_card_sources(note, &[edit]).await.unwrap();
     let cards = storage.list_note_cards(note).await.unwrap();
     let by_id: std::collections::HashMap<String, (usize, usize)> = cards
@@ -226,7 +227,7 @@ async fn shifts_card_sources_around_edits() {
             (card.id, (source.from, source.to))
         })
         .collect();
-    assert_eq!(by_id["card-0"], (0, 2), "改写点之前的锚点不动");
-    assert_eq!(by_id["card-8"], (11, 13), "改写点之后的锚点按增量平移");
-    assert_eq!(by_id["card-5"], (5, 6), "与改写区间相交的锚点保持原样");
+    assert_eq!(by_id[&before.id], (0, 2), "改写点之前的锚点不动");
+    assert_eq!(by_id[&after.id], (11, 13), "改写点之后的锚点按增量平移");
+    assert_eq!(by_id[&overlap.id], (5, 6), "与改写区间相交的锚点保持原样");
 }

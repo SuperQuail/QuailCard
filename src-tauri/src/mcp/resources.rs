@@ -17,7 +17,7 @@ pub(crate) const SERVER_INSTRUCTIONS: &str = "\
 4. 单词组（.qword）用 read_word_group 分页查看，用 create_word_group / append_word_group（增量保历史）/ update_word_group 维护，查音标释义先调 lookup_dictionary；切勿用 edit_note 手写 JSON。\n\
 5. 独立卡组（.qdeck）用 read_card_deck 分页查看，用 create_card_deck / append_card_deck（增量保历史）/ update_card_deck 维护（支持 qa 与 cloze {{c1::关键词}}）。\n\
 6. 为 Markdown 笔记生成带行号锚点的卡片请使用 start_card_generation -> read_generation_material -> plan_cards -> emit_card -> finish_card_generation；单卡增改用 save_card，查全量字段用 get_card。\n\
-7. delete_card 不可撤销，仅在用户明确要求时先用 list_cards 确认 cardId 再调用；文档写入支持通过 get_change / undo_change 核对与撤销；长期偏好通过 get_memory / save_memory 读写。";
+7. 维护题库先用 list_cards 按 path 分页，传 detailLevel=full、compact=true，保留 cardId 和整篇 revision。include 选 source 只取定位，核对个别原文时再按卡片 ID 用 get_cards 选 sourceExcerpt。用 batch_edit_cards 原地预览和修改，update 仅补标时只传 source.relation，依据不足保留 unknown。合并或暂停可避免重复复习，普通删除需明确同意并进回收站，永久清除需单独授权。卡片操作用 undo_card_edit 撤销，文档操作用 get_change / undo_change 核对与撤销。仅在用户需要分析实际回答时查询 includeAnswers。长期偏好通过 get_memory / save_memory 读写。";
 
 /// 返回可供 `resources/list` 枚举的静态只读资源清单。
 pub(crate) fn list_resources() -> Value {
@@ -100,7 +100,7 @@ pub(crate) fn list_prompts() -> Value {
                     },
                     {
                         "name": "kind",
-                        "description": "卡片类型：qa（问答）或 vocabulary（单词）",
+                        "description": "支持 qa（问答）、cloze（填空）、vocabulary（单词）、mixed（混合）",
                         "required": true
                     }
                 ]
@@ -132,14 +132,16 @@ pub(crate) fn get_prompt(name: &str, arguments: &Value) -> Result<Value, Command
             let kind = arguments
                 .get("kind")
                 .and_then(Value::as_str)
-                .filter(|value| matches!(*value, "qa" | "vocabulary"))
-                .ok_or_else(|| CommandError::validation("kind 必须是 qa 或 vocabulary"))?;
+                .filter(|value| matches!(*value, "qa" | "cloze" | "vocabulary" | "mixed"))
+                .ok_or_else(|| {
+                    CommandError::validation("kind 必须是 qa、cloze、vocabulary 或 mixed")
+                })?;
             let text = format!(
                 "请对 QuailCard 笔记 `{path}` 执行 `{kind}` 拆卡：\n\
 1. 调用 start_card_generation(path=\"{path}\", kind=\"{kind}\") 获取 generationId。\n\
 2. 调用 read_generation_material(generationId=...) 分页读完固定材料快照直到 nextOffset 为 null。\n\
 3. 调用 plan_cards(generationId=..., items=[...]) 规划全部真实考点及 sourceRange（1-based 连续行区间），若为 vocabulary 请先用 lookup_dictionary 查询真实音标与释义。\n\
-4. 逐条调用 emit_card(generationId=..., schema_version=1, type_id=\"{kind}\", itemId=..., fields={{...}}) 落地卡片。\n\
+4. 逐条调用 emit_card(generationId=..., schema_version=1, type_id=..., itemId=..., fields={{...}}) 落地卡片，type_id 与 kind 一致，mixed 时逐张选择 qa、cloze 或 vocabulary。\n\
 5. 全部落地后调用 finish_card_generation(generationId=..., reason=..., adopt=false/true) 输出草稿或写入卡片库。"
             );
             Ok(json!({

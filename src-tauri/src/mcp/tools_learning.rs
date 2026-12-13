@@ -15,7 +15,7 @@ use crate::{
     models::{CardInput, CardSource, ReviewQueueFilter},
 };
 
-/// 注册词典、卡片、5 步拆卡、视频、只读复习、变更撤销与长期记忆共 18 个工具。
+/// 注册词典、五步拆卡、视频、只读复习、变更撤销与长期记忆。
 pub(super) fn registry() -> Vec<McpToolEntry> {
     vec![
         entry(
@@ -28,36 +28,12 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
             handle_lookup_dictionary,
         ),
         entry(
-            "list_cards",
-            "列出指定笔记、单词组或独立卡组的卡片摘要（id、类型、正反面），支持 offset/limit 分页；查看单卡完整详情请用 get_card",
-            json!({
-                "path": {"type": "string", "description": "所属文档相对路径"},
-                "offset": {"type": "integer", "minimum": 0, "description": "可选，0-based 偏移量，默认 0"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "可选，每页返回数量，默认 50，最大 200"}
-            }),
-            &["path"],
-            ToolEffect::Read,
-            ToolAnnotations::read_only(),
-            handle_list_cards,
-        ),
-        entry(
-            "delete_card",
-            "删除指定文档下的一张卡片，cardId 必须来自 list_cards；删除不可撤销，仅在用户明确要求时调用",
-            json!({
-                "path": {"type": "string", "description": "所属文档相对路径"},
-                "cardId": {"type": "string", "description": "待删除卡片的 id"}
-            }),
-            &["path", "cardId"],
-            ToolEffect::Mutate,
-            ToolAnnotations::destructive(),
-            handle_delete_card,
-        ),
-        entry(
             "save_card",
             "直接为已有 Markdown 笔记新增或更新单张学习卡片（qa / vocabulary / cloze）；带 id 时更新现有卡片并保留复习历史；cloze 填空卡答案嵌在 front 的 {{c1::...}} 中，可省略 back",
             json!({
                 "notePath": {"type": "string", "description": "所属 Markdown 笔记相对路径"},
-                "id": {"type": "string", "description": "可选，更新既有卡片时传入"},
+                "id": {"type": "string", "description": "新增省略，更新时与 expectedRevision 一起传入"},
+                "expectedRevision": {"type": "integer", "minimum": 0, "description": "更新必填，使用读取该卡时的 revision，冲突后重新读取"},
                 "kind": {"type": "string", "enum": ["qa", "vocabulary", "cloze"], "description": "卡片类型"},
                 "front": {"type": "string", "description": "正面题干或释义提示"},
                 "back": {"type": "string", "description": "背面答案（qa/vocabulary 必填；cloze 可选）"},
@@ -74,7 +50,8 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
                         "to": {"type": "integer", "minimum": 0},
                         "excerpt": {"type": "string"},
                         "prefix": {"type": "string"},
-                        "suffix": {"type": "string"}
+                        "suffix": {"type": "string"},
+                        "relation": crate::services::card_tools::relation_schema()
                     },
                     "required": ["from", "to", "excerpt", "prefix", "suffix"],
                     "additionalProperties": false
@@ -88,10 +65,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         entry(
             "start_card_generation",
             "启动 Markdown 笔记 5 步锚点拆卡会话，冻结材料快照并返回 generationId；随后按顺序调用 read_generation_material -> plan_cards -> emit_card -> finish_card_generation",
-            json!({
-                "path": {"type": "string", "description": "Markdown 笔记相对路径"},
-                "kind": {"type": "string", "enum": ["qa", "vocabulary"], "description": "拆卡类型"}
-            }),
+            crate::ai::GenerationSession::request_properties(),
             &["path", "kind"],
             ToolEffect::Mutate,
             ToolAnnotations::local_write(),
@@ -102,7 +76,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
             "按 generationId 分页读取拆卡会话的固定材料快照（1-based 行号）；规划 sourceRange 必须使用这里的行号",
             json!({
                 "generationId": {"type": "string", "description": "start_card_generation 返回的会话 id"},
-                "offset": {"type": "integer", "minimum": 1, "description": "可选，1-based 起始行号"},
+                "offset": {"type": "integer", "minimum": 1, "description": "选中材料内的分页位置，使用 nextOffset 翻页。来源引用返回的 number 原文行号"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "可选，单次读取行数，默认 200"}
             }),
             &["generationId"],
@@ -151,12 +125,13 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "emit_card",
-            "按 generationId 与已规划的 itemId 落地单张卡片草稿，后端自动提取精确 UTF-16 来源锚点；qa 需 fields: front/back/detail/rubric（rubric 可为顿号分隔字符串或字符串数组），vocabulary 需 fields: front/back/detail/example/aliases（aliases 可为字符串或字符串数组）",
+            "按 generationId 与已规划的 itemId 落地单张卡片草稿，后端自动提取精确 UTF-16 来源锚点；qa 使用 front/back/detail 和按选项启用的 rubric，cloze 至少提供含 {{c1::关键词}} 的 front，vocabulary 使用 front/back/detail/example/aliases，rubric 与 aliases 也可传字符串数组",
             json!({
                 "generationId": {"type": "string", "description": "拆卡会话 id"},
                 "schema_version": {"type": "integer", "enum": [1], "description": "固定传 1"},
-                "type_id": {"type": "string", "enum": ["qa", "vocabulary"], "description": "需与 start_card_generation 的 kind 一致"},
+                "type_id": {"type": "string", "enum": ["qa", "cloze", "vocabulary"], "description": "单类型与 kind 一致，mixed 逐张指定实际类型"},
                 "itemId": {"type": "string", "description": "plan_cards 中已通过的 itemId"},
+                "relation": crate::services::card_tools::relation_schema(),
                 "fields": {
                     "type": "object",
                     "description": "卡片字段对象；字符串值，rubric/aliases 亦兼容字符串数组"
@@ -226,9 +201,12 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "get_review_queue",
-            "只读查询复习队列：支持按目录、标签、笔记、题型及模式（due 今日到期 / wrong 顽固错题 / cram 考前突击）筛选并分页，不改动复习排期",
+            "只读查询复习队列：支持按目录、标签、笔记、题型及卡片和模式筛选并分页，不改动复习排期",
             json!({
-                "mode": {"type": "string", "enum": ["due", "wrong", "cram"], "description": "队列模式，默认 due"},
+                "mode": {"type": "string", "enum": ["due", "today", "wrong", "cram", "notes", "cards", "weak", "new", "random"], "description": "队列模式，默认 due，随机顺序每次查询重新抽取"},
+                "paths": {"type":"array","items":{"type":"string"}},
+                "cardIds": {"type":"array","items":{"type":"string"}},
+                "order": {"type":"string","enum":["default","difficulty","due","weak","random","source","input"],"description":"default 沿用模式顺序，difficulty 按调度难度降序"},
                 "folder": {"type": "string", "description": "可选，目录前缀过滤"},
                 "tag": {"type": "string", "description": "可选，标签过滤"},
                 "notePath": {"type": "string", "description": "可选，限定单篇文档路径"},
@@ -314,70 +292,26 @@ fn handle_lookup_dictionary<'a, 'b>(
     })
 }
 
-/// 列出指定文档关联的卡片摘要（支持分页，且轻量校验路径不整篇读盘）。
-fn handle_list_cards<'a, 'b>(
-    ctx: &'a McpToolContext<'b>,
-    args: &'a Value,
-) -> McpFuture<'a, McpToolOutput> {
-    Box::pin(async move {
-        let path = require_str(args, "path")?;
-        let normalized = ctx.host.document_exists(path)?;
-        let offset = match args.get("offset") {
-            None | Some(Value::Null) => 0usize,
-            Some(value) => value
-                .as_u64()
-                .ok_or_else(|| CommandError::validation("offset 必须是非负整数"))?
-                as usize,
-        };
-        let limit = match args.get("limit") {
-            None | Some(Value::Null) => 50usize,
-            Some(value) => value
-                .as_u64()
-                .filter(|n| (1..=200).contains(n))
-                .ok_or_else(|| CommandError::validation("limit 必须在 1 到 200 之间"))?
-                as usize,
-        };
-        let mut value = ctx.host.list_cards(&normalized).await?;
-        if let Some(items) = value.get("items").and_then(Value::as_array) {
-            let total_loaded = items.len();
-            let start = offset.min(total_loaded);
-            let end = (start + limit).min(total_loaded);
-            let sliced = items[start..end].to_vec();
-            let total = value["total"].as_u64().unwrap_or(total_loaded as u64) as usize;
-            let has_more = end < total;
-            value = json!({
-                "path": normalized,
-                "total": total,
-                "offset": start,
-                "limit": limit,
-                "hasMore": has_more,
-                "nextOffset": has_more.then_some(end),
-                "truncated": has_more,
-                "items": sliced,
-            });
-        }
-        Ok(McpToolOutput {
-            value,
-            images: Vec::new(),
-        })
-    })
-}
-
-/// 删除指定文档下的一张卡片（轻量校验路径不整篇读盘）。
-fn handle_delete_card<'a, 'b>(
-    ctx: &'a McpToolContext<'b>,
-    args: &'a Value,
-) -> McpFuture<'a, McpToolOutput> {
-    Box::pin(async move {
-        let path = require_str(args, "path")?;
-        let card_id = require_str(args, "cardId")?;
-        let normalized = ctx.host.document_exists(path)?;
-        let value = ctx.host.delete_card(&normalized, card_id).await?;
-        Ok(McpToolOutput {
-            value,
-            images: Vec::new(),
-        })
-    })
+/// 与内置 Agent 共用同一套字段和参数限制。MCP 只把声明过的固定工具名交给宿主。
+pub(super) fn card_registry() -> Vec<McpToolEntry> {
+    use crate::services::card_tools;
+    macro_rules! register {
+        ($($name:ident),*) => { vec![$({
+            let spec = card_tools::spec(stringify!($name));
+            let annotations = match spec.name {
+                "batch_edit_cards" | "delete_card" => ToolAnnotations::destructive(),
+                _ if spec.effect == ToolEffect::Read => ToolAnnotations::read_only(),
+                _ => ToolAnnotations::local_write(),
+            };
+            McpToolEntry { spec, annotations, handler: |ctx, args| {
+                Box::pin(async move {
+                    let value = ctx.host.card_tool(stringify!($name),args).await?;
+                    Ok(McpToolOutput { value, images: Vec::new() })
+                })
+            } }
+        }),*] };
+    }
+    card_tools::card_tool_names!(register)
 }
 
 /// 为 Markdown 笔记直接新增或更新单张卡片；cloze 卡允许省略 back。
@@ -407,6 +341,19 @@ fn handle_save_card<'a, 'b>(
             }
         };
         let id = optional_str_field(args, "id")?;
+        let expected_revision = match (&id, args.get("expectedRevision")) {
+            (None, None) => None,
+            (Some(id), Some(value)) if !id.trim().is_empty() => Some(
+                value
+                    .as_u64()
+                    .ok_or_else(|| CommandError::validation("expectedRevision 必须是非负整数"))?,
+            ),
+            _ => {
+                return Err(CommandError::validation(
+                    "更新需同时提供非空 id 和 expectedRevision，新增请省略两者",
+                ))
+            }
+        };
         let detail = optional_str_field(args, "detail")?;
         let example = optional_str_field(args, "example")?;
         let source_ref = optional_str_field(args, "sourceRef")?;
@@ -421,19 +368,22 @@ fn handle_save_card<'a, 'b>(
         };
         let card = ctx
             .host
-            .save_card(CardInput {
-                id,
-                note_path: normalized_path,
-                source_ref,
-                source,
-                kind: kind.to_string(),
-                front,
-                back,
-                detail,
-                example,
-                aliases,
-                rubric,
-            })
+            .save_card(
+                CardInput {
+                    id,
+                    note_path: normalized_path,
+                    source_ref,
+                    source,
+                    kind: kind.to_string(),
+                    front,
+                    back,
+                    detail,
+                    example,
+                    aliases,
+                    rubric,
+                },
+                expected_revision,
+            )
             .await?;
         Ok(McpToolOutput {
             value: json!(card),
@@ -450,7 +400,7 @@ fn handle_start_card_generation<'a, 'b>(
     Box::pin(async move {
         let path = require_str(args, "path")?;
         let kind = require_str(args, "kind")?;
-        let value = ctx.generation.start(ctx.host, path, kind).await?;
+        let value = ctx.generation.start(ctx.host, path, kind, args).await?;
         Ok(McpToolOutput {
             value,
             images: Vec::new(),
@@ -532,13 +482,24 @@ fn handle_emit_card<'a, 'b>(
             .ok_or_else(|| CommandError::validation("schema_version 必须是整数 1"))?;
         let type_id = require_str(args, "type_id")?;
         let item_id = require_str(args, "itemId")?;
+        let relation = args
+            .get("relation")
+            .map(|_| require_str(args, "relation"))
+            .transpose()?;
         let fields = args
             .get("fields")
             .cloned()
             .ok_or_else(|| CommandError::validation("缺少 fields 参数"))?;
         let value = ctx
             .generation
-            .emit_card(generation_id, schema_version, type_id, item_id, fields)
+            .emit_card(
+                generation_id,
+                schema_version,
+                type_id,
+                item_id,
+                relation,
+                fields,
+            )
             .await?;
         Ok(McpToolOutput {
             value,
@@ -656,8 +617,21 @@ fn handle_get_review_queue<'a, 'b>(
             Some(value) => {
                 let text = value
                     .as_str()
-                    .filter(|m| matches!(*m, "due" | "wrong" | "cram"))
-                    .ok_or_else(|| CommandError::validation("mode 必须是 due、wrong 或 cram"))?;
+                    .filter(|m| {
+                        matches!(
+                            *m,
+                            "due"
+                                | "today"
+                                | "wrong"
+                                | "cram"
+                                | "notes"
+                                | "cards"
+                                | "weak"
+                                | "new"
+                                | "random"
+                        )
+                    })
+                    .ok_or_else(|| CommandError::validation("不支持的复习模式"))?;
                 text.to_string()
             }
         };
@@ -701,6 +675,11 @@ fn handle_get_review_queue<'a, 'b>(
             folder: optional_str_field(args, "folder")?,
             tag: optional_str_field(args, "tag")?,
             note_path: optional_str_field(args, "notePath")?,
+            paths: optional_string_vec(args, "paths")?,
+            card_ids: optional_string_vec(args, "cardIds")?,
+            order: optional_str_field(args, "order")?,
+            // limit 仍为分页大小，保留完整命中总数。
+            limit: None,
             kinds,
             mode,
             apply_daily_limits,

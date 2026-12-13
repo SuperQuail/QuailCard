@@ -31,6 +31,11 @@ use crate::{
     word_group,
 };
 
+#[path = "card_tools_tests.rs"]
+mod card_tools_tests;
+#[path = "generation_tests.rs"]
+mod generation_tests;
+
 /// 离线测试宿主：组合真实 VaultState + Storage + AgentFiles，不依赖 Tauri 窗口。
 struct TestMcpHost {
     vault: VaultState,
@@ -171,34 +176,22 @@ impl McpHost for TestMcpHost {
         })
     }
 
-    fn list_cards<'a>(&'a self, note_path: &'a str) -> McpFuture<'a, Value> {
-        Box::pin(async move {
-            let cards = self.storage.list_note_cards(note_path).await?;
-            Ok(json!({
-                "path": note_path,
-                "total": cards.len(),
-                "truncated": false,
-                "items": cards.iter().map(|c| json!({"id": c.id, "kind": c.kind, "front": c.front, "back": c.back})).collect::<Vec<_>>(),
-            }))
-        })
+    /// 与生产宿主走同一条卡片查询和写入路径。
+    fn card_tool<'a>(&'a self, name: &'a str, args: &'a Value) -> McpFuture<'a, Value> {
+        Box::pin(async move { self.storage.card_tool(name, args, &[]) })
     }
 
-    fn delete_card<'a>(&'a self, note_path: &'a str, card_id: &'a str) -> McpFuture<'a, Value> {
+    /// 测试宿主也必须透传调用方版本，避免绕开冲突检查。
+    fn save_card<'a>(
+        &'a self,
+        input: CardInput,
+        expected_revision: Option<u64>,
+    ) -> McpFuture<'a, NoteCard> {
         Box::pin(async move {
-            let card = self
-                .storage
-                .list_note_cards(note_path)
-                .await?
-                .into_iter()
-                .find(|c| c.id == card_id)
-                .ok_or_else(|| CommandError::new("CARD_NOT_FOUND", "卡片不存在"))?;
-            self.storage.delete_card(card_id).await?;
-            Ok(json!({ "path": note_path, "id": card.id, "kind": card.kind, "front": card.front }))
+            self.storage
+                .save_card_with_revision(input, expected_revision)
+                .await
         })
-    }
-
-    fn save_card<'a>(&'a self, input: CardInput) -> McpFuture<'a, NoteCard> {
-        Box::pin(async move { self.storage.save_card(input).await })
     }
 
     fn prepare_generation<'a>(
@@ -217,7 +210,8 @@ impl McpHost for TestMcpHost {
                 .to_string_lossy()
                 .to_string();
             let mode = match kind {
-                "qa" => "ai-review",
+                "qa" | "mixed" => "ai-review",
+                "cloze" => "self-review",
                 "vocabulary" => "dictation",
                 _ => return Err(CommandError::validation("不支持的卡片类型")),
             };
@@ -320,17 +314,9 @@ impl McpHost for TestMcpHost {
 
     fn undo_change<'a>(&'a self, change_id: &'a str) -> McpFuture<'a, AgentChange> {
         Box::pin(async move {
-            let change = self.files()?.get_change(change_id)?;
-            if change.before.is_none()
-                && matches!(
-                    DocumentKind::of_path(&change.path),
-                    Some(DocumentKind::WordGroup | DocumentKind::CardDeck)
-                )
-            {
-                self.storage.delete_note_paths(&change.path).await?;
-            }
-            let has_cards = !self.storage.list_note_cards(&change.path).await?.is_empty();
-            let undone = self.files()?.undo(change_id, has_cards)?;
+            let undone = self
+                .storage
+                .undo_agent_document(&self.files()?, change_id)?;
             let root = self.vault.root()?.unwrap();
             self.storage
                 .rescan_vault(&root, &self.vault.scan()?)
@@ -388,6 +374,8 @@ async fn post_rpc(port: u16, token: Option<&str>, payload: Value) -> (u16, Value
     (status, parsed)
 }
 
+include!("structured_update_tests.rs");
+
 /// 辅助函数：通过真实 MCP HTTP 端点调用一个工具并返回解析后的 JSON 文本与原始 content。
 async fn call_tool(
     port: u16,
@@ -421,7 +409,7 @@ async fn free_port() -> u16 {
 }
 
 #[tokio::test]
-/// 端到端验证：自动启动、鉴权与来源防护、26 个工具清单、笔记/卡组/单卡/5步拆卡/视频抽帧/撤销/记忆与切库关闭。
+/// 端到端验证：自动启动、鉴权与来源防护、工具注册清单、笔记/卡组/单卡/5步拆卡/视频抽帧/撤销/记忆与切库关闭。
 async fn end_to_end_mcp_server_lifecycle_and_tools() {
     let config = TempDir::new();
     let vault1 = TempDir::new();
@@ -487,7 +475,14 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     )
     .await;
     let tools = list_resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 37);
+    let names: std::collections::HashSet<_> = tools
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), tools.len(), "工具名不能重复");
+    for tool in crate::mcp::tools_learning::card_registry() {
+        assert!(names.contains(tool.spec.name), "缺少 {}", tool.spec.name);
+    }
 
     // 验证 resources/templates/list 与无效 Session ID 404 校验
     let (tpl_status, tpl_resp) = post_rpc(
@@ -702,6 +697,15 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     .await;
     assert!(!err, "append_card_deck failed: {deck_appended}");
     assert_eq!(deck_appended["pages"], 2);
+    verify_structured_updates(
+        port,
+        token.as_str(),
+        &wg_read,
+        &wg_appended,
+        &deck_read,
+        &deck_appended,
+    )
+    .await;
 
     // 验证新建 .qdeck 后立即撤销（此前因漏掉 CardDeck 会必然失败）
     let (err, temp_deck, _) = call_tool(
@@ -722,166 +726,8 @@ async fn end_to_end_mcp_server_lifecycle_and_tools() {
     assert!(!err, "undo create_card_deck failed: {undo_deck}");
     assert_eq!(undo_deck["state"], "undone");
 
-    // 5. 直接 save_card（含省略 back 的 cloze 卡）+ get_card + 5 步锚点拆卡（验证 MCP 工具名与数组 rubric）
-    let (err, saved_cloze, _) = call_tool(
-        port,
-        token.as_str(),
-        "save_card",
-        json!({
-            "notePath": "Rust/所有权.md",
-            "kind": "cloze",
-            "front": "Rust 每个值同时只有 {{c1::一个}} 所有者"
-        }),
-    )
-    .await;
-    assert!(!err, "save_card cloze without back failed: {saved_cloze}");
-    let cloze_card_id = saved_cloze["id"].as_str().unwrap().to_string();
-    let (err, full_card, _) = call_tool(
-        port,
-        token.as_str(),
-        "get_card",
-        json!({"path": "Rust/所有权.md", "cardId": cloze_card_id}),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(full_card["kind"], "cloze");
-    let (err, _, _) = call_tool(
-        port,
-        token.as_str(),
-        "delete_card",
-        json!({"path": "Rust/所有权.md", "cardId": cloze_card_id}),
-    )
-    .await;
-    assert!(!err);
-
-    let (err, saved_card, _) = call_tool(
-        port,
-        token.as_str(),
-        "save_card",
-        json!({
-            "notePath": "Rust/所有权.md",
-            "kind": "qa",
-            "front": "Rust 值离开作用域会发生什么？",
-            "back": "自动释放对应资源"
-        }),
-    )
-    .await;
-    assert!(!err);
-    let saved_card_id = saved_card["id"].as_str().unwrap().to_string();
-
-    let (err, started, _) = call_tool(
-        port,
-        token.as_str(),
-        "start_card_generation",
-        json!({"path": "Rust/所有权.md", "kind": "qa"}),
-    )
-    .await;
-    assert!(!err);
-    let gen_id = started["generationId"].as_str().unwrap().to_string();
-    let instruction = started["instruction"].as_str().unwrap();
-    assert!(instruction.contains("finish_card_generation"));
-    assert!(!instruction.contains("finish_generation"));
-
-    let (err, mat, _) = call_tool(
-        port,
-        token.as_str(),
-        "read_generation_material",
-        json!({"generationId": gen_id}),
-    )
-    .await;
-    assert!(!err);
-    assert!(mat["totalLines"].as_u64().unwrap() >= 3);
-
-    let (err, planned, _) = call_tool(
-        port,
-        token.as_str(),
-        "plan_cards",
-        json!({
-            "generationId": gen_id,
-            "items": [{
-                "itemId": "own-1",
-                "keyword": "唯一所有者",
-                "sourceRange": {"startLine": 3, "endLine": 3},
-                "imageRef": null
-            }]
-        }),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(planned["ok"], true);
-
-    let (err, emitted, _) = call_tool(
-        port,
-        token.as_str(),
-        "emit_card",
-        json!({
-            "generationId": gen_id,
-            "schema_version": 1,
-            "type_id": "qa",
-            "itemId": "own-1",
-            "fields": {
-                "front": "Rust 中每个值在同一时刻可以有几个所有者？",
-                "back": "只能有一个所有者。",
-                "detail": "所有权基础规则",
-                "rubric": ["唯一所有者"]
-            }
-        }),
-    )
-    .await;
-    assert!(!err, "emit_card failed: {emitted}");
-    assert_eq!(emitted["accepted"], true);
-
-    let (err, finished, _) = call_tool(
-        port,
-        token.as_str(),
-        "finish_card_generation",
-        json!({"generationId": gen_id, "reason": "全部考点已落地", "adopt": true}),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(finished["adopted"], true);
-    assert_eq!(finished["cards"].as_array().unwrap().len(), 1);
-
-    // 6. list_cards / delete_card / get_review_queue / get_study_dashboard
-    let (err, listed, _) = call_tool(
-        port,
-        token.as_str(),
-        "list_cards",
-        json!({"path": "Rust/所有权.md"}),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(listed["total"], 2);
-
-    let (err, _, _) = call_tool(
-        port,
-        token.as_str(),
-        "delete_card",
-        json!({"path": "Rust/所有权.md", "cardId": saved_card_id}),
-    )
-    .await;
-    assert!(!err);
-
-    let (err, queue, _) = call_tool(
-        port,
-        token.as_str(),
-        "get_review_queue",
-        json!({"mode": "cram", "compact": true}),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(queue["total"], 5);
-
-    let (err, dash, _) = call_tool(
-        port,
-        token.as_str(),
-        "get_study_dashboard",
-        json!({"includeHeatmap": false}),
-    )
-    .await;
-    assert!(!err);
-    assert_eq!(dash["totalCards"], 5);
-    assert!(dash.get("heatmap").is_none());
+    // 5、6. 卡片编辑、拆卡与复习。
+    card_tools_tests::verify(port, token.as_str()).await;
 
     // 7. video_shot 返回 MCP 原生 image block，且文本块不含 Base64
     let (err, shot, shot_blocks) = call_tool(
