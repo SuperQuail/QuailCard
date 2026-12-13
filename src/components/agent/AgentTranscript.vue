@@ -6,25 +6,36 @@ import AgentDraftSummary from "./AgentDraftSummary.vue";
 import AgentEvidence from "./AgentEvidence.vue";
 import AgentPlan from "./AgentPlan.vue";
 import AgentSafeToolCalls from "./AgentSafeToolCalls.vue";
-const props = defineProps<{ id: string; session: AgentSession | null; run: AgentRun | null }>();
+import { toolTimeline } from "../../domain/agentToolHistory";
+const props = defineProps<{ rootId?: string; id: string; session: AgentSession | null; run: AgentRun | null }>();
 const emit = defineEmits<{ openChild: [id: string] }>();
 /** 迟到的其他子会话快照不能污染当前详情；历史加载前仍能显示匹配的实时轮次。 */
 const session = computed(() => props.session?.id === props.id ? props.session : null);
 const run = computed(() => props.run?.sessionId === props.id ? props.run : null);
-/** 历史与流式同身份合并，实时较长文本可覆盖已落盘前缀，轮次移除后自然回退历史。 */
-const messages = computed(() => {
+/** 只读历史先过滤隐藏块，再将相邻的工具调用交给同一展示组件。 */
+const historyTimeline = computed(() => {
   const all = session.value?.messages ?? [];
   const lastPlan = [...all].reverse().find(message => message.kind === "plan")?.id;
-  const result = all.filter(message => !["running", "reasoning"].includes(message.kind)
-    && (message.kind !== "plan" || (!session.value?.plan && message.id === lastPlan)));
+  return toolTimeline(all.filter(message => !["running", "reasoning"].includes(message.kind)
+    && (message.kind !== "plan" || (!session.value?.plan && message.id === lastPlan))));
+});
+/** 实时正文只覆盖同身份的已落盘前缀，其他条目和工具分组保持原引用。 */
+const timeline = computed(() => {
+  const result = historyTimeline.value;
   const live = run.value;
   if (!live?.text) return result;
-  const index = result.findIndex(message => live.textMessageId ? message.id === live.textMessageId : message.content === live.text);
-  if (index < 0) return [...result, { id: live.textMessageId || live.id + "-stream", role: "assistant", kind: "text", content: live.text, data: null }];
-  return result.map((message, i) => i === index && live.text.length > message.content.length ? { ...message, content: live.text } : message);
+  const index = result.findIndex(({ message }) => message.kind === "text" && (live.textMessageId ? message.id === live.textMessageId : message.content === live.text));
+  if (index >= 0 && live.text.length <= result[index].message.content.length) return result;
+  const entries = [...result];
+  if (index < 0) {
+    entries.push({ message: { id: live.textMessageId || live.id + "-stream", role: "assistant", kind: "text", content: live.text, data: null } });
+  } else {
+    entries[index] = { message: { ...result[index].message, content: live.text } };
+  }
+  return entries;
 });
 /** 只读注册表隔离带写入动作的复习、草稿、笔记与视频组件。 */
-const renderers = { tool_calls: AgentSafeToolCalls, exchange: AgentSafeToolCalls, drafts: AgentDraftSummary,
+const renderers = { drafts: AgentDraftSummary,
   agent_message: AgentAutonomyNotice, goal_round: AgentAutonomyNotice };
 /** 未注册类型只显示安全通用正文，未知 data 永不序列化。 */
 function renderer(message: AgentMessage) { return renderers[message.kind as keyof typeof renderers]; }
@@ -35,10 +46,11 @@ function renderer(message: AgentMessage) { return renderers[message.kind as keyo
       <AgentEvidence :evidence="session.goal.evidence" :criteria="session.goal.acceptanceCriteria" />
     </section>
     <AgentPlan v-if="session?.plan?.steps.length" :plan="session.plan" :evidence="session.goal?.evidence" :criteria="session.goal?.acceptanceCriteria" @open-child="emit('openChild', $event)" />
-    <p v-if="!messages.length" class="hint">暂无消息记录。</p>
-    <article v-for="message in messages" :key="message.id" :data-message-id="message.id">
-      <span class="role">{{ message.role === 'user' ? '用户' : '子 Agent' }}</span>
+    <p v-if="!timeline.length" class="hint">暂无消息记录。</p>
+    <article v-for="{ message, following } in timeline" :key="message.id" :data-message-id="message.id">
+      <span v-if="message.kind !== 'tool_calls'" class="role">{{ message.role === 'user' ? '用户' : '子 Agent' }}</span>
       <AgentPlan v-if="message.kind === 'plan'" :message="message" :evidence="session?.goal?.evidence" :criteria="session?.goal?.acceptanceCriteria" @open-child="emit('openChild', $event)" />
+      <AgentSafeToolCalls v-else-if="message.kind === 'tool_calls' || message.kind === 'exchange'" :message="message" :following="following" :root-id="rootId" />
       <component :is="renderer(message)" v-else-if="renderer(message)" :message="message" />
       <template v-else><p v-if="message.kind === 'review'" class="hint">复习记录 · 仅查看，不启动复习</p><p class="body">{{ message.content }}</p></template>
     </article>
@@ -47,7 +59,7 @@ function renderer(message: AgentMessage) { return renderers[message.kind as keyo
   </div>
 </template>
 <style scoped>
-.agent-transcript { display: grid; gap: 18px; min-width: 0; }
+.agent-transcript { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .role, .hint { color: var(--color-ink-3); font-size: 11px; }.role { display: block; margin-bottom: 6px; }
 .body, .goal-summary { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.8; }
 [role="alert"] { color: var(--color-danger); overflow-wrap: anywhere; }

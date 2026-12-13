@@ -146,6 +146,39 @@ fn builds_authenticated_streaming_requests() {
 }
 
 #[test]
+/// GPT 两种协议可同时声明严格学习记录和可选分页参数，检查真正构造出来的请求正文。
+fn gpt_mixed_tool_shapes_keep_their_required_fields() {
+    let mut input = request();
+    input.tools[0].parameters = json!({"type":"object","properties":{"offset":{"type":"integer"}},"required":[],"additionalProperties":false});
+    input.tools.push(ToolSchema {
+        name: "record_learning_progress".into(),
+        description: "记录".into(),
+        parameters: json!({"type":"object","properties":{"evidence":{"type":"array","items":{"type":"string"}}},"required":["evidence"],"additionalProperties":false}),
+    });
+    let client = reqwest::Client::new();
+    let mut checked = 0;
+    for case in cases()
+        .into_iter()
+        .filter(|c| c.adapter.protocol().starts_with("openai_"))
+    {
+        let request = case
+            .adapter
+            .build(&client, &case.route, &input, &case.credential)
+            .unwrap();
+        let body: Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        for (i, original) in input.tools.iter().enumerate() {
+            let tool = &body["tools"][i];
+            let function = tool.get("function").unwrap_or(tool);
+            assert_eq!(function["parameters"], original.parameters);
+            assert_eq!(function["strict"], i == 1);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
 /// 同一工具调用在三条流式通道上折叠出等价结果。
 fn translates_tool_calls_equivalently() {
     for case in cases() {

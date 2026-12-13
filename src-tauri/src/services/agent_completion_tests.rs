@@ -66,7 +66,9 @@ fn completion_finish(poison: Option<(usize, &'static str)>) -> Response {
         reply(
             "update_goal",
             json!({"goalId":state["goal"]["id"],"revision":state["goal"]["revision"],
-                "action":"complete","evidence":evidence}),
+                "action":"complete","evidence":evidence,
+                "summary":if poison.is_some() { "不应发布的总结" } else { "" },
+                "artifacts":ARTIFACT_REFS}),
         )
     })
 }
@@ -143,6 +145,12 @@ async fn completion_artifact_refs_survive_reload_with_real_tool_evidence() {
     .unwrap();
     let stored = files.session(&session.id).unwrap();
     assert_eq!(stored.plan, plan);
+    let summary = stored.messages.last().unwrap();
+    assert_eq!(summary.role, "assistant");
+    assert_eq!(summary.kind, "text");
+    assert!(summary.content.contains("核实四项解释"));
+    assert!(summary.content.contains("4 项验收"));
+    assert!(!summary.content.contains("tool:"));
     let goal = stored.goal.unwrap();
     assert_eq!(goal.id, goal_id);
     assert_eq!(goal.phase, GoalPhase::Complete);
@@ -176,6 +184,10 @@ async fn completion_artifact_evidence_rejected_without_mutation_then_recovers() 
         .unwrap();
     let stored = files.session(&session.id).unwrap();
     assert_eq!(stored.plan.revision, 1);
+    assert!(stored
+        .messages
+        .iter()
+        .all(|m| !m.content.contains("不应发布的总结")));
     assert_eq!(stored.plan.steps[0].result_refs, ARTIFACT_REFS);
     let goal = stored.goal.unwrap();
     assert_eq!(goal.phase, GoalPhase::Complete);

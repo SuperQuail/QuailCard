@@ -61,7 +61,7 @@ function interrupt(): void { if (!props.disabled && child.value?.status === "run
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="managementError && managementError !== error" role="alert">{{ managementError }}</p>
       <p v-if="!validSession && !validRun && !loading" class="hint">暂无子任务记录。</p>
-      <AgentTranscript v-if="validSession || validRun" :id="id" :session="validSession" :run="validRun" @open-child="emit('openChild', $event)" />
+      <AgentTranscript v-if="validSession || validRun" :id="id" :root-id="rootId" :session="validSession" :run="validRun" @open-child="emit('openChild', $event)" />
     </div>
     <VirtualScrollbar :target="detailScroll" />
     <form v-if="direct" class="message-form" @submit.prevent="sendMessage">

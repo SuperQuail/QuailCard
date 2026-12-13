@@ -28,7 +28,7 @@ fn builds_chat_request_contract() {
         tools: vec![ToolSchema {
             name: "emit".into(),
             description: "d".into(),
-            parameters: json!({"type": "object"}),
+            parameters: json!({"type":"object","properties":{},"additionalProperties":false,"required":[]}),
         }],
         tool_choice: None,
     };

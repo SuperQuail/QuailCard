@@ -11,6 +11,9 @@ use std::{
     sync::Mutex,
 };
 
+#[cfg(test)]
+#[path = "agent_progress_activity_tests.rs"]
+mod activity_tests;
 #[path = "agent_progress_capture.rs"]
 mod capture;
 #[path = "agent_progress_query.rs"]
@@ -89,6 +92,9 @@ struct Ledger {
     notes: BTreeMap<String, String>,
     snapshots: BTreeMap<String, reviews::Snapshot>,
     review_corrections: BTreeMap<String, Vec<String>>,
+    scope_boundaries: BTreeMap<String, String>,
+    /// 只留轮次与各知识点的指纹。删除后可拦截同一来源改名重放，无须留下被删除的内容。
+    observations_by_turn: BTreeMap<String, BTreeSet<String>>,
     paused_at: Option<i64>,
     paused: Vec<(i64, i64)>,
 }
@@ -105,6 +111,8 @@ impl Default for Ledger {
             notes: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             review_corrections: BTreeMap::new(),
+            scope_boundaries: BTreeMap::new(),
+            observations_by_turn: BTreeMap::new(),
             paused_at: None,
             paused: Vec::new(),
         }

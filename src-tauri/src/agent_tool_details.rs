@@ -68,7 +68,32 @@ const SAFE_ERRORS: &[(&str, &str)] = &[
     ("VIDEO_NOTE_FAILED", "视频笔记生成失败，请重试"),
     ("AGENT_CANCELLED", "工具执行已停止"),
     ("AGENT_WAITING", "等待用户完成当前交互"),
-    ("VALIDATION_ERROR", "工具参数或执行条件不满足，请检查后重试"),
+    (
+        "LEARNING_REQUEST_MISMATCH",
+        "学习记录与当前主会话请求不匹配，已跳过",
+    ),
+    (
+        "LEARNING_EMPTY_CONTENT",
+        "请在所学内容、难点、纠正、作答依据或下一步中填写至少一项",
+    ),
+    (
+        "LEARNING_SOURCE_MISSING",
+        "找不到能关联本次作答的提问或讲解，本次未记录",
+    ),
+    (
+        "LEARNING_INVALID_FIELD",
+        "学习记录字段有误，展开结果可查看具体字段和填写要求",
+    ),
+    (
+        "LEARNING_RECORD_PROTECTED",
+        "你已修改或删除这条记录，自动记录不会覆盖它",
+    ),
+    ("LEARNING_DISABLED", "学习记忆已关闭，本次未记录"),
+    (
+        "TOOL_REPEAT_BLOCKED",
+        "相同参数连续校验失败，已跳过重复调用",
+    ),
+    ("VALIDATION_ERROR", "工具校验未通过，展开结果可查看具体原因"),
 ];
 const SUCCESS: &[(&str, &str)] = &[
     ("video_transcript", "视频字幕读取完成"),

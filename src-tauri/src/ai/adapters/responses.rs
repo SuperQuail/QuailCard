@@ -170,13 +170,9 @@ fn blocks_text(blocks: &[ContentBlock]) -> String {
 
 /// Responses 工具定义使用顶层 name/parameters。
 fn responses_tool_json(tool: &ToolSchema) -> Value {
-    json!({
-        "type": "function",
-        "name": tool.name,
-        "description": tool.description,
-        "parameters": tool.parameters,
-        "strict": true
-    })
+    let mut definition = super::openai_tools::definition(tool);
+    definition["type"] = json!("function");
+    definition
 }
 
 /// 事件序号；Responses 事件用 output_index 关联输出项。

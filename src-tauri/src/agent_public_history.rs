@@ -6,27 +6,87 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[path = "agent_tool_capture.rs"]
+pub(crate) mod capture;
 #[path = "agent_tool_details.rs"]
 mod details;
+#[path = "agent_tool_inspection.rs"]
+pub(crate) mod inspection;
+#[path = "agent_tool_preview.rs"]
+mod preview;
+#[path = "agent_tool_safety.rs"]
+mod safety;
+#[path = "agent_visible_text.rs"]
+pub(crate) mod visible;
 pub(crate) use details::safe_arguments;
+
+/// 学习请求详情复用工具正文的凭据与本机路径脱敏规则，不附带请求头或内部重放。
+pub(crate) fn study_display_text(text: &str) -> String {
+    safety::text(text)
+}
+
+/// 只解出唯一配对且已完成的笔记或词典收据，原始请求、回放和工具身份都不外传。
+pub(crate) fn study_sources(data: &Value) -> Vec<(&str, Value)> {
+    let Some(calls) = data["calls"].as_array() else {
+        return Vec::new();
+    };
+    let Some(results) = data["results"].as_array() else {
+        return Vec::new();
+    };
+    calls
+        .iter()
+        .filter_map(|call| {
+            let name = call["name"].as_str()?;
+            if !matches!(name, "read_note" | "lookup_dictionary") {
+                return None;
+            }
+            let receipt = call_result(call, calls, results).ok()??;
+            let mut value: Value = serde_json::from_str(details::receipt_text(receipt)?).ok()?;
+            (value["ok"] == true && value["status"] != "notExecuted" && value["result"].is_object())
+                .then(|| (name, value["result"].take()))
+        })
+        .collect()
+}
 
 /// 消费读取副本而不触碰存储；一对一替换保证消息顺序与完成边界不变。
 pub(crate) fn project(mut session: AgentSession) -> AgentSession {
     let names = crate::services::agent::registered_tool_names();
+    let mut show_ids = false;
     for (index, message) in session.messages.iter_mut().enumerate() {
         if message.kind == "exchange" {
-            *message = exchange(message, index, &names);
+            *message = exchange(message, index, &names, &session.id);
+        } else if message.kind == "text" && message.role == "user" {
+            show_ids = visible::requested(&message.content);
+        } else if message.role == "assistant"
+            && matches!(message.kind.as_str(), "text" | "reasoning" | "status")
+        {
+            message.content = visible::clean(&message.content, show_ids);
+        } else if message.kind == "agent_message" {
+            if let Some(text) = message.data["notification"]["content"].as_str() {
+                message.data["notification"]["content"] =
+                    Value::String(visible::clean(text, show_ids));
+            }
         }
     }
     session
 }
 
-/// 只读取中立 calls/results；旧记录不解析 assistant 或任何供应商续传字段。
-fn exchange(message: &AgentMessage, index: usize, names: &[&str]) -> AgentMessage {
-    let identity = format!(
+/// 公开行使用本地稳定身份，详情查询复用同一算法，不暴露供应商调用编号。
+fn identity(message: &AgentMessage, index: usize) -> String {
+    format!(
         "tool-history-{:x}-{index}",
         Sha256::digest(message.id.as_bytes())
-    );
+    )
+}
+
+/// 只读取中立 calls/results；旧记录不解析 assistant 或任何供应商续传字段。
+fn exchange(
+    message: &AgentMessage,
+    index: usize,
+    names: &[&str],
+    session_id: &str,
+) -> AgentMessage {
+    let identity = identity(message, index);
     let results = message.data["results"]
         .as_array()
         .map(Vec::as_slice)
@@ -58,6 +118,9 @@ fn exchange(message: &AgentMessage, index: usize, names: &[&str]) -> AgentMessag
             let matched = call_result(call, calls, results);
             let state = matched.map(result_state).unwrap_or(AgentToolState::Error);
             let mut projected = row(&identity, row_index, name, state);
+            if name != "unknown_tool" && matched.is_ok() {
+                inspection::attach(&mut projected, session_id, call);
+            }
             details::enrich(&mut projected, &call["arguments"], matched.ok().flatten());
             rows.push(projected);
         }
@@ -320,6 +383,29 @@ mod tests {
             public.messages[0].data["rows"][0]["id"],
             public.messages[1].data["rows"][0]["id"]
         );
+    }
+
+    /// 旧会话重载逐轮恢复展示意图，不改用户原话、历史边界或磁盘原文。
+    #[test]
+    fn legacy_receipts_respect_the_corresponding_user_request() {
+        let mut history = session(Value::Null);
+        let mut template = history.messages.pop().unwrap();
+        template.kind = "text".into();
+        for (role, content) in [
+            ("user", "请列出卡片ID"),
+            ("assistant", "cardIds: [1,2,3]"),
+            ("user", "核对 tool:call_private"),
+            ("assistant", "已核对。\n收据：tool:call_private"),
+        ] {
+            template.role = role.into();
+            template.content = content.into();
+            history.messages.push(template.clone());
+        }
+        let public = project(history.clone());
+        assert_eq!(public.messages[1].content, "cardIds: [1,2,3]");
+        assert_eq!(public.messages[2].content, "核对 tool:call_private");
+        assert_eq!(public.messages[3].content, "已核对。");
+        assert!(history.messages[3].content.contains("call_private"));
     }
 
     /// DTO 增量字段保持容忍读取，非 exchange 消息原样保留。

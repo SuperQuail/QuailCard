@@ -4,6 +4,7 @@
 pub(crate) mod anthropic;
 #[path = "chat.rs"]
 pub(crate) mod chat;
+mod openai_tools;
 #[path = "responses.rs"]
 pub(crate) mod responses;
 

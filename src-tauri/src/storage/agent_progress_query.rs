@@ -83,6 +83,28 @@ fn summarize(rows: &[LearningRecord]) -> String {
     result.chars().take(1100).collect()
 }
 
+/// 用户可手工修订记录，导出时再次排除明确的隐私提示和常见凭证标记。
+fn private_study_text(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "不要记录",
+        "不要保存",
+        "我的密码",
+        "我的手机号",
+        "身份证号",
+        "密钥是",
+        "api key",
+        "api_key",
+        "apikey",
+        "bearer ",
+        "密码是",
+        "隐私：",
+        "私密：",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
 impl AgentFiles {
     /// 无范围表示整库；有范围时排除来源不明及混合范围的记录，未授权关联笔记路径不返回。
     fn learning_rows(
@@ -104,12 +126,24 @@ impl AgentFiles {
                 })
                 .cloned(),
         );
+        // 重建撤销后按生效版本回退，不能把原位置后来出现的同名文件当成已撤销的笔记。
+        let mut linked = BTreeMap::new();
         for row in &mut rows {
-            row.generated_note = data
-                .notes
-                .get(&row.session_id)
-                .filter(|p| scope.is_empty() || scope.binary_search(p).is_ok())
-                .and_then(|p| self.exists(p).ok());
+            row.generated_note = data.notes.get(&row.session_id).and_then(|path| {
+                linked
+                    .entry(row.session_id.clone())
+                    .or_insert_with(|| {
+                        let active = if path.starts_with("学习笔记/") {
+                            self.study_base(&row.session_id).ok()?.path
+                        } else {
+                            self.exists(path).ok()?
+                        };
+                        (!active.is_empty()
+                            && (scope.is_empty() || scope.binary_search(&active).is_ok()))
+                        .then_some(active)
+                    })
+                    .clone()
+            });
         }
         rows.sort_by(|a, b| {
             b.updated_at
@@ -185,24 +219,80 @@ impl AgentFiles {
         });
         Ok(Some(summarize(&topics(&rows))))
     }
-    /// 笔记整理只取本会话，评分从笔记自己的正式复习接口读取，避免双重统计。
-    pub(crate) fn learning_note_context(
+    /// 只投影本会话知识字段，交由主线程按内容键排除已整理项并分批，避免旧资料反复进入提示词。
+    pub(crate) fn study_observations(
         &self,
         session_id: &str,
         scope: &[String],
-    ) -> Result<String, CommandError> {
+    ) -> Result<Vec<(String, String, bool)>, CommandError> {
         let _guard = lock()?;
         let data = self.ledger()?;
         if !data.enabled || session_id.is_empty() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
-        let rows = self
-            .learning_rows(&data, scope)?
-            .into_iter()
-            .filter(|r| r.session_id == session_id && r.kind != "review")
+        let allowed = capture::paths(scope)?;
+        // 整理只需当前会话的观察，避免校验单批时连带加载其他会话的笔记与整库复习历史。
+        let mut rows = data
+            .records
+            .values()
+            .filter(|row| {
+                row.session_id == session_id
+                    && (allowed.is_empty()
+                        || (!row.related_notes.is_empty()
+                            && row
+                                .related_notes
+                                .iter()
+                                .all(|p| allowed.binary_search(p).is_ok())))
+            })
             .collect::<Vec<_>>();
-        Ok(summarize(&rows))
+        rows.sort_by(|a, b| {
+            a.updated_at
+                .cmp(&b.updated_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::new();
+        for row in rows {
+            if row.id.is_empty()
+                || data.deleted.contains(&row.id)
+                || row.validate().is_err()
+                || row.related_notes.iter().any(|p| self.exists(p).is_err())
+            {
+                continue;
+            }
+            // 不带出证据原文、计划、卡片采纳统计、管理路径或内部消息身份。
+            let (value, word) = match row.kind.as_str() {
+                "word"
+                    if data.track_words
+                        && row.covered.iter().any(|v| v.starts_with("查询生词 ")) =>
+                {
+                    (json!({"word":row.topic.trim()}), true)
+                }
+                "observation" | "session"
+                    if !row.covered.is_empty()
+                        || !row.difficulties.is_empty()
+                        || !row.corrections.is_empty() =>
+                {
+                    (
+                        json!({"observation":{
+                            "subject":row.subject,"topic":row.topic,"covered":row.covered,
+                            "difficulties":row.difficulties,"corrections":row.corrections
+                        }}),
+                        false,
+                    )
+                }
+                _ => continue,
+            };
+            let text = value.to_string();
+            let key = hash(&text);
+            if private_study_text(&text) || !seen.insert(key.clone()) {
+                continue;
+            }
+            result.push((key, text, word));
+        }
+        Ok(result)
     }
+
     /// 先按条件选择行再分页，字段白名单不能向调用者暴露内部身份。
     pub(in crate::storage::agent) fn search_learning(
         &self,
@@ -212,11 +302,13 @@ impl AgentFiles {
         let _guard = lock()?;
         let data = self.ledger()?;
         if !data.enabled {
-            return Err(CommandError::validation("自动学习记忆已关闭"));
+            return Err(crate::services::agent::learning_observation::disabled());
         }
-        let filter: Filter = serde_json::from_value(args.clone())
-            .map_err(|_| CommandError::validation("学习查询参数无效"))?;
-        filter.validate()?;
+        crate::services::agent::learning_observation::validate(args, true)?;
+        let filter: Filter = serde_json::from_value(args.clone()).map_err(|_| {
+            CommandError::new("LEARNING_INVALID_FIELD", "请检查学习查询字段类型及分页范围")
+        })?;
+
         let since = filter.days.map_or(0, |days| now_timestamp() - days * 86400);
         let mut rows = self.learning_rows(&data, scope)?;
         rows.retain(|r| r.updated_at >= since && filter.matches(r));
@@ -232,14 +324,6 @@ impl AgentFiles {
     }
 }
 
-const FIELDS: [&str; 6] = [
-    "covered",
-    "difficulties",
-    "corrections",
-    "evidence",
-    "reviewResults",
-    "nextSteps",
-];
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Filter {
@@ -251,18 +335,6 @@ struct Filter {
     offset: usize,
 }
 impl Filter {
-    /// 无效范围拒绝而非静默扩大。
-    fn validate(&self) -> Result<(), CommandError> {
-        if self.limit.is_some_and(|n| !(1..=20).contains(&n))
-            || self.days.is_some_and(|n| !(1..=36500).contains(&n))
-            || self.include.iter().any(|k| !FIELDS.contains(&k.as_str()))
-            || self.subject.len() > 320
-            || self.topic.len() > 800
-        {
-            return Err(CommandError::validation("查询天数、数量或字段无效"));
-        }
-        Ok(())
-    }
     /// 可按文档名称、题干或错误知识点查找。
     fn matches(&self, r: &LearningRecord) -> bool {
         let topic = self.topic.to_lowercase();

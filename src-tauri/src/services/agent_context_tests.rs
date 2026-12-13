@@ -205,6 +205,56 @@ fn narrowed_scope_survives_manual_and_auto_recompression() {
 }
 
 #[test]
+/// 强制触发真实预算缩减，再逐字核对详情中的回传摘录，不能把未缩短的原文当成发送内容。
+fn inspection_uses_the_budgeted_history() {
+    use crate::agent_public_history::{capture, inspection, project};
+    let mut call = capture::call("a", "read_note", &json!({"path":"课文.md"}));
+    let original = json!({"ok":true, "result":{"content":"纯文本课文".repeat(1800)}});
+    let receipt = json!({"role":"tool","tool_call_id":"a","content":original.to_string()});
+    let mut history = vec![
+        json!({"role":"assistant","tool_calls":[{"id":"a"}]}),
+        capture::complete(
+            &mut call,
+            "batch",
+            std::time::Duration::ZERO,
+            receipt.clone(),
+        ),
+    ];
+    let mut session = AgentSession {
+        id: uuid::Uuid::now_v7().to_string(),
+        messages: vec![AgentMessage {
+            id: "batch".into(),
+            kind: "exchange".into(),
+            data: json!({"calls":[call],"results":[receipt]}),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    prepare(
+        &mut session,
+        &mut history,
+        "",
+        &[],
+        AgentContextUsage {
+            context_window: Some(1600),
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let actual: Value = serde_json::from_str(history[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(actual["compressed"], true);
+    assert!(capture::attempting(&mut session));
+    capture::delivered(&mut session, &history);
+    let public = project(session.clone());
+    let row = &public.messages[0].data["rows"][0];
+    let detail = inspection::inspect(&session, row["id"].as_str().unwrap()).unwrap();
+    assert_eq!(detail.result, Some(original));
+    assert_eq!(detail.sent, Some(actual));
+    assert!(detail.result_chars > detail.sent_chars);
+}
+
+#[test]
 /// 压缩工具文本仍须保留同批所有身份及 Responses 重放项。
 fn live_batch_keeps_pairs() {
     let mut session = AgentSession::default();

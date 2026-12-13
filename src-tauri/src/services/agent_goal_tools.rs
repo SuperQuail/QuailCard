@@ -32,6 +32,8 @@ pub(super) fn registry() -> Vec<RuntimeTool> {
                 "goalId":{"type":"string"},"revision":{"type":"integer","minimum":1},
                 "action":{"type":"string","enum":["edit","pause","resume","complete","blocked"]},
                 "objective":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},
+                "summary":{"type":"string","description":"complete 时给用户的最终总结，说明实际成果、数量、位置及限制。除非用户要求，不列收据或 ID"},
+                "artifacts":{"type":"array","items":{"type":"string"},"description":"可选产物引用，仅供追踪，不替代 evidence"},
                 "evidence":{"type":"array","items":{"type":"object","properties":{
                     "criterionIndex":{"type":"integer","minimum":0},"goalRevision":{"type":"integer","minimum":1},
                     "sourceVersion":{"type":"string"},"receiptRef":{"type":"string"}
@@ -168,6 +170,27 @@ fn block_action(turn: &AgentTurn<'_>, args: &Value) -> Result<GoalUpdate, Comman
     Ok(GoalUpdate::Block(blocker))
 }
 
+/// 只在验收通过后生成正文。旧模型省略总结时用已验收目标和条件数兜底，绝不直接拼接引用。
+fn completion_summary(
+    turn: &AgentTurn<'_>,
+    args: &Value,
+    goal: &crate::agent_autonomy_models::Goal,
+) -> String {
+    use crate::agent_public_history::visible;
+    let show_ids = visible::requested(&turn.input.content);
+    let summary = visible::clean(args["summary"].as_str().unwrap_or("").trim(), show_ids);
+    if !summary.trim().is_empty() {
+        return summary;
+    }
+    let objective = visible::clean(&goal.objective, show_ids);
+    let count = goal.acceptance_criteria.len();
+    if objective.trim().is_empty() {
+        format!("目标已完成，已通过 {count} 项验收。")
+    } else {
+        format!("已完成「{objective}」，已通过 {count} 项验收。")
+    }
+}
+
 /// 候选状态只有持久化成功才发布；完成仍受活动子任务、消息和必要步骤约束。
 fn update<'a, 'b>(
     turn: &'a mut AgentTurn<'b>,
@@ -230,12 +253,28 @@ fn update<'a, 'b>(
             None
         };
         let mut candidate = turn.session.clone();
+        if next.phase == GoalPhase::Complete {
+            let summary = completion_summary(turn, args, &next);
+            let duplicate = candidate
+                .messages
+                .iter()
+                .rev()
+                .take_while(|m| m.role != "user" && m.data["goalReset"] != true)
+                .find(|m| m.kind == "text" && m.role == "assistant")
+                .is_some_and(|m| m.content.trim() == summary);
+            if !duplicate {
+                candidate
+                    .messages
+                    .push(tools::block("text", &summary, Value::Null));
+            }
+        } else {
+            candidate.messages.push(tools::block(
+                "status",
+                "目标状态已更新",
+                json!({"goal":next,"goalReset":redefine}),
+            ));
+        }
         candidate.goal = Some(next);
-        candidate.messages.push(tools::block(
-            "status",
-            "目标状态已更新",
-            json!({"goal":candidate.goal,"goalReset":redefine}),
-        ));
         turn.ports.repository.save_session(&candidate)?;
         *turn.session = candidate;
         turn.goal_runtime = runtime;
@@ -257,7 +296,12 @@ fn wait_user<'a, 'b>(
         if turn.authority == Authority::Child {
             return Err(CommandError::validation("子 Agent 请向父级报告问题"));
         }
-        let question = args["question"].as_str().unwrap_or("").trim();
+        use crate::agent_public_history::visible;
+        let public = visible::clean(
+            args["question"].as_str().unwrap_or(""),
+            visible::requested(&turn.input.content),
+        );
+        let question = public.trim();
         if question.is_empty() || question.chars().count() > 4000 {
             return Err(CommandError::validation("请提供明确的用户问题"));
         }

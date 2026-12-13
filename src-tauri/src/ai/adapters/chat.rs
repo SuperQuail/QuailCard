@@ -198,15 +198,7 @@ fn blocks_text(blocks: &[ContentBlock]) -> String {
 
 /// 单个工具定义的 Chat 线格式；strict 约束由 schema 决定。
 fn openai_tool_json(tool: &ToolSchema) -> Value {
-    json!({
-        "type": "function",
-        "function": {
-            "name": tool.name,
-            "description": tool.description,
-            "strict": true,
-            "parameters": tool.parameters
-        }
-    })
+    json!({"type": "function", "function": super::openai_tools::definition(tool)})
 }
 
 /// SSE 事件到 chunk；一个事件最多产生用量、思考、文本、工具与终止。

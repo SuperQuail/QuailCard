@@ -184,6 +184,7 @@ async fn complete_rejects_later_business_tools() {
                 name: "update_goal".into(),
                 arguments: json!({
                     "goalId":state["goal"]["id"],"revision":state["goal"]["revision"],"action":"complete",
+                    "summary":"两点解释均已整理。\n收据：tool:call_private", "artifacts":["task:private"],
                     "evidence":[{"criterionIndex":0,"goalRevision":state["goal"]["revision"],
                     "sourceVersion":state["sourceVersion"],"receiptRef":receipt["receiptRef"]}]
                 }),
@@ -215,6 +216,31 @@ async fn complete_rejects_later_business_tools() {
         .any(|r| r["error"]["code"] == "AGENT_WAITING"));
     assert!(!session.messages.iter().any(|m| m.kind == "memory"));
     assert!(!files.memory().unwrap().content.contains("禁止落地"));
+    let stored = files.session(&session.id).unwrap();
+    assert!(stored.goal.as_ref().unwrap().evidence[0]
+        .receipt_ref
+        .starts_with("message:"));
+    assert!(stored
+        .messages
+        .iter()
+        .any(|m| m.kind == "exchange" && m.data.to_string().contains("task:private")));
+    let public = crate::agent_public_history::project(stored);
+    assert_eq!(
+        public.messages.last().unwrap().content,
+        "两点解释均已整理。"
+    );
+    assert_eq!(
+        public
+            .messages
+            .iter()
+            .filter(|m| m.content == "两点解释均已整理。")
+            .count(),
+        1
+    );
+    assert!(public
+        .messages
+        .iter()
+        .all(|m| !m.content.contains("private")));
 }
 
 /// 需要用户回答会马上挂起，不能在后台继续消耗 Goal 轮次。

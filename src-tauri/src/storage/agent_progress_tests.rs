@@ -101,10 +101,12 @@ fn learning_observations_are_scoped_and_replay_safe() {
         .generated_note
         .is_none());
     assert!(files.record_progress(&session.id, "req", &args).is_err());
+    std::fs::write(root.path().join("英语.md"), "时态练习").unwrap();
     assert!(files
-        .learning_note_context(&session.id, &session.selected_paths)
+        .study_observations(&session.id, &session.selected_paths)
         .unwrap()
-        .contains("已纠正"));
+        .iter()
+        .any(|(_, text, _)| text.contains("已纠正")));
     files.delete_learning_record(&row.id).unwrap();
     files.save_session(&session).unwrap();
     assert!(files.learning_state(&[]).unwrap().records.is_empty());

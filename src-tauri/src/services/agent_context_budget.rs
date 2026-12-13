@@ -3,7 +3,7 @@ use super::*;
 use crate::ai::llm::vocabulary::TokenUsage;
 
 /// ASCII 按每四字符一个 Token，其余按码点估算，避免把 UTF-8 字节数当字数。
-pub(super) fn text(value: &str) -> u64 {
+pub(crate) fn text(value: &str) -> u64 {
     if value.is_ascii() {
         return (value.len() as u64).div_ceil(4);
     }

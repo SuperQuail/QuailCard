@@ -35,6 +35,29 @@ test("成功展示字幕段数，支持实时结果更新", async () => {
   expect(wrapper.get("details").attributes("open")).toBeUndefined();
 });
 
+test("同批次只合并连续成功行，运行、取消、失败及工具或会话变化均断开分组", async () => {
+  const call = { name: "list_cards", state: "ok", summary: "工具执行完成" };
+  const input = message([
+    { ...call, id: "a" }, { ...call, id: "b" },
+    { ...call, id: "c", state: "running", summary: "工具尚未完成" },
+    { ...call, id: "d", state: "error", errorCode: "AGENT_CANCELLED", summary: "工具执行已停止" },
+    { ...call, id: "e", state: "error", errorCode: "VALIDATION_ERROR", summary: "请检查参数" },
+    { ...call, id: "f", name: "get_cards" }, { ...call, id: "g" }, { ...call, id: "h", traceSessionId: "另一个会话" },
+  ]);
+  const wrapper = mount(AgentSafeToolCalls, { props: { message: input } });
+  expect(wrapper.findAll("details").map(node => node.attributes("data-state")))
+    .toEqual(["ok", "running", "cancelled", "error", "ok", "ok", "ok"]);
+  expect(wrapper.findAll("details[open]")).toHaveLength(1);
+  expect(wrapper.get("details[open] summary").text()).toContain("请检查参数");
+  expect(wrapper.findAll("summary")[0].text()).toContain("2 次调用");
+  const error = wrapper.get("details[open]");
+  (error.element as HTMLDetailsElement).open = false;
+  await error.trigger("toggle");
+  await wrapper.setProps({ message: { ...input } });
+  expect(wrapper.find("details[open]").exists()).toBe(false);
+  wrapper.unmount();
+});
+
 test("旧记录明确缺少详情，畸形或额外协议字段不渲染", () => {
   const wrapper = mount(AgentSafeToolCalls, { props: { message: message([{
     id: "a", name: "read_note", state: "ok", summary: "读取成功",

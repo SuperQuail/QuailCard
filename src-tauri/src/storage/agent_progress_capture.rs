@@ -13,38 +13,26 @@ pub(super) fn paths(scope: &[String]) -> Result<Vec<String>, CommandError> {
     Ok(result)
 }
 
-/// 不取用户自由文本做自动摘要，仅识别明确教学请求的公开回答。
-fn lesson(text: &str) -> bool {
-    [
-        "学习",
-        "讲解",
-        "解释",
-        "练习",
-        "复习",
-        "怎么解",
-        "教我",
-        "知识点",
-        "推导",
-        "举例",
-        "是什么",
-        "语法",
-        "例题",
-        "解题",
-        "背诵",
-        "explain ",
-        "teach me",
-    ]
-    .iter()
-    .any(|s| text.contains(s))
-}
+#[path = "agent_progress_activity.rs"]
+mod activity;
+use crate::services::agent::learning_observation as learning;
 
-/// 合并同一来源的补充观察，纠正历史保留原有顺序。
-fn append(target: &mut Vec<String>, extra: Vec<String>) {
+/// 同主题追加保留顺序。超过上限时整批回滚，避免只写一半却提示成功。
+fn append(target: &mut Vec<String>, extra: Vec<String>, field: &str) -> Result<(), CommandError> {
     for value in extra {
-        if !target.contains(&value) && target.len() < 16 {
-            target.push(value);
+        let value = value.trim().to_owned();
+        if target.contains(&value) {
+            continue;
         }
+        if target.len() >= 16 {
+            return Err(CommandError::new(
+                "LEARNING_INVALID_FIELD",
+                format!("{field} 合并去重后超过 16 项，请精简后重试"),
+            ));
+        }
+        target.push(value);
     }
+    Ok(())
 }
 
 impl Ledger {
@@ -68,13 +56,9 @@ impl Ledger {
     }
 }
 
-/// 只引用当前用户轮次和公开讲解；后台工具的自由输入不是来源。
-fn turn(session: &AgentSession) -> Option<(&AgentMessage, &[AgentMessage])> {
-    let index = session
-        .messages
-        .iter()
-        .rposition(|m| m.kind == "text" && m.role == "user")?;
-    Some((&session.messages[index], &session.messages[index + 1..]))
+/// 一轮只保留一个自动生成的讲解停点，显式观察则按学科和知识点独立去重。
+fn turn_key(session: &str, user: &str) -> String {
+    hash(&format!("session:{session}:{user}"))
 }
 
 /// 取本轮实际读取的文档，未显式打开时回退本轮选择范围。
@@ -102,56 +86,52 @@ impl AgentFiles {
         request: &str,
         args: &Value,
     ) -> Result<(), CommandError> {
-        let session = self.session(id)?;
-        let invalid = || CommandError::validation("缺少可核实的学习来源或学习内容");
-        let (user, tail) = turn(&session).ok_or_else(invalid)?;
-        if session.parent_session_id.is_some()
-            || request.is_empty()
-            || user.data["requestId"] != request
-            || user.content.trim().is_empty()
-        {
-            return Err(invalid());
-        }
-        let input: LearningRecord = serde_json::from_value(args.clone()).map_err(|_| invalid())?;
-        input.validate()?;
-        if [
-            &input.covered,
-            &input.difficulties,
-            &input.corrections,
-            &input.evidence,
-            &input.next_steps,
-        ]
-        .iter()
-        .all(|v| v.is_empty())
-        {
-            return Err(invalid());
-        }
-        let notes = materials(&session, tail)?;
-        let mut sources = vec![user.id.clone()];
-        let visible = tail
-            .iter()
-            .filter(|m| m.kind == "text" && m.role == "assistant")
-            .collect::<Vec<_>>();
-        if !lesson(&user.content)
-            && !user.content.contains(&input.topic)
-            && !visible.iter().any(|m| m.content.contains(&input.topic))
-            && notes.is_empty()
-        {
-            return Err(invalid());
-        }
-        sources.extend(visible.iter().map(|m| m.id.clone()));
-        let key = hash(&format!(
-            "observation:{id}:{}:{}:{}",
-            user.id,
-            input.subject.trim(),
-            input.topic.trim()
-        ));
+        let _session_guard = super::super::session_write_lock()?;
+        let session = self.session(id).map_err(|_| activity::mismatch())?;
+        learning::validate(args, false)?;
+        let mut input: LearningRecord = serde_json::from_value(args.clone()).map_err(|_| {
+            CommandError::new(
+                "LEARNING_INVALID_FIELD",
+                "请按工具定义填写学科、主题和观察数组",
+            )
+        })?;
+        input.subject = input.subject.trim().into();
+        input.topic = input.topic.trim().into();
         self.modify(|data| {
             if !data.enabled {
-                return Err(CommandError::validation("自动学习记忆已关闭"));
+                return Err(learning::disabled());
             }
-            if data.deleted.contains(&key) || data.edited.contains(&key) {
-                return Err(CommandError::validation("该来源已由用户修改或删除"));
+            let lesson = activity::derive(&session, request, data.scope_boundaries.get(id))?;
+            let user = lesson.user;
+            let fallback = turn_key(id, &user.id);
+            // 沿用旧记录的身份，新增记录使用结构化指纹，避免学科或主题里的冒号造成碰撞。
+            let legacy = hash(&format!(
+                "observation:{id}:{}:{}:{}",
+                user.id, input.subject, input.topic
+            ));
+            let key = if data
+                .records
+                .get(&legacy)
+                .is_some_and(|r| r.subject == input.subject && r.topic == input.topic)
+            {
+                legacy.clone()
+            } else {
+                hash(&json!(["observation", id, user.id, input.subject, input.topic]).to_string())
+            };
+            let protected = [&fallback, &legacy, &key]
+                .into_iter()
+                .chain(
+                    data.observations_by_turn
+                        .get(&fallback)
+                        .into_iter()
+                        .flatten(),
+                )
+                .any(|k| data.deleted.contains(k) || data.edited.contains(k));
+            if protected {
+                return Err(CommandError::new(
+                    "LEARNING_RECORD_PROTECTED",
+                    "该轮记录已由用户修订或删除，请跳过，勿改写主题重试",
+                ));
             }
             let mut row = data
                 .records
@@ -162,22 +142,24 @@ impl AgentFiles {
                     kind: "observation".into(),
                     subject: input.subject,
                     topic: input.topic,
-                    related_notes: notes,
                     session_id: id.into(),
                     ..Default::default()
                 });
-            row.source_message_ids = sources;
-            append(&mut row.covered, input.covered);
-            append(&mut row.difficulties, input.difficulties);
-            append(&mut row.corrections, input.corrections);
-            append(&mut row.evidence, input.evidence);
-            append(&mut row.next_steps, input.next_steps);
+            row.source_message_ids = lesson.sources;
+            row.related_notes = lesson.notes;
+            append(&mut row.covered, input.covered, "covered")?;
+            append(&mut row.difficulties, input.difficulties, "difficulties")?;
+            append(&mut row.corrections, input.corrections, "corrections")?;
+            append(&mut row.evidence, input.evidence, "evidence")?;
+            append(&mut row.next_steps, input.next_steps, "nextSteps")?;
             row.status = row.observed_status();
-            let fallback = hash(&format!("session:{id}:{}", user.id));
-            if !data.edited.contains(&fallback) {
-                data.records.remove(&fallback);
-            }
-            Ok(data.put(row))
+            let removed = data.records.remove(&fallback).is_some();
+            let indexed = data
+                .observations_by_turn
+                .entry(fallback)
+                .or_default()
+                .insert(row.id.clone());
+            Ok(data.put(row) || removed || indexed)
         })
     }
 
@@ -204,16 +186,37 @@ impl AgentFiles {
                     && old.get(&m.id).copied() != Some(&m.data)
             })
             .collect::<Vec<_>>();
-        let current = turn(session).filter(|(user, tail)| {
-            lesson(&user.content)
-                && tail.iter().any(|m| {
-                    m.kind == "text"
-                        && m.role == "assistant"
-                        && !m.content.trim().is_empty()
-                        && !previous.messages.iter().any(|p| p.id == m.id)
-                })
-        });
-        if current.is_none() && changed.is_empty() {
+        // 授权扩大和取消选择不会移动历史游标，另存最后一个旧用户轮次的指纹。
+        let boundary = (previous.selected_paths.iter().collect::<BTreeSet<_>>()
+            != session.selected_paths.iter().collect::<BTreeSet<_>>())
+        .then(|| {
+            previous
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.kind == "text" && m.role == "user")
+        })
+        .flatten()
+        .map(|m| hash(&m.id));
+        let current = session
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "user" && m.kind == "text")
+            .and_then(|m| m.data["requestId"].as_str())
+            .filter(|_| {
+                session
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|m| m.role != "user")
+                    .any(|m| {
+                        m.kind == "text"
+                            && m.role == "assistant"
+                            && !previous.messages.iter().any(|p| p.id == m.id)
+                    })
+            });
+        if current.is_none() && changed.is_empty() && boundary.is_none() {
             return Ok(());
         }
         self.modify(|data| {
@@ -221,6 +224,13 @@ impl AgentFiles {
                 return Ok(false);
             }
             let mut dirty = false;
+            if let Some(marker) = boundary {
+                data.scope_boundaries.insert(session.id.clone(), marker);
+                dirty = true;
+            }
+            let current = current.and_then(|request| {
+                activity::derive(session, request, data.scope_boundaries.get(&session.id)).ok()
+            });
             for message in changed {
                 let d = &message.data;
                 if message.kind == "review" {
@@ -250,17 +260,27 @@ impl AgentFiles {
                     });
                 }
             }
-            if let Some((user, tail)) = current {
-                let key = hash(&format!("session:{}:{}", session.id, user.id));
-                if !data.records.values().any(|r| {
-                    r.kind == "observation"
-                        && r.session_id == session.id
-                        && r.source_message_ids.contains(&user.id)
-                }) {
-                    let notes = materials(session, tail)?;
-                    if let Some(answer) = tail.iter().rev().find(|m| {
-                        m.kind == "text" && m.role == "assistant" && !m.content.trim().is_empty()
-                    }) {
+            if let Some(lesson) = current {
+                let user = lesson.user;
+                let key = turn_key(&session.id, &user.id);
+                if let Some(ids) = data.observations_by_turn.get(&key).cloned() {
+                    // 工具可先于公开回复。逐个补充这一轮的真实消息引用，不会重新创建已删除的记录。
+                    for id in ids {
+                        if let Some(mut row) = data.records.get(&id).cloned() {
+                            row.source_message_ids.clone_from(&lesson.sources);
+                            row.related_notes.clone_from(&lesson.notes);
+                            dirty |= data.put(row);
+                        }
+                    }
+                } else if lesson.opening
+                    && !data.records.values().any(|r| {
+                        r.kind == "observation"
+                            && r.session_id == session.id
+                            && r.source_message_ids.first() == Some(&user.id)
+                    })
+                {
+                    let notes = lesson.notes;
+                    if let Some(answer) = lesson.answer {
                         let text = answer.content.trim();
                         let topic = text
                             .lines()
@@ -282,7 +302,7 @@ impl AgentFiles {
                             dirty |= data.put(LearningRecord {
                                 id: key,
                                 session_id: session.id.clone(),
-                                source_message_ids: vec![user.id.clone(), answer.id.clone()],
+                                source_message_ids: lesson.sources,
                                 kind: "session".into(),
                                 topic,
                                 subject: "课堂讲解".into(),
