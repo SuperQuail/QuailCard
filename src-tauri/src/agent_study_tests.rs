@@ -51,7 +51,6 @@ fn update(session: &str, base: Base, body: &str) -> Update {
         session: session.into(),
         scope: vec![],
         base,
-        review_keys: vec![],
         added: vec![body.into()],
         body: body.into(),
     }
@@ -71,7 +70,16 @@ fn cancellation_is_isolated_and_never_writes() {
             root: dir.path().into(),
             created: Instant::now(),
             cancel: tx,
-            update: ready.then(|| update("session", Base::default(), "test")),
+            session: "session".into(),
+            provider: "local".into(),
+            stage: if ready {
+                Stage::Ready(Box::new(Draft {
+                    update: update("session", Base::default(), "test"),
+                    check: Check::default(),
+                }))
+            } else {
+                Stage::Running
+            },
         });
         cancel("b", &id).unwrap();
         assert!(take("b", &id).is_err());
@@ -106,8 +114,8 @@ fn scoped_notes_include_compressed_turns_but_never_revoked_history() {
     session.summary_through = Some("summary".into());
     let extract = |s: &AgentSession| {
         service::Material::collect(s, &Default::default(), &s.selected_paths)
-            .prompt("")
-            .unwrap()
+            .records
+            .join("\n")
     };
     let text = extract(&session);
     assert!(text.contains("应保留的术语"));
@@ -143,7 +151,7 @@ fn restricted_note_skips_legacy_and_whole_vault_answers() {
     }
     let material =
         service::Material::collect(&session, &Default::default(), &session.selected_paths);
-    let prompt = material.prompt("").unwrap();
+    let prompt = material.records.join("\n");
     assert!(prompt.contains("本章回答"));
     assert!(!prompt.contains("旧回答"));
     assert!(!prompt.contains("全库回答"));
@@ -181,7 +189,7 @@ fn dialogue_scope_dedup_and_markdown() {
     ];
     let mut m = service::Material::collect(&session, &Default::default(), &[]);
     assert_eq!(m.added.len(), 1);
-    assert!(!m.prompt("").unwrap().contains("secret"));
+    assert!(!m.records.join("\n").contains("secret"));
     assert!(
         service::Material::collect(&session, &m.added.iter().cloned().collect(), &[])
             .added

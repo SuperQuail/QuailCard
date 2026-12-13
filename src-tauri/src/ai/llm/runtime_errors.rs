@@ -21,7 +21,7 @@ pub(super) fn command_error(failure: LlmFailure) -> CommandError {
         FailureCode::RateLimit => "PROVIDER_RATE_LIMITED",
         FailureCode::Quota => "PROVIDER_QUOTA_EXCEEDED",
         FailureCode::Overloaded => "PROVIDER_OVERLOADED",
-        FailureCode::ContextWindowExceeded => "PROVIDER_BAD_REQUEST",
+        FailureCode::ContextWindowExceeded => "CONTEXT_WINDOW_EXCEEDED",
         FailureCode::Server => "PROVIDER_SERVER_ERROR",
         FailureCode::Transport | FailureCode::Aborted | FailureCode::Unknown => {
             "PROVIDER_REQUEST_FAILED"
@@ -291,8 +291,58 @@ fn provider_error_summary(body: &[u8]) -> String {
     )
 }
 
-/// 只识别固定的过载标识，其余错误由 HTTP 状态映射为安全消息。
+/// 仅把明确的长度拒绝交给分批器。其他参数错误、认证和限流都不能触发反复拆分。
+fn exceeds_context(status: u16, body: &[u8]) -> bool {
+    if status == 413 {
+        return true;
+    }
+    if !matches!(status, 400 | 422) {
+        return false;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    if ["code", "type"].iter().any(|key| {
+        matches!(
+            error[*key].as_str(),
+            Some(
+                "context_length_exceeded"
+                    | "context_window_exceeded"
+                    | "input_too_long"
+                    | "prompt_too_long"
+            )
+        )
+    }) {
+        return true;
+    }
+    // 有些兼容端点只给 invalid_request_error，正文只用于分类，永不回传。
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    [
+        "maximum context length",
+        "prompt is too long",
+        "exceeds the context window",
+        "input exceeds the maximum",
+        "too many input tokens",
+        "input token count exceeds",
+        "上下文长度超出",
+        "超过最大上下文长度",
+    ]
+    .iter()
+    .any(|phrase| message.contains(phrase))
+}
+
+/// 只识别明确的长度和过载标识，其余错误由 HTTP 状态映射为安全消息。
 fn map_provider_body_error(status: u16, body: &[u8]) -> CommandError {
+    if exceeds_context(status, body) {
+        return command_error(LlmFailure::provider(
+            FailureCode::ContextWindowExceeded,
+            "本次请求超出模型可接受的输入长度",
+        ));
+    }
     // 鉴权和请求拒绝必须以 HTTP 状态为准，不能被正文伪装为可重试过载。
     if (400..500).contains(&status) && status != 429 {
         return map_status_error(status);

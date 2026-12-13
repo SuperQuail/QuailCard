@@ -4,7 +4,7 @@ use crate::{
     agent_study::{self, StudyDraft},
     error::CommandError,
 };
-use tauri::{AppHandle, Window};
+use tauri::{AppHandle, Manager, Window};
 
 /// 只向当前模型提交选区。
 #[tauri::command]
@@ -19,22 +19,25 @@ pub async fn agent_translate_selection(
 /// 可选请求身份允许在模型返回前取消。
 #[tauri::command]
 pub async fn agent_prepare_study_note(
-    app: AppHandle,
     window: Window,
     session_id: String,
     provider_id: String,
     selected_paths: Vec<String>,
     request_id: Option<String>,
     tz_offset_minutes: Option<i32>,
+    recreate: Option<bool>,
 ) -> Result<StudyDraft, CommandError> {
     agent_study::prepare(
-        &app,
-        window.label(),
-        &session_id,
-        &provider_id,
-        selected_paths,
-        request_id,
-        tz_offset_minutes.unwrap_or_default(),
+        window.app_handle(),
+        agent_study::Start {
+            owner: window.label(),
+            session: &session_id,
+            provider: &provider_id,
+            paths: selected_paths,
+            request_id,
+            tz_offset_minutes: tz_offset_minutes.unwrap_or_default(),
+            recreate: recreate.unwrap_or(false),
+        },
     )
     .await
 }

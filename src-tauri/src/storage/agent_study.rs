@@ -3,7 +3,6 @@ use super::{changes, envelope, AgentFiles, CORRUPT};
 use crate::{
     agent_models::{AgentChange, AgentSession},
     error::CommandError,
-    services::agent_ports::AgentRepository,
     storage::Storage,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +11,10 @@ use std::{
     path::Path,
     sync::Mutex,
 };
+
+#[cfg(test)]
+#[path = "agent_study_tests.rs"]
+mod tests;
 
 static COMMIT: Mutex<()> = Mutex::new(());
 
@@ -27,22 +30,27 @@ struct Ledger {
 struct Revision {
     change_id: String,
     added: Vec<String>,
+    // 重建保留旧链供撤销回退，但不继承旧正文的去重集合。
+    recreated: bool,
+    edited: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Base {
     pub path: String,
     pub hash: Option<String>,
     pub seen: BTreeSet<String>,
     pub revision: String,
+    pub recreate: bool,
+    pub edited: bool,
 }
 
 /// 提交数据由后端生成，前端只知道一次性身份。
+#[derive(Clone)]
 pub(crate) struct Update {
     pub session: String,
     pub scope: Vec<String>,
     pub base: Base,
-    pub review_keys: Vec<String>,
     pub added: Vec<String>,
     pub body: String,
 }
@@ -65,6 +73,20 @@ pub(crate) struct Review {
     pub question: String,
     pub answer: String,
     pub rating: String,
+}
+
+/// 去重仍用历史键；提交复验另含完整题面和评分，避免新复习改变既有快照。
+pub(crate) fn review_fingerprint(review: &Review) -> String {
+    changes::hash(
+        &serde_json::json!([
+            review.key,
+            review.path,
+            review.question,
+            review.answer,
+            review.rating
+        ])
+        .to_string(),
+    )
 }
 
 impl Storage {
@@ -121,8 +143,8 @@ impl Storage {
                         Review {
                             key,
                             path: path.clone(),
-                            question: card.front.chars().take(1200).collect(),
-                            answer: card.back.chars().take(1200).collect(),
+                            question: card.front.clone(),
+                            answer: card.back.clone(),
                             rating: record.result.clone(),
                         },
                     );
@@ -185,6 +207,7 @@ impl AgentFiles {
                 continue;
             }
             if change.state != "applied"
+                || changes::hash(&change.after) != change.after_hash
                 || !change.path.starts_with("学习笔记/")
                 || !change.path.ends_with(".md")
             {
@@ -193,24 +216,90 @@ impl AgentFiles {
             base.path = change.path;
             base.revision = change.id;
             base.hash = Some(change.after_hash);
-            base.seen.extend(
-                ledger
-                    .revisions
-                    .iter()
-                    .flat_map(|v| v.added.iter().cloned()),
-            );
+            base.edited = last.edited;
+            for revision in ledger.revisions.iter().rev() {
+                base.seen.extend(revision.added.iter().cloned());
+                if revision.recreated {
+                    break;
+                }
+            }
             break;
         }
         Ok((ledger, base))
     }
 
+    /// 只接受后端生成的单层路径；权限错误、链接、同名目录和库根失效均不能授权重建。
+    fn study_exists(&self, path: &str) -> Result<bool, CommandError> {
+        let name = path.strip_prefix("学习笔记/").ok_or_else(conflict)?;
+        if name.contains(['/', '\\']) || !name.ends_with(".md") {
+            return Err(conflict());
+        }
+        let target = self
+            .vault
+            .agent_document_path(path)
+            .map_err(|_| conflict())?;
+        let parent = target.parent().ok_or_else(conflict)?;
+        let root = parent.parent().ok_or_else(conflict)?;
+        if !root.is_dir() || root.canonicalize().map_err(|_| conflict())? != root {
+            return Err(conflict());
+        }
+        match parent.canonicalize() {
+            Ok(dir) if dir == parent && parent.is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            _ => return Err(conflict()),
+        }
+        match target.symlink_metadata() {
+            Ok(meta) if meta.is_file() => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            _ => Err(conflict()),
+        }
+    }
+
     /// 预览只读取关联与文件存在性，不生成文件夹、占位文件或操作记录。
     pub(crate) fn study_base(&self, session: &str) -> Result<Base, CommandError> {
+        self.study_target(session, false)
+    }
+
+    /// 只从可验证的历史版本发出重建许可，保留原修订供提交复验。
+    fn study_target(&self, session: &str, recreate: bool) -> Result<Base, CommandError> {
         let (_, base) = self.study_history(session)?;
-        if base.hash.is_some() {
-            self.exists(&base.path).map_err(|_| conflict())?;
+        if base.hash.is_none() || self.study_exists(&base.path)? {
+            return Ok(base);
         }
-        Ok(base)
+        if !recreate {
+            return Err(CommandError::new(
+                "AGENT_STUDY_MISSING",
+                "原学习笔记已丢失，请确认是否重建",
+            ));
+        }
+        Ok(Base {
+            revision: base.revision,
+            recreate: true,
+            ..Default::default()
+        })
+    }
+
+    /// 快照记录本次读到的字节版本；手改保护随修订传递，只有确认缺失才开启新的去重区间。
+    pub(crate) fn study_snapshot(
+        &self,
+        session: &str,
+        recreate: bool,
+    ) -> Result<(Base, String, bool), CommandError> {
+        let mut base = if recreate {
+            self.study_target(session, true)?
+        } else {
+            self.study_base(session)?
+        };
+        if base.hash.is_none() {
+            return Ok((base, String::new(), false));
+        }
+        let note = self.read_large(&base.path).map_err(|_| conflict())?;
+        let body = note["content"].as_str().ok_or_else(conflict)?.to_owned();
+        let hash = changes::hash(&body);
+        base.edited |= base.hash.as_ref() != Some(&hash);
+        base.hash = Some(hash);
+        let edited = base.edited;
+        Ok((base, body, edited))
     }
 
     /// 日期与净化标题均来自后端；碰撞时只尝试新路径，真实写入继续要求目标不存在。
@@ -222,7 +311,7 @@ impl AgentFiles {
                 format!(" ({index})")
             };
             let path = format!("学习笔记/{name}{suffix}.md");
-            if !self.vault.agent_document_path(&path)?.try_exists()? {
+            if !self.study_exists(&path)? {
                 return Ok(path);
             }
         }
@@ -234,7 +323,7 @@ impl AgentFiles {
         let Some(hash) = &base.hash else {
             return Ok(String::new());
         };
-        let note = self.read(&base.path)?;
+        let note = self.read_large(&base.path)?;
         if note["hash"].as_str() != Some(hash.as_str()) {
             return Err(conflict());
         }
@@ -255,12 +344,45 @@ impl AgentFiles {
             return Err(conflict());
         }
         let record = self.record_path("study", &update.session)?;
-        let path = &update.base.path;
-        let change = self.change(id, path, &update.body, update.base.hash.as_deref())?;
+        let base = &update.base;
+        let path = &base.path;
+        // change 会幂等返回旧日志，不能让复用的身份再次推进去重边界。
+        if self.record_path("changes", id)?.try_exists()?
+            || self.study_exists(path)? != base.hash.is_some()
+        {
+            return Err(conflict());
+        }
+        let edited = if base.recreate {
+            if current.hash.is_none()
+                || base.hash.is_some()
+                || !base.seen.is_empty()
+                || self.study_exists(&current.path)?
+            {
+                return Err(conflict());
+            }
+            false
+        } else {
+            if current.hash.is_some() != base.hash.is_some()
+                || (current.hash.is_some() && current.path != *path)
+            {
+                return Err(conflict());
+            }
+            current.edited || current.hash != base.hash
+        };
+        if edited {
+            let original = self.study_original(base)?;
+            if !update.body.starts_with(&original) {
+                return Err(conflict());
+            }
+        }
+        let change =
+            self.apply_study_change(id, path, &update.body, update.base.hash.as_deref())?;
         ledger.format_version = envelope::CURRENT_FORMAT_VERSION;
         ledger.revisions.push(Revision {
             change_id: id.into(),
             added: update.added,
+            recreated: base.recreate,
+            edited,
         });
         if let Err(error) = envelope::save_json(&record, &ledger)
             .and_then(|_| self.link_learning_note(&update.session, path))

@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AgentChange } from "../domain/agent";
+import type { StudyDraft, StudyProgress } from "../domain/agentStudy";
+export type { StudyDraft, StudyProgress, StudyCall } from "../domain/agentStudy";
 
-export interface StudyDraft {
-  id: string;
-  path: string;
-  unchanged: boolean;
+/** 仅订阅当前窗口，等待注册成功后调用方才能启动准备命令。 */
+export function listenStudyProgress(receive: (event: StudyProgress) => void): Promise<() => void> {
+  return getCurrentWindow().listen<StudyProgress>("agent-study-progress", event => receive(event.payload));
 }
 
 /** 仅发送选区，不追加聊天历史。 */
@@ -12,10 +14,10 @@ export async function translateSelection(providerId: string, text: string): Prom
   return invoke("agent_translate_selection", { providerId, text });
 }
 
-/** 可传 crypto.randomUUID() 以便生成期间取消。unchanged 时直接打开 path，无需提交。 */
-export async function prepareStudyNote(sessionId: string, providerId: string, selectedPaths: string[], requestId?: string): Promise<StudyDraft> {
+/** 同一快照重试复用请求身份，只有明确重新创建时才附加授权。 */
+export async function prepareStudyNote(sessionId: string, providerId: string, selectedPaths: string[], requestId?: string, recreate?: boolean): Promise<StudyDraft> {
   const tzOffsetMinutes = -new Date().getTimezoneOffset();
-  return invoke("agent_prepare_study_note", { sessionId, providerId, selectedPaths, tzOffsetMinutes, requestId: requestId ?? null });
+  return invoke("agent_prepare_study_note", { sessionId, providerId, selectedPaths, tzOffsetMinutes, requestId: requestId ?? null, ...(recreate ? { recreate: true } : {}) });
 }
 
 /** 在 coordinateAgentWrite 内提交一次性草稿。 */

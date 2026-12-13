@@ -165,6 +165,36 @@ fn preserves_authentication_and_client_error_statuses() {
 }
 
 #[test]
+/// 允许学习笔记识别确切的输入超长，其他 4xx 不得误拆或泄露供应商原文。
+fn distinguishes_context_length_from_other_client_errors() {
+    for (status, body) in [
+        (
+            400,
+            r#"{"error":{"code":"context_length_exceeded","message":"private body"}}"#,
+        ),
+        (
+            422,
+            r#"{"error":{"type":"invalid_request_error","message":"prompt is too long: private body"}}"#,
+        ),
+        (413, ""),
+    ] {
+        let error = map_provider_body_error(status, body.as_bytes());
+        assert_eq!(error.code, "CONTEXT_WINDOW_EXCEEDED");
+        assert!(!error.message.contains("private body"));
+        assert_ne!(
+            map_provider_body_error(401, body.as_bytes()).code,
+            error.code
+        );
+    }
+    let unrelated =
+        br#"{"error":{"type":"invalid_request_error","message":"unrecognized parameter"}}"#;
+    assert_eq!(
+        map_provider_body_error(400, unrelated).code,
+        "PROVIDER_TOOL_UNSUPPORTED"
+    );
+}
+
+#[test]
 /// 普通限流及服务错误保留既有错误码，敏感正文不进入固定消息或日志摘要。
 fn maps_status_without_echoing_provider_content() {
     let body = br#"{"error":{"message":"secret-api-key","code":"secret-api-key"}}"#;
