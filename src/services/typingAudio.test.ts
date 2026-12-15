@@ -63,7 +63,7 @@ describe("打字背诵发音缓存", () => {
 
   test("后端合成失败时改用系统语音兜底，不打断其他词", async () => {
     vi.mocked(backend.synthesizeSpeech)
-      .mockRejectedValueOnce(new Error("TTS_CONNECT_FAILED"))
+      .mockRejectedValueOnce(new Error("TTS_SOURCE_UNAVAILABLE"))
       .mockResolvedValueOnce("data:ok");
     await preloadAudio(["bad", "good"]);
     expect(hasCachedAudio("bad")).toBe(true);
