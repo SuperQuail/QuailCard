@@ -21,6 +21,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod audio_summary;
+mod diagnostics;
+
+use self::audio_summary::audio_summary;
 use super::AppServices;
 use crate::{
     error::CommandError,
@@ -124,8 +128,10 @@ impl AsrProvider for DeepSeekAsrProvider {
                 .await
                 .map_err(|error| {
                     eprintln!(
-                        "ASR_NETWORK_ERROR: status=network_failed timeout={}",
-                        error.is_timeout()
+                        "ASR_NETWORK_ERROR: status=network_failed timeout={} connect={} {}",
+                        error.is_timeout(),
+                        error.is_connect(),
+                        audio_summary(audio)
                     );
                     if error.is_timeout() {
                         CommandError::provider("ASR_TIMEOUT", "语音识别超时，请缩短录音或检查网络")
@@ -139,10 +145,22 @@ impl AsrProvider for DeepSeekAsrProvider {
 
             let status = response.status();
             if !status.is_success() {
-                eprintln!("ASR_HTTP_ERROR: status={}", status.as_u16());
+                let detail = diagnostics::http_error(response, &self.api_key).await;
+                eprintln!(
+                    "ASR_HTTP_ERROR: status={} {detail} {}",
+                    status.as_u16(),
+                    audio_summary(audio)
+                );
                 return Err(map_asr_http_error(status.as_u16()));
             }
-            let parsed: DeepSeekAsrResponse = response.json().await.map_err(|_| {
+            let parsed: DeepSeekAsrResponse = response.json().await.map_err(|error| {
+                eprintln!(
+                    "ASR_RESPONSE_INVALID: status={} timeout={} decode={} {}",
+                    status.as_u16(),
+                    error.is_timeout(),
+                    error.is_decode(),
+                    audio_summary(audio)
+                );
                 CommandError::provider("ASR_RESPONSE_INVALID", "语音识别接口返回格式无效")
             })?;
             Ok(TranscribeVoiceResult {
