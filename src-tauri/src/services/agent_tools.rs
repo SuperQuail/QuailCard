@@ -240,7 +240,7 @@ fn base_registry() -> Vec<RegisteredTool> {
         .with_async(handlers::lookup_dictionary),
         tool(
             "video_transcript",
-            "把 B 站视频链接转成带时间轴的转录（字幕模式）：优先读平台字幕，无字幕时本地转写；返回摘要供你自行整理",
+            "把 B 站视频链接转成带时间轴的转录（字幕模式）：优先读平台字幕，无字幕时按视频设置转写（本地 Whisper 或 DeepSeek 在线识别）；返回摘要供你自行整理",
             video_schema(),
             &["url"],
             false,

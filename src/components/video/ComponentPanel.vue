@@ -85,7 +85,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
           @change="saveText('ffmpegPath', $event)"
         />
       </label>
-      <label class="space-y-1 text-[12px] text-ink-2">
+      <label v-if="settings.asrEngine !== 'deepseek'" class="space-y-1 text-[12px] text-ink-2">
         whisper-cli 路径（留空自动查找）
         <input
           class="field-input"
@@ -127,7 +127,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
       </label>
     </div>
 
-    <div class="space-y-1">
+    <div class="space-y-2">
       <div class="flex flex-wrap items-center gap-2 text-[12px]">
         <input
           id="video-asr-enabled"
@@ -135,7 +135,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
           :checked="settings.asrEnabled"
           @change="emit('save', { asrEnabled: ($event.target as HTMLInputElement).checked })"
         />
-        <label for="video-asr-enabled">无字幕时使用本地转写</label>
+        <label for="video-asr-enabled">无字幕时自动转写</label>
         <input
           id="video-screenshots-enabled"
           type="checkbox"
@@ -144,9 +144,24 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
         />
         <label for="video-screenshots-enabled">默认生成关键画面截图</label>
       </div>
+      <label v-if="settings.asrEnabled" class="block max-w-xs space-y-1 text-[12px] text-ink-2">
+        无字幕时的转写引擎
+        <select
+          class="field-input"
+          :value="settings.asrEngine"
+          aria-label="视频转写引擎"
+          @change="emit('save', { asrEngine: ($event.target as HTMLSelectElement).value })"
+        >
+          <option value="local_whisper">本地 Whisper（离线）</option>
+          <option value="deepseek">DeepSeek 在线识别</option>
+        </select>
+        <span v-if="settings.asrEngine === 'deepseek'" class="block text-[12px] text-ink-3">
+          使用「设置 → 通用」绑定的语音识别供应商，未绑定时自动匹配 DeepSeek 供应商。
+        </span>
+      </label>
     </div>
 
-    <div class="space-y-2 border-t border-hairline pt-3">
+    <div v-if="settings.asrEngine !== 'deepseek' || downloading" class="space-y-2 border-t border-hairline pt-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-[12px] text-ink-2">语音模型（首次使用需下载，存放在应用数据目录）</p>
         <button v-if="downloading" class="ghost-btn border border-hairline" @click="emit('cancel-download')">取消下载</button>

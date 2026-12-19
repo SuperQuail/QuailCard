@@ -1,6 +1,14 @@
 //! 视频转笔记的端口定义。
 
-use crate::{error::CommandError, video::media::AsrEngine};
+use std::path::Path;
+
+use crate::{
+    error::CommandError,
+    video::{
+        media::{AsrEngine, CancelHandle, ProgressHandle, VideoFuture},
+        transcript::Transcript,
+    },
+};
 
 /// 笔记写入端口：只暴露落盘能力，不泄露文件系统细节。
 pub(crate) trait VideoNotes: Send + Sync {
@@ -15,9 +23,22 @@ pub(crate) trait VideoNotes: Send + Sync {
     ) -> Result<String, CommandError>;
 }
 
+/// 在线语音识别端口（DeepSeek）；凭据解析失败延迟到真正需要转写时才报出。
+pub(crate) trait CloudAsr: Send + Sync {
+    /// 转写导出的 WAV；进度回调为 0-100。
+    fn transcribe<'a>(
+        &'a self,
+        wav: &'a Path,
+        cancel: CancelHandle,
+        progress: ProgressHandle,
+    ) -> VideoFuture<'a, Transcript>;
+}
+
 /// 媒体与语音能力集合，由组合根注入具体实现。
 pub(crate) struct VideoTools<'a> {
     pub audio: &'a dyn crate::video::media::AudioExtractor,
     pub frames: &'a dyn crate::video::media::FrameExtractor,
     pub asr: &'a dyn AsrEngine,
+    /// 仅当视频设置选择在线转写引擎时装配。
+    pub cloud_asr: Option<&'a dyn CloudAsr>,
 }

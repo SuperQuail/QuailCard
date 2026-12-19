@@ -15,7 +15,7 @@ pub(crate) struct Segment {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Transcript {
     pub language: String,
-    /// 来源标记：bilibili_cc / bilibili_ai / whisper。
+    /// 来源标记：bilibili_cc / bilibili_ai / whisper / deepseek。
     pub source: String,
     pub segments: Vec<Segment>,
 }

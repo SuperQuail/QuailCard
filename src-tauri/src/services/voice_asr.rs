@@ -380,7 +380,7 @@ impl AppServices {
 }
 
 /// 解析语音识别 / 语音读题使用的 DeepSeek 供应商配置：优先使用独立绑定 ID，否则自动匹配 DeepSeek 供应商。
-async fn resolve_deepseek_provider_config(
+pub(crate) async fn resolve_deepseek_provider_config(
     storage: &Storage,
     voice: &VoiceSettings,
 ) -> Result<ProviderConfig, CommandError> {
@@ -537,7 +537,7 @@ pub(crate) fn build_multipart_body(
 }
 
 /// 将在线 ASR HTTP 错误码映射为面向用户的安全提示。
-fn map_asr_http_error(status: u16) -> CommandError {
+pub(crate) fn map_asr_http_error(status: u16) -> CommandError {
     match status {
         401 | 403 => CommandError::provider(
             "ASR_AUTH_FAILED",

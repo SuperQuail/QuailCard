@@ -93,6 +93,8 @@ export interface VideoModelStatus {
 export interface VideoSettings {
   noteFolder: string;
   asrModel: string;
+  /** 无字幕时的转写引擎：local_whisper（本地离线）或 deepseek（在线识别）。 */
+  asrEngine: string;
   asrEnabled: boolean;
   screenshotsEnabled: boolean;
   maxShots: number;
@@ -126,6 +128,7 @@ export function transcriptLabel(source: string): string {
   if (source === "bilibili_ai") return "B 站 AI 字幕";
   if (source === "bilibili_cc") return "B 站字幕";
   if (source === "whisper") return "本地转写";
+  if (source === "deepseek") return "DeepSeek 在线转写";
   return source || "未知来源";
 }
 

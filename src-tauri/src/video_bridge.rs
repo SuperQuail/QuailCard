@@ -15,8 +15,9 @@ use crate::{
     agent_bridge,
     error::CommandError,
     services::{
+        deepseek_asr::DeepSeekCloudAsr,
         video_pipeline::{self, PipelineDeps, PipelineInput},
-        video_ports::{VideoNotes, VideoTools},
+        video_ports::{CloudAsr, VideoNotes, VideoTools},
         video_tasks::VideoControl,
         AppServices,
     },
@@ -171,6 +172,8 @@ pub(crate) struct Prepared {
     pub(crate) supports_vision: bool,
     pub(crate) ffmpeg_path: PathBuf,
     pub(crate) whisper_path: PathBuf,
+    /// 在线转写器；仅当视频设置选择 DeepSeek 引擎时装配，凭据错误延迟到转写时报出。
+    pub(crate) cloud_asr: Option<DeepSeekCloudAsr>,
     pub(crate) vault: VaultState,
     pub(crate) input: VideoStartInput,
     /// 是否生成笔记；false 时只取字，供 Agent 自行成文。
@@ -188,6 +191,7 @@ pub(crate) async fn prepare(
     origin: TaskOrigin,
 ) -> Result<Prepared, CommandError> {
     let storage = app.state::<Storage>();
+    let services = app.state::<AppServices>();
     let settings = storage.get_video_settings().await;
     let needs_model = note && input.mode != crate::video::models::VideoOutputMode::Transcript;
     let config = if needs_model {
@@ -226,6 +230,12 @@ pub(crate) async fn prepare(
     let manifest = manifest_dir();
     let ffmpeg_path = component_path(app, &settings, Component::Ffmpeg);
     let whisper_path = component_path(app, &settings, Component::Whisper);
+    // 仅在线引擎需要 DeepSeek 凭据；解析失败不阻止有字幕的视频，转写时才报出。
+    let cloud_asr = if settings.asr_enabled && settings.asr_engine == "deepseek" {
+        Some(DeepSeekCloudAsr::resolve(&storage, &services).await)
+    } else {
+        None
+    };
     // 所有可失败装配完成后才占用窗口任务槽；登记后持久化失败立即终结。
     let control =
         app.state::<AppServices>()
@@ -253,6 +263,7 @@ pub(crate) async fn prepare(
         budget: app.state::<AppServices>().video_budget.clone(),
         ffmpeg_path,
         whisper_path,
+        cloud_asr,
         vault,
         input,
         note,
@@ -277,6 +288,7 @@ pub(crate) async fn execute(prepared: Prepared) -> Result<VideoTaskStatus, Comma
         supports_vision,
         ffmpeg_path,
         whisper_path,
+        cloud_asr,
         vault,
         input,
         note,
@@ -288,6 +300,7 @@ pub(crate) async fn execute(prepared: Prepared) -> Result<VideoTaskStatus, Comma
         audio: &ffmpeg,
         frames: &ffmpeg,
         asr: &whisper,
+        cloud_asr: cloud_asr.as_ref().map(|engine| engine as &dyn CloudAsr),
     };
     let pipeline_input = PipelineInput {
         video,

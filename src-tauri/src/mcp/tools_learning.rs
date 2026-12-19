@@ -157,7 +157,7 @@ pub(super) fn registry() -> Vec<McpToolEntry> {
         ),
         entry(
             "video_transcript",
-            "把 B 站视频链接转成带时间轴的转录（优先读平台字幕，无字幕走本地 Whisper 转写，不依赖内置模型供应商）；返回 taskId 与首屏转录",
+            "把 B 站视频链接转成带时间轴的转录（优先读平台字幕，无字幕时按视频设置转写：本地 Whisper 或 DeepSeek 在线识别）；返回 taskId 与首屏转录",
             video_schema(),
             &["url"],
             ToolEffect::External,

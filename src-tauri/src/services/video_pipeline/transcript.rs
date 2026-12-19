@@ -2,10 +2,11 @@
 use super::*;
 #[path = "asr_progress.rs"]
 mod asr_progress;
+use crate::{services::video_ports::CloudAsr, video::media::ProgressHandle};
 
-/// 取字：模型身份分 P 缓存 → 平台字幕 → 本地转写；强制转写跳过前两步。
+/// 取字：模型身份分 P 缓存 → 平台字幕 → 本地或在线转写；强制转写跳过前两步。
 ///
-/// 分 P 缓存以 (视频号, 模型, cid) 为键，换模型不能复用旧的本地转写。
+/// 分 P 缓存以 (视频号, 引擎, 模型, cid) 为键，换引擎或模型不能复用旧的本地转写。
 pub(super) async fn collect_transcript(
     deps: &PipelineDeps<'_>,
     control: &VideoControl,
@@ -85,10 +86,26 @@ pub(super) async fn collect_transcript(
         if !deps.settings.asr_enabled {
             return Err(CommandError::new(
                 "VIDEO_NO_SUBTITLE",
-                "该视频没有可用字幕；可在设置中启用本地转写后重试",
+                "该视频没有可用字幕；可在设置中启用转写后重试",
             ));
         }
-        let (model, ffmpeg, whisper) = prepare_components(deps)?;
+        // 在线识别只依赖 ffmpeg 导出音频；本地 Whisper 还需要语音组件与已下载模型。
+        let _ffmpeg = resolve_component(
+            deps,
+            Component::Ffmpeg,
+            &deps.settings.ffmpeg_path,
+            "媒体组件（ffmpeg）",
+        )?;
+        let engine = if deps.settings.asr_engine == "deepseek" {
+            Engine::Cloud(deps.tools.cloud_asr.ok_or_else(|| {
+                CommandError::new(
+                    "VIDEO_ASR_UNAVAILABLE",
+                    "在线语音识别未就绪，请重新开始任务",
+                )
+            })?)
+        } else {
+            Engine::Local(prepare_whisper(deps)?)
+        };
         let keys = media::wbi_keys(&deps.client).await?;
         let referer = input.video.page_url();
         let count = missing.len();
@@ -122,53 +139,82 @@ pub(super) async fn collect_transcript(
                 .audio
                 .export_wav(&audio_path, &wav_path, cancel.clone())
                 .await?;
-            let options = AsrOptions {
-                model: model.clone(),
-                language: Some("zh".to_string()),
-                initial_prompt: Some(info.title.clone()),
-                disable_gpu: false,
-            };
-            let progress_handle =
-                asr_progress::observe(control, page.page, page.duration, 1, base, span);
-            let backend_control = control.clone();
-            let backend: crate::video::media::BackendHandle = std::sync::Arc::new(move |name| {
-                if ["cpu", "vulkan", "cuda", "metal"].contains(&name) {
-                    backend_control.update(|status| {
-                        status.backend = name.to_string();
-                        status.message = format!("实际转写后端：{name}");
+            let transcript = match &engine {
+                Engine::Cloud(cloud) => {
+                    control.update(|status| {
+                        status.step = format!("在线转写 P{}（{}/{}）", page.page, index + 1, count);
+                        status.message = "正在调用 DeepSeek 语音识别".to_string();
                     });
-                }
-            });
-            let transcript = match deps
-                .tools
-                .asr
-                .transcribe_observed(
-                    &wav_path,
-                    &options,
-                    cancel.clone(),
-                    progress_handle.clone(),
-                    backend.clone(),
-                )
-                .await
-            {
-                Ok(transcript) => transcript,
-                Err(error) if error.code == "VIDEO_ASR_GPU_FAILED" => {
-                    let fallback = AsrOptions {
-                        disable_gpu: true,
-                        ..options
+                    let cloud_progress: ProgressHandle = {
+                        let control = control.clone();
+                        std::sync::Arc::new(move |percent: u8| {
+                            control.update(|status| {
+                                status.progress = (base + span * f64::from(percent) / 100.0) as u8;
+                            });
+                        })
                     };
-                    deps.tools
+                    cloud
+                        .transcribe(&wav_path, cancel.clone(), cloud_progress)
+                        .await?
+                }
+                Engine::Local(model) => {
+                    let options = AsrOptions {
+                        model: model.clone(),
+                        language: Some("zh".to_string()),
+                        initial_prompt: Some(info.title.clone()),
+                        disable_gpu: false,
+                    };
+                    let progress_handle =
+                        asr_progress::observe(control, page.page, page.duration, 1, base, span);
+                    let backend_control = control.clone();
+                    let backend: crate::video::media::BackendHandle =
+                        std::sync::Arc::new(move |name| {
+                            if ["cpu", "vulkan", "cuda", "metal"].contains(&name) {
+                                backend_control.update(|status| {
+                                    status.backend = name.to_string();
+                                    status.message = format!("实际转写后端：{name}");
+                                });
+                            }
+                        });
+                    match deps
+                        .tools
                         .asr
                         .transcribe_observed(
                             &wav_path,
-                            &fallback,
+                            &options,
                             cancel.clone(),
-                            asr_progress::observe(control, page.page, page.duration, 2, base, span),
-                            backend,
+                            progress_handle.clone(),
+                            backend.clone(),
                         )
-                        .await?
+                        .await
+                    {
+                        Ok(transcript) => transcript,
+                        Err(error) if error.code == "VIDEO_ASR_GPU_FAILED" => {
+                            let fallback = AsrOptions {
+                                disable_gpu: true,
+                                ..options
+                            };
+                            deps.tools
+                                .asr
+                                .transcribe_observed(
+                                    &wav_path,
+                                    &fallback,
+                                    cancel.clone(),
+                                    asr_progress::observe(
+                                        control,
+                                        page.page,
+                                        page.duration,
+                                        2,
+                                        base,
+                                        span,
+                                    ),
+                                    backend,
+                                )
+                                .await?
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                Err(error) => return Err(error),
             };
             if cancel() {
                 return Err(cancelled());
@@ -179,11 +225,11 @@ pub(super) async fn collect_transcript(
                 page.cid,
                 &Transcript {
                     language: "zh".to_string(),
-                    source: "whisper".to_string(),
+                    source: transcript.source.clone(),
                     segments: transcript.segments.clone(),
                 },
             )?;
-            source = "whisper".to_string();
+            source = transcript.source.clone();
             pages.push((
                 page.page,
                 page.title.clone(),
@@ -194,7 +240,6 @@ pub(super) async fn collect_transcript(
             // 仅由存储层删除已验证的托管媒体，逐 P 回收 WAV 避免磁盘峰值累积。
             storage.cleanup_task_media(&task_id)?;
         }
-        let _ = (ffmpeg, whisper);
     }
     if pages.is_empty() {
         return Err(CommandError::new(
@@ -210,28 +255,35 @@ pub(super) async fn collect_transcript(
     })
 }
 
-/// 缓存版本与模型选择进入键；旧的无身份缓存只读保留但不再复用。
+/// 取字引擎：本地 Whisper 已校验模型路径；在线识别只持有端口。
+enum Engine<'a> {
+    Local(PathBuf),
+    Cloud(&'a dyn CloudAsr),
+}
+
+/// 缓存版本、引擎与本地模型选择进入键；旧缓存只读保留但不再复用。
 fn cache_key(video: &VideoRef, aid: u64, settings: &VideoSettings) -> String {
-    format!("{}-v2-model-{}", video_key(video, aid), settings.asr_model)
+    format!(
+        "{}-v3-{}-{}",
+        video_key(video, aid),
+        settings.asr_engine,
+        settings.asr_model
+    )
 }
 
-/// 仅接受已知来源，关闭 ASR 后不得悄悄复用本地转写。
+/// 仅接受已知来源；缓存须匹配当前引擎，关闭转写后不得复用本地或在线结果。
 fn cache_source_valid(source: &str, settings: &VideoSettings) -> bool {
-    ["bilibili_ai", "bilibili_cc"].contains(&source)
-        || (source == "whisper" && settings.asr_enabled)
+    match source {
+        "bilibili_ai" | "bilibili_cc" => true,
+        "whisper" => settings.asr_enabled && settings.asr_engine == "local_whisper",
+        "deepseek" => settings.asr_enabled && settings.asr_engine == "deepseek",
+        _ => false,
+    }
 }
 
-/// 解析并校验外部组件与模型，缺失时给出可操作的提示。
-fn prepare_components(
-    deps: &PipelineDeps<'_>,
-) -> Result<(PathBuf, PathBuf, PathBuf), CommandError> {
-    let ffmpeg = resolve_component(
-        deps,
-        Component::Ffmpeg,
-        &deps.settings.ffmpeg_path,
-        "媒体组件（ffmpeg）",
-    )?;
-    let whisper = resolve_component(
+/// 解析并校验本地语音组件与模型，缺失时给出可操作的提示。
+fn prepare_whisper(deps: &PipelineDeps<'_>) -> Result<PathBuf, CommandError> {
+    resolve_component(
         deps,
         Component::Whisper,
         &deps.settings.whisper_path,
@@ -244,7 +296,7 @@ fn prepare_components(
             "语音模型尚未下载，请先在设置中下载模型",
         ));
     }
-    Ok((asr::model_file(&deps.data_dir, option), ffmpeg, whisper))
+    Ok(asr::model_file(&deps.data_dir, option))
 }
 
 /// 组件解析；所有来源都找不到时返回带指引的错误。
@@ -273,7 +325,7 @@ pub(super) fn resolve_component(
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 模型切换必须改变缓存身份，关闭本地转写也不能复用 whisper 来源。
+    /// 模型与引擎切换必须改变缓存身份，关闭转写也不能复用本地或在线来源。
     #[test]
     fn cache_identity_tracks_model_and_source_policy() {
         let crate::video::url::VideoInput::Video(video) = crate::video::url::parse("av42").unwrap()
@@ -284,7 +336,16 @@ mod tests {
         let small = cache_key(&video, 42, &settings);
         settings.asr_model = "medium".into();
         assert_ne!(small, cache_key(&video, 42, &settings));
+        let whisper = cache_key(&video, 42, &settings);
+        settings.asr_engine = "deepseek".into();
+        assert_ne!(whisper, cache_key(&video, 42, &settings));
+        assert!(cache_source_valid("deepseek", &settings));
+        assert!(!cache_source_valid("whisper", &settings));
+        assert!(cache_source_valid("bilibili_cc", &settings));
+        assert!(!cache_source_valid("bilibili_unknown", &settings));
+        settings.asr_engine = "local_whisper".into();
         assert!(cache_source_valid("whisper", &settings));
+        assert!(!cache_source_valid("deepseek", &settings));
         settings.asr_enabled = false;
         assert!(!cache_source_valid("whisper", &settings));
         assert!(cache_source_valid("bilibili_cc", &settings));

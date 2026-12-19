@@ -116,7 +116,9 @@ pub struct VideoSettings {
     pub note_folder: String,
     /// 语音模型档位 id。
     pub asr_model: String,
-    /// 无字幕时是否允许本地转写。
+    /// 无字幕时的转写引擎：local_whisper（本地离线）或 deepseek（在线识别）。
+    pub asr_engine: String,
+    /// 无字幕时是否允许转写。
     pub asr_enabled: bool,
     /// 是否生成关键帧截图。
     pub screenshots_enabled: bool,
@@ -146,6 +148,7 @@ impl Default for VideoSettings {
         Self {
             note_folder: "视频笔记".to_string(),
             asr_model: "small".to_string(),
+            asr_engine: "local_whisper".to_string(),
             asr_enabled: true,
             screenshots_enabled: true,
             max_shots: 12,
@@ -170,6 +173,9 @@ impl VideoSettings {
         }
         if super::asr::find(&self.asr_model).is_none() {
             return Err(CommandError::validation("未知的语音模型"));
+        }
+        if !matches!(self.asr_engine.as_str(), "local_whisper" | "deepseek") {
+            return Err(CommandError::validation("不支持的语音识别引擎"));
         }
         if self.video_quality != "auto"
             && !self

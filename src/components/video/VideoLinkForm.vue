@@ -142,7 +142,7 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
             :checked="forceTranscribe"
             @change="emit('update:forceTranscribe', ($event.target as HTMLInputElement).checked)"
           />
-          强制本地转写（忽略现有字幕）
+          强制转写（忽略现有字幕）
         </label>
       </div>
 

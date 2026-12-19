@@ -26,7 +26,7 @@ function formProps() {
 /** 模型选择与安装状态独立，默认选中尚未安装的模型。 */
 function settings(): VideoSettings {
   return {
-    noteFolder: "视频笔记", asrModel: "small", asrEnabled: true, screenshotsEnabled: false,
+    noteFolder: "视频笔记", asrModel: "small", asrEngine: "local_whisper", asrEnabled: true, screenshotsEnabled: false,
     maxShots: 10, videoQuality: "auto", preferCodec: "auto", videoMaxDownloadMb: 500,
     shotMaxWidth: 1280, ffmpegPath: "", whisperPath: "", modelMirror: "", keepMediaDays: 7,
   };
@@ -88,7 +88,7 @@ describe("视频链接控件", () => {
 
   test("强制转写复选框发出独立更新事件", async () => {
     const wrapper = mount(VideoLinkForm, { props: formProps() });
-    const checkbox = wrapper.findAll("label").find(label => label.text().includes("强制本地转写"))!.get('input[type="checkbox"]');
+    const checkbox = wrapper.findAll("label").find(label => label.text().includes("强制转写"))!.get('input[type="checkbox"]');
     await checkbox.setValue(true);
     expect(wrapper.emitted("update:forceTranscribe")).toEqual([[true]]);
     expect(wrapper.emitted("update:screenshots")).toBeUndefined();
@@ -191,6 +191,23 @@ describe("组件与模型控件", () => {
     expect(wrapper.findAll("input.field-input")[1]!.attributes("placeholder")).toBe("D:/tools/whisper-cli.exe");
     expect(wrapper.text()).not.toContain("C:/app/resources/whisper/whisper-cli.exe");
     expect(wrapper.text()).toContain("组件启动失败或自检超时");
+    wrapper.unmount();
+  });
+
+  test("无字幕转写可切换 DeepSeek 在线识别，本地模型区随之隐藏", async () => {
+    const wrapper = mount(ComponentPanel, { props: {
+      settings: settings(), components: [], downloading: "",
+      models: [{ id: "small", label: "small", bytes: 466, status: "ready" }],
+    } });
+    const select = wrapper.get('select[aria-label="视频转写引擎"]');
+    expect((select.element as HTMLSelectElement).value).toBe("local_whisper");
+    expect(wrapper.text()).toContain("语音模型（首次使用需下载");
+    await select.setValue("deepseek");
+    expect(wrapper.emitted("save")).toEqual([[{ asrEngine: "deepseek" }]]);
+    await wrapper.setProps({ settings: { ...settings(), asrEngine: "deepseek" } });
+    expect(wrapper.text()).toContain("设置 → 通用");
+    expect(wrapper.text()).not.toContain("语音模型（首次使用需下载");
+    expect(wrapper.find('input[placeholder*="whisper-cli"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

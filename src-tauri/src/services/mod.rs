@@ -8,6 +8,7 @@ mod ai_generation;
 mod ai_tasks;
 pub(crate) mod card_deck;
 pub(crate) mod card_tools;
+pub(crate) mod deepseek_asr;
 pub(crate) mod generation_dictionary;
 mod generation_executor;
 pub(crate) mod generation_ports;

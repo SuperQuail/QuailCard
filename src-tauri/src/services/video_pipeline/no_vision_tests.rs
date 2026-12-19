@@ -78,6 +78,7 @@ async fn no_vision_skips_every_external_port() {
             audio: &unused,
             frames: &unused,
             asr: &unused,
+            cloud_asr: None,
         },
         notes: &unused,
         model: Some(&unused),
