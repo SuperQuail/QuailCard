@@ -32,6 +32,11 @@ pub struct AgentSession {
     pub children: Vec<String>,
     pub goal: Option<crate::agent_autonomy_models::Goal>,
     pub plan: crate::agent_autonomy_models::Plan,
+    /// 用户主动分叉创建时的源会话与截断消息身份，仅用于展示，不影响权限边界。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branched_from_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branched_from_message_id: Option<String>,
 }
 
 /// 当前输入含命中缓存；累计量只在取得回复后增加，组成项始终为估算。
@@ -200,7 +205,7 @@ pub struct AgentToolCalls {
 }
 
 /// 每轮固定供应商与资料范围，重试必须复用请求身份。
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInput {
     pub session_id: String,
@@ -210,6 +215,9 @@ pub struct AgentInput {
     pub selected_paths: Vec<String>,
     #[serde(default)]
     pub images: Vec<crate::models::GenerationImage>,
+    /// 可选引用的历史消息身份；由后端在当前授权范围内核验并恢复引用内容。
+    #[serde(default)]
+    pub quote_message_id: Option<String>,
 }
 
 impl AgentInput {
@@ -244,6 +252,17 @@ impl AgentInput {
         }
         Ok(())
     }
+}
+
+/// 重新生成指定消息所属轮次的输入；原用户正文、图片和引用由后端从历史恢复。
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRegenerateInput {
+    pub session_id: String,
+    pub message_id: String,
+    pub request_id: String,
+    pub provider_id: String,
+    pub selected_paths: Vec<String>,
 }
 
 /// 仅供发起窗口显示的实时摘要，操作参数和一次性许可都不进入会话历史。

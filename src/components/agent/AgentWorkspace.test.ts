@@ -155,3 +155,58 @@ test.each([["prepare", "重试整理"], ["save", "重试保存"], ["restart", "�
   expect(study.cancel).toHaveBeenCalledOnce();
   wrapper.unmount();
 });
+
+test("用户和助手消息支持引用、创建分支、删除消息且显示已发送引用条", async () => {
+  const input = studyProps();
+  input.session.messages = [
+    { id: "u1", role: "user", kind: "text", content: "讲讲红黑树", data: null },
+    { id: "a1", role: "assistant", kind: "text", content: "**红黑树** 是自平衡二叉查找树。", data: null },
+    {
+      id: "u2",
+      role: "user",
+      kind: "text",
+      content: "它的插入复杂度是多少？",
+      data: { quote: { messageId: "a1", role: "assistant", excerpt: "红黑树 是自平衡二叉查找树。" } },
+    },
+  ];
+  const wrapper = mount(AgentWorkspace, { props: input, attachTo: document.body });
+  expect(wrapper.text()).toContain("学习 Agent：红黑树 是自平衡二叉查找树。");
+
+  const triggers = wrapper.findAll('button[aria-label="更多消息操作"]');
+  expect(triggers).toHaveLength(3);
+
+  // 对助手消息点「引用这条消息」
+  await triggers[1].trigger("click");
+  Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button'))
+    .find(b => b.textContent?.includes("引用这条消息"))!.click();
+  await nextTick();
+  expect(wrapper.emitted("quote")?.[0]).toEqual([
+    { messageId: "a1", role: "assistant", excerpt: "红黑树 是自平衡二叉查找树。" },
+  ]);
+
+  // 对用户消息点「创建分支」
+  await triggers[0].trigger("click");
+  Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button'))
+    .find(b => b.textContent?.includes("创建分支"))!.click();
+  await nextTick();
+  expect(wrapper.emitted("branch")).toEqual([["u1"]]);
+
+  // 对第二条用户消息点「删除消息」并确认
+  await triggers[2].trigger("click");
+  Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button'))
+    .find(b => b.textContent?.includes("删除消息"))!.click();
+  await nextTick();
+  Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button'))
+    .find(b => b.textContent?.includes("确认删除"))!.click();
+  await nextTick();
+  expect(wrapper.emitted("deleteMessage")).toEqual([["u2"]]);
+
+  // 末尾用户消息与早期助手消息均提供行内「重新生成」按钮（不在菜单内）
+  const regenButtons = wrapper.findAll('button[aria-label="重新生成"]');
+  expect(regenButtons).toHaveLength(2);
+  await regenButtons[1].trigger("click");
+  expect(wrapper.emitted("regenerate")).toEqual([["u2"]]);
+
+  wrapper.unmount();
+  document.body.innerHTML = "";
+});

@@ -338,4 +338,18 @@ describe("Agent 输入区交互", () => {
     expect(input.element.style.height).toBe("48px");
     expect(input.element.style.overflowY).toBe("hidden");
   });
+
+  test("展示待引用消息条并支持一键取消引用", async () => {
+    const wrapper = mount(AgentComposer, {
+      props: {
+        ...props(),
+        quotedMessage: { messageId: "m1", role: "assistant", excerpt: "这是被引用的回答" },
+      },
+    });
+    expect(wrapper.get('[aria-label="引用消息预览"]').text()).toContain("引用「学习 Agent」");
+    expect(wrapper.get('[aria-label="引用消息预览"]').text()).toContain("这是被引用的回答");
+    await wrapper.get('[aria-label="取消引用消息"]').trigger("click");
+    expect(wrapper.emitted("clearQuote")).toHaveLength(1);
+    wrapper.unmount();
+  });
 });

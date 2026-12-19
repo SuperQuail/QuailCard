@@ -1,6 +1,6 @@
 import { reactive, watch } from "vue";
 import * as api from "../../api/agent";
-import type { AgentChange, AgentChildDetailState, AgentChildInfo, AgentPendingWrite, AgentRun, AgentSession, AgentImage } from "../../domain/agent";
+import type { AgentChange, AgentChildDetailState, AgentChildInfo, AgentImage, AgentMessageQuote, AgentPendingWrite, AgentRun, AgentSession } from "../../domain/agent";
 import { readAgentImages } from "../agentImages";
 import { activeProviderId } from "./providerStore";
 import { noteOperationBusy, notePersistence, notes } from "./noteStore";
@@ -17,6 +17,7 @@ import { createAgentChildDetail } from "./agentChildDetail";
 /** Agent 独立域状态，组件只接收展示所需的切片。 */
 export const agentState = reactive({
   open: false, loading: false, error: "", draft: "", selectedPaths: [] as string[],
+  quotedMessage: null as AgentMessageQuote | null,
   sessions: [] as AgentSession[], session: null as AgentSession | null, run: null as AgentRun | null,
   memory: "", change: null as AgentChange | null, sending: false,
   answeringCardOperation: null as string | null,
@@ -34,6 +35,7 @@ const drafts = new Map<string, string>();
 // 存放用户的原始选择，保留目录标签和未发送的引用改动。
 const scopeDrafts = new Map<string, string[]>();
 const imageDrafts = new Map<string, AgentImage[]>();
+const quoteDrafts = new Map<string, AgentMessageQuote | null>();
 export const agentChildren = createAgentChildren(agentState, sendAgentHumanInstruction);
 export const agentChildDetail = createAgentChildDetail(agentState);
 // 身份和生命周期变化才重建子观察；文字序号变化不触发额外请求。
@@ -83,6 +85,83 @@ export function removeAgentImage(index: number): void {
   if (!agentState.readingImages && !agentState.sending) agentState.images.splice(index, 1);
 }
 
+/** 选中引用消息仅写入当前会话草稿，发送时由后端核验原文。 */
+export function quoteAgentMessage(quote: AgentMessageQuote): void {
+  if (!agentState.session) return;
+  agentState.quotedMessage = { ...quote };
+  quoteDrafts.set(agentState.session.id, { ...quote });
+}
+
+/** 清除当前发送框的引用消息条。 */
+export function clearAgentQuote(): void {
+  agentState.quotedMessage = null;
+  if (agentState.session) quoteDrafts.delete(agentState.session.id);
+}
+
+/** 从指定已落盘消息创建新分支并立即切换，保留原会话及其未发送草稿。 */
+export async function branchAgentSession(messageId: string): Promise<boolean> {
+  const session = agentState.session;
+  if (!session || agentState.readingImages || agentState.loading || agentState.sending || agentState.run?.state === "running") return false;
+  if (agentReviewsBusy()) { agentState.error = "请等待当前复习提交完成后再创建分支"; return false; }
+  if (!session.messages.some(item => item.id === messageId)) return false;
+  drafts.set(session.id, agentState.draft);
+  scopeDrafts.set(session.id, [...agentState.selectedPaths]);
+  imageDrafts.set(session.id, [...agentState.images]);
+  quoteDrafts.set(session.id, agentState.quotedMessage ? { ...agentState.quotedMessage } : null);
+  agentState.loading = true;
+  agentState.error = "";
+  const epoch = ++generation;
+  agentChildren.reset();
+  try {
+    const branch = await api.branchSession(session.id, messageId);
+    if (epoch !== generation) return false;
+    agentState.session = branch;
+    agentState.draft = "";
+    agentState.images = [];
+    agentState.quotedMessage = null;
+    agentState.selectedPaths = [...branch.selectedPaths];
+    agentState.run = null;
+    const sessions = await api.sessions();
+    if (epoch === generation) agentState.sessions = sessions;
+    return true;
+  } catch (error) {
+    if (epoch === generation) agentState.error = resolveError(error);
+    return false;
+  } finally {
+    if (epoch === generation) { agentState.loading = false; void agentChildren.refreshChildren(); }
+  }
+}
+
+/** 仅删除当前会话中的单条已落盘消息，保留笔记、卡片与其余历史。 */
+export async function deleteAgentMessage(messageId: string): Promise<boolean> {
+  const session = agentState.session;
+  if (!session || agentState.readingImages || agentState.loading || agentState.sending || agentState.run?.state === "running") return false;
+  if (agentReviewsBusy()) { agentState.error = "请等待当前复习提交完成后再删除消息"; return false; }
+  if (!session.messages.some(item => item.id === messageId)) return false;
+  const epoch = generation, sessionId = session.id;
+  const current = () => epoch === generation && agentState.session?.id === sessionId;
+  agentState.loading = true;
+  agentState.error = "";
+  try {
+    const updated = await api.deleteMessage(sessionId, messageId);
+    if (!current()) return false;
+    if (updated.id !== sessionId) throw new Error("删除结果与当前会话不匹配，请重试");
+    agentState.session = updated;
+    if (agentState.quotedMessage?.messageId === messageId) {
+      agentState.quotedMessage = null;
+      quoteDrafts.delete(sessionId);
+    }
+    const sessions = await api.sessions().catch(() => null);
+    if (current() && sessions) agentState.sessions = sessions;
+    return true;
+  } catch (error) {
+    if (current()) agentState.error = resolveError(error);
+    return false;
+  } finally {
+    if (current()) agentState.loading = false;
+  }
+}
+
 /** 可见入口初始化模型和会话，保留已有输入与运行状态。 */
 export async function openAgent(): Promise<void> {
   agentState.open = true;
@@ -109,14 +188,16 @@ export async function selectAgentSession(id?: string): Promise<void> {
   if (agentState.session) {
     drafts.set(agentState.session.id, agentState.draft);
     scopeDrafts.set(agentState.session.id, [...agentState.selectedPaths]);
+    imageDrafts.set(agentState.session.id, [...agentState.images]);
+    quoteDrafts.set(agentState.session.id, agentState.quotedMessage ? { ...agentState.quotedMessage } : null);
   }
-  if (agentState.session) imageDrafts.set(agentState.session.id, [...agentState.images]);
   try {
     const session = id ? await api.session(id) : await api.createSession();
     if (epoch !== generation) return;
     agentState.session = session;
     agentState.draft = drafts.get(agentState.session.id) ?? "";
     agentState.images = [...(imageDrafts.get(session.id) ?? [])];
+    agentState.quotedMessage = quoteDrafts.get(session.id) ? { ...quoteDrafts.get(session.id)! } : null;
     agentState.selectedPaths = [...(scopeDrafts.get(session.id) ?? session.selectedPaths)];
     agentState.run = null; agentState.error = "";
     const sessions = await api.sessions();
@@ -140,12 +221,14 @@ export async function deleteAgentSession(id: string): Promise<void> {
     drafts.delete(id);
     scopeDrafts.delete(id);
     imageDrafts.delete(id);
+    quoteDrafts.delete(id);
     agentState.sessions = agentState.sessions.filter(item => item.id !== id);
     if (agentState.session?.id === id) {
       agentState.session = null;
       agentState.run = null;
       agentState.draft = "";
       agentState.images = [];
+      agentState.quotedMessage = null;
       agentState.selectedPaths = [];
       clearAgentReviews();
       const next = agentState.sessions[0];
@@ -155,6 +238,7 @@ export async function deleteAgentSession(id: string): Promise<void> {
         agentState.session = session;
         agentState.draft = drafts.get(session.id) ?? "";
         agentState.images = [...(imageDrafts.get(session.id) ?? [])];
+        agentState.quotedMessage = quoteDrafts.get(session.id) ? { ...quoteDrafts.get(session.id)! } : null;
         agentState.selectedPaths = [...(scopeDrafts.get(session.id) ?? session.selectedPaths)];
       }
     }
@@ -165,6 +249,40 @@ export async function deleteAgentSession(id: string): Promise<void> {
 /** 普通聊天显式发送当前附件，成功登记后才清空该会话草稿。 */
 export async function sendAgentMessage(content = agentState.draft): Promise<void> {
   await sendAgentInput(content);
+}
+
+/** 重新生成指定消息所属轮次，不清空用户在发送框中未发出的草稿、图片或引用。 */
+export async function regenerateAgentMessage(messageId: string): Promise<void> {
+  const session = agentState.session;
+  if (!session || session.parentSessionId || !session.messages.some(item => item.id === messageId)) return;
+  if (agentState.readingImages || agentState.loading || agentState.sending || agentState.run?.state === "running") return;
+  if (agentReviewsBusy()) { agentState.error = "请等待当前复习提交完成后再重新生成"; return; }
+  sendOperation += 1; cancelPendingSend = false;
+  agentState.sending = true; agentState.error = "";
+  const epoch = generation, sessionId = session.id;
+  try {
+    const providerId = activeProviderId.value, selection = [...agentState.selectedPaths];
+    await notePersistence.flushAll();
+    if (cancelPendingSend || epoch !== generation || agentState.session?.id !== sessionId) return;
+    const selectedPaths = selection.length ? expandAgentScope(selection, notes.value) : [];
+    const requestId = crypto.randomUUID();
+    starting = api.regenerate({ sessionId, messageId, requestId, providerId, selectedPaths }).catch(async error => {
+      try { return await api.status(requestId); } catch { throw error; }
+    });
+    const run = await starting;
+    if (epoch !== generation || agentState.session?.id !== sessionId) return;
+    starting = null;
+    if (run.sessionId !== sessionId) throw new Error("重新生成结果与当前会话不匹配，请重试。");
+    agentState.run = run;
+    if (run.state !== "running") try {
+      const refreshed = await api.session(sessionId);
+      if (epoch === generation && agentState.session?.id === sessionId && refreshed.id === sessionId) agentState.session = refreshed;
+    } catch (error) { if (epoch === generation) agentState.error = resolveError(error); }
+    if (epoch !== generation || agentState.session?.id !== sessionId) return;
+    polling = poll(epoch); await polling;
+  } catch (error) {
+    if (epoch === generation) agentState.error = resolveError(error);
+  } finally { if (epoch === generation) { agentState.sending = false; polling = null; starting = null; } }
 }
 
 /** 管理操作不读取、不替换草稿和附件；目标身份必须由点击时的 root 固定。 */
@@ -187,12 +305,14 @@ async function sendAgentInput(content: string, expectedSessionId?: string): Prom
     const sessionId = agentState.session.id;
     if ((management && sessionId !== expectedSessionId) || (agentState.run && agentState.run.sessionId !== sessionId)) return;
     const images = management ? [] : [...agentState.images];
+    const quoteMessageId = management ? undefined : agentState.quotedMessage?.messageId;
     const providerId = activeProviderId.value, selection = [...agentState.selectedPaths];
     await notePersistence.flushAll();
     if (cancelPendingSend || epoch !== generation || agentState.session?.id !== sessionId) return;
     const selectedPaths = selection.length ? expandAgentScope(selection, notes.value) : [];
     const requestId = crypto.randomUUID();
-    starting = api.send({ sessionId, requestId, content, images, providerId, selectedPaths }).catch(async error => {
+    const payload = { sessionId, requestId, content, images, providerId, selectedPaths, ...(quoteMessageId ? { quoteMessageId } : {}) };
+    starting = api.send(payload).catch(async error => {
       try { return await api.status(requestId); } catch { throw error; }
     });
     const run = await starting;
@@ -201,8 +321,8 @@ async function sendAgentInput(content: string, expectedSessionId?: string): Prom
     if (run.sessionId !== sessionId) throw new Error("发送结果与当前会话不匹配，请重试。");
     agentState.run = run;
     if (!management) {
-      agentState.draft = ""; agentState.images = [];
-      drafts.delete(sessionId); imageDrafts.delete(sessionId);
+      agentState.draft = ""; agentState.images = []; agentState.quotedMessage = null;
+      drafts.delete(sessionId); imageDrafts.delete(sessionId); quoteDrafts.delete(sessionId);
     }
     // 活动任务直接建立唯一观察轮询，避免加载历史期间停止另起一条 status 循环。
     if (run.state !== "running") try {
@@ -328,9 +448,9 @@ export function stopAgent(): Promise<void> {
 /** 切库前停止并清空所有当前库状态，避免记忆或历史跨库串用。 */
 export async function leaveAgentVault(): Promise<void> {
   agentState.open = false;
-  await stopAgent(); await settleAgentReviews(); generation += 1; agentChildren.reset(); drafts.clear(); scopeDrafts.clear(); imageDrafts.clear(); clearAgentReviews();
-  agentState.images = []; agentState.readingImages = false;
-  Object.assign(agentState, { open: false, loading: false, sending: false, session: null, sessions: [], run: null, draft: "", selectedPaths: [], memory: "", change: null, error: "" });
+  await stopAgent(); await settleAgentReviews(); generation += 1; agentChildren.reset(); drafts.clear(); scopeDrafts.clear(); imageDrafts.clear(); quoteDrafts.clear(); clearAgentReviews();
+  agentState.images = []; agentState.readingImages = false; agentState.quotedMessage = null;
+  Object.assign(agentState, { open: false, loading: false, sending: false, session: null, sessions: [], run: null, draft: "", selectedPaths: [], quotedMessage: null, memory: "", change: null, error: "" });
 }
 
 /** 差异内容按需读取，避免把全部恢复正文常驻前端状态。 */

@@ -15,6 +15,7 @@ fn ask(files: &AgentFiles, s: &mut AgentSession, req: &str, text: &str) -> Strin
         provider_id: "test".into(),
         selected_paths: s.selected_paths.clone(),
         images: vec![],
+        quote_message_id: None,
     };
     begin(files, s, &input).unwrap();
     s.messages.pop();

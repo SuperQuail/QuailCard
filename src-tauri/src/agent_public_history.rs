@@ -57,6 +57,10 @@ pub(crate) fn project(mut session: AgentSession) -> AgentSession {
             *message = exchange(message, index, &names, &session.id);
         } else if message.kind == "text" && message.role == "user" {
             show_ids = visible::requested(&message.content);
+            // 公开历史仅向前端暴露引用定位与精简预览，正文副本只留给后端上下文拼装。
+            if let Some(quote) = message.data.get_mut("quote").and_then(Value::as_object_mut) {
+                quote.remove("content");
+            }
         } else if message.role == "assistant"
             && matches!(message.kind.as_str(), "text" | "reasoning" | "status")
         {

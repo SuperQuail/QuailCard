@@ -309,6 +309,53 @@ async fn run(
     result
 }
 
+/// 按字符上限截断文本并补省略号，保证引用快照体积有界且按 Unicode 边界切分。
+fn clip_chars(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// 在当前授权范围内按消息 ID 恢复引用快照，助手消息经过可见性清洗以防内部收据外露。
+fn resolve_quote(
+    session: &AgentSession,
+    quote_id: Option<&str>,
+) -> Result<Option<Value>, CommandError> {
+    let Some(quote_id) = quote_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let target = session.messages[session.scope_start()..]
+        .iter()
+        .find(|message| {
+            message.id == quote_id
+                && message.kind == "text"
+                && matches!(message.role.as_str(), "user" | "assistant")
+        })
+        .ok_or_else(|| CommandError::validation("引用的消息不存在或超出当前资料范围"))?;
+    let cleaned = if target.role == "assistant" {
+        crate::agent_public_history::visible::clean(&target.content, false)
+    } else {
+        target.content.clone()
+    };
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return Err(CommandError::validation("引用的消息没有可引用正文"));
+    }
+    let content = clip_chars(trimmed, 2000);
+    let compact = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let excerpt = clip_chars(&compact, 200);
+    Ok(Some(json!({
+        "messageId": target.id,
+        "role": target.role,
+        "excerpt": excerpt,
+        "content": content,
+    })))
+}
+
 /// 认证与模型请求之前持久化消息，连接失败也不会丢失用户输入。
 pub(crate) fn begin(
     repository: &dyn AgentRepository,
@@ -322,11 +369,16 @@ pub(crate) fn begin(
     {
         return Ok(());
     }
-    let mut user = tools::block(
-        "text",
-        &input.content,
-        json!({"requestId":input.request_id,"images":input.images,"source":if session.parent_session_id.is_some(){"agent"}else{"human"}}),
-    );
+    let quote = resolve_quote(session, input.quote_message_id.as_deref())?;
+    let mut data = json!({
+        "requestId": input.request_id,
+        "images": input.images,
+        "source": if session.parent_session_id.is_some() { "agent" } else { "human" }
+    });
+    if let Some(quote) = quote {
+        data["quote"] = quote;
+    }
+    let mut user = tools::block("text", &input.content, data);
     user.role = "user".into();
     session.messages.push(user);
     session

@@ -41,6 +41,13 @@ impl AgentSession {
         })
     }
 
+    /// 兼容只写过范围通知与摘要游标的旧记录，在删除/分支或推进摘要前固化授权边界。
+    pub(crate) fn normalize_scope_boundary(&mut self) {
+        if self.scope_through.is_none() {
+            self.scope_through = self.scope_boundary().map(str::to_owned);
+        }
+    }
+
     /// 以最末匹配为准。若已保存的授权边界失效，禁止回退到整段历史。
     pub(crate) fn scope_start(&self) -> usize {
         let Some(id) = self.scope_boundary() else {
@@ -55,9 +62,7 @@ impl AgentSession {
 
 /// 兼容只写过范围通知和摘要游标的旧记录，在摘要游标移动之前固化授权边界。
 pub(super) fn context(session: &mut AgentSession) -> Vec<Value> {
-    if session.scope_through.is_none() {
-        session.scope_through = session.scope_boundary().map(str::to_owned);
-    }
+    session.normalize_scope_boundary();
     let scoped = &session.messages[session.scope_start()..];
     let start = session
         .summary_through
@@ -362,6 +367,37 @@ impl AgentSession {
     }
 }
 
+/// 当用户消息引用历史消息时，在模型上下文前置清晰引用块，保留原气泡正文纯净。
+fn user_text_with_quote(message: &AgentMessage) -> String {
+    let quote = &message.data["quote"];
+    let raw = quote["content"]
+        .as_str()
+        .or_else(|| quote["excerpt"].as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let Some(raw) = raw else {
+        return message.content.clone();
+    };
+    let role_label = if quote["role"].as_str() == Some("user") {
+        "用户"
+    } else {
+        "学习助手"
+    };
+    let quoted = raw
+        .lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if message.content.trim().is_empty() {
+        format!("引用此前{role_label}消息：\n{quoted}")
+    } else {
+        format!(
+            "引用此前{role_label}消息：\n{quoted}\n\n{}",
+            message.content
+        )
+    }
+}
+
 /// 跨轮保留已发生操作的收据；读取正文只来自本轮重新授权的工具结果。
 fn context_message(message: &AgentMessage) -> Option<Value> {
     if ["goal_round", "agent_message"].contains(&message.kind.as_str()) {
@@ -369,14 +405,16 @@ fn context_message(message: &AgentMessage) -> Option<Value> {
     }
     if message.kind == "text" {
         if message.role == "user" {
+            let text = user_text_with_quote(message);
             if let Some(images) = message.data["images"]
                 .as_array()
                 .filter(|images| !images.is_empty())
             {
-                let mut content = vec![json!({"type":"text","text":message.content})];
+                let mut content = vec![json!({"type":"text","text":text})];
                 content.extend(images.iter().map(|image| json!({"type":"image_url","image_url":{"url":format!("data:{};base64,{}", image["mimeType"].as_str().unwrap_or(""), image["dataBase64"].as_str().unwrap_or(""))}})));
                 return Some(json!({"role":"user","content":content}));
             }
+            return Some(json!({"role":"user","content":text}));
         }
         return Some(json!({"role":message.role,"content":message.content}));
     }

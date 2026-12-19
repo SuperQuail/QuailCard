@@ -55,6 +55,7 @@ impl ChildExecutor for Executor {
                 provider_id: provider_id.clone(),
                 selected_paths: session.selected_paths.clone(),
                 images: vec![],
+                quote_message_id: None,
             };
             let dictionary = app.state::<Dictionary>();
             let learning = crate::agent_learning::LearningAdapter {

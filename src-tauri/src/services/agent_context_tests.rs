@@ -402,3 +402,85 @@ fn image_and_reserved_output_limit() {
     .unwrap();
     assert!(session.context_usage.unwrap().context_window.is_none());
 }
+
+#[test]
+/// 引用消息经后端按授权范围核验、清洗助手内部收据、拼装模型上下文且公开投影不外露正文副本。
+fn quote_message_validates_scope_cleans_receipts_and_builds_context() {
+    use crate::agent_models::AgentInput;
+    use crate::services::agent_ports::AgentRepository;
+    use crate::storage::{agent::AgentFiles, testutil::TempDir};
+
+    let dir = TempDir::new();
+    let files = AgentFiles::new(dir.path()).unwrap();
+    let mut session = files.create_session().unwrap();
+    session.messages.push(AgentMessage {
+        id: "old-secret".into(),
+        role: "assistant".into(),
+        kind: "text".into(),
+        content: "收窄前的旧内容".into(),
+        data: Value::Null,
+    });
+    session.scope_through = Some("old-secret".into());
+    session.messages.push(AgentMessage {
+        id: "reply-1".into(),
+        role: "assistant".into(),
+        kind: "text".into(),
+        content: "核心结论：先查索引。\n收据：tool:call_private".into(),
+        data: Value::Null,
+    });
+    files.save_session(&session).unwrap();
+
+    // 引用收窄边界之前的消息必须被拒绝，防止绕过授权隔离。
+    let blocked = AgentInput {
+        session_id: session.id.clone(),
+        request_id: "req-blocked".into(),
+        content: "展开说说".into(),
+        provider_id: "test".into(),
+        selected_paths: vec![],
+        images: vec![],
+        quote_message_id: Some("old-secret".into()),
+    };
+    assert!(crate::services::agent::begin(&files, &mut session, &blocked).is_err());
+
+    // 正常引用当前范围内的助手消息：清洗内部收据并写入 quote 元数据。
+    let allowed = AgentInput {
+        session_id: session.id.clone(),
+        request_id: "req-ok".into(),
+        content: "为什么先查索引？".into(),
+        provider_id: "test".into(),
+        selected_paths: vec![],
+        images: vec![],
+        quote_message_id: Some("reply-1".into()),
+    };
+    crate::services::agent::begin(&files, &mut session, &allowed).unwrap();
+    let user = session
+        .messages
+        .iter()
+        .find(|m| m.data["requestId"] == "req-ok")
+        .unwrap();
+    assert_eq!(user.data["quote"]["messageId"], "reply-1");
+    assert_eq!(user.data["quote"]["role"], "assistant");
+    assert!(user.data["quote"]["excerpt"]
+        .as_str()
+        .unwrap()
+        .contains("先查索引"));
+    assert!(!user.data["quote"].to_string().contains("call_private"));
+
+    // 模型上下文中前置引用块且不含内部收据。
+    let history = context(&mut session);
+    let last_text = history.last().unwrap()["content"].as_str().unwrap();
+    assert!(last_text.contains("引用此前学习助手消息"));
+    assert!(last_text.contains("> 核心结论：先查索引。"));
+    assert!(last_text.contains("为什么先查索引？"));
+    assert!(!last_text.contains("call_private"));
+
+    // 公开历史投影仅保留 messageId/role/excerpt，去掉正文副本 content。
+    let public = files.public_session(&session.id).unwrap();
+    let public_user = public
+        .messages
+        .iter()
+        .find(|m| m.data["requestId"] == "req-ok")
+        .unwrap();
+    assert!(public_user.data["quote"]["excerpt"].is_string());
+    assert!(public_user.data["quote"].get("content").is_none());
+}

@@ -123,6 +123,7 @@ async fn run_child(
         provider_id: "test".into(),
         selected_paths: session.selected_paths.clone(),
         images: vec![],
+        quote_message_id: None,
     };
     let (control, _) = AgentTasks::default()
         .register("main", "root", &input.request_id, &session.id)

@@ -29,3 +29,11 @@ test("操作中禁止切换与删除，仍可关闭面板", async () => {
   await wrapper.get('[aria-label="关闭历史记录"]').trigger("click");
   expect(wrapper.emitted("close")).toHaveLength(1);
 });
+
+test("分支会话显示分支标识", () => {
+  const branched = [
+    { id: "b1", title: "数学笔记 · 分支", updatedAt: 3, branchedFromSessionId: "one", branchedFromMessageId: "m1" },
+  ] as AgentSession[];
+  const wrapper = mount(AgentHistory, { props: { sessions: branched, activeId: "b1", busy: false } });
+  expect(wrapper.get('[title="数学笔记 · 分支（分支会话）"]').text()).toBe("数学笔记 · 分支");
+});

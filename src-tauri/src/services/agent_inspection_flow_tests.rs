@@ -47,6 +47,7 @@ async fn run_message(
         provider_id: "fixture".into(),
         selected_paths: Vec::new(),
         images: Vec::new(),
+        quote_message_id: None,
     };
     let tasks = AgentTasks::default();
     let (control, _) = tasks

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { MessageSquare, Search, Trash2, X } from "@lucide/vue";
+import { GitBranch, MessageSquare, Search, Trash2, X } from "@lucide/vue";
 import type { AgentSession } from "../../domain/agent";
 import VirtualScrollbar from "../VirtualScrollbar.vue";
 
@@ -32,8 +32,9 @@ watch(() => [props.sessions, props.activeId], () => { pending.value = ""; });
       <div v-for="item in matches" :key="item.id" class="rounded-xl p-1" :class="item.id === activeId ? 'bg-bg-active' : 'hover:bg-bg-hover'">
         <div class="flex items-center gap-1">
           <button class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left disabled:opacity-50" :aria-current="item.id === activeId ? 'true' : undefined" :disabled="busy" @click="emit('select', item.id)">
-            <MessageSquare :size="15" class="shrink-0 text-ink-2" />
-            <span class="min-w-0"><span class="block truncate text-[13px]" :title="item.title">{{ item.title }}</span><span class="mt-1 block text-[11px] text-ink-2">{{ date(item.updatedAt) }}</span></span>
+            <GitBranch v-if="item.branchedFromSessionId" :size="15" class="shrink-0 text-accent-strong" aria-hidden="true" />
+            <MessageSquare v-else :size="15" class="shrink-0 text-ink-2" aria-hidden="true" />
+            <span class="min-w-0"><span class="block truncate text-[13px]" :title="item.branchedFromSessionId ? `${item.title}（分支会话）` : item.title">{{ item.title }}</span><span class="mt-1 block text-[11px] text-ink-2">{{ date(item.updatedAt) }}</span></span>
           </button>
           <button class="icon-btn shrink-0 hover:!text-danger disabled:opacity-40" :aria-label="`删除会话：${item.title}`" title="删除会话" :disabled="busy" @click="pending = pending === item.id ? '' : item.id"><Trash2 :size="15" /></button>
         </div>

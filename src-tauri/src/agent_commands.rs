@@ -1,5 +1,6 @@
 use crate::{
     agent_bridge,
+    agent_models::AgentRegenerateInput,
     error::CommandError,
     models::{AgentChange, AgentInput, AgentMemory, AgentRun, AgentSession},
     services::{agent_ports::AgentRepository, agent_tasks::AgentTasks},
@@ -129,6 +130,24 @@ pub fn agent_resolve_card_confirmation(
 pub fn agent_delete_session(app: tauri::AppHandle, id: String) -> Result<(), CommandError> {
     agent_bridge::delete_session(&app, &id)
 }
+/// 删除单条消息委派给组合层执行，保留笔记与卡片数据。
+#[tauri::command]
+pub fn agent_delete_message(
+    app: tauri::AppHandle,
+    session_id: String,
+    message_id: String,
+) -> Result<AgentSession, CommandError> {
+    agent_bridge::delete_message(&app, &session_id, &message_id)
+}
+/// 从指定消息创建分支会话，返回新会话的安全投影。
+#[tauri::command]
+pub fn agent_branch_session(
+    app: tauri::AppHandle,
+    session_id: String,
+    message_id: String,
+) -> Result<AgentSession, CommandError> {
+    agent_bridge::branch_session(&app, &session_id, &message_id)
+}
 /// 启动委派给应用组合根，命令不持有 HTTP 或业务逻辑。
 #[tauri::command]
 pub async fn agent_send(
@@ -137,6 +156,15 @@ pub async fn agent_send(
     input: AgentInput,
 ) -> Result<AgentRun, CommandError> {
     agent_bridge::start(app, window.label().into(), input).await
+}
+/// 重新生成指定消息所属轮次，沿用原用户正文和附件。
+#[tauri::command]
+pub async fn agent_regenerate(
+    app: tauri::AppHandle,
+    window: Window,
+    input: AgentRegenerateInput,
+) -> Result<AgentRun, CommandError> {
+    agent_bridge::regenerate(app, window.label().into(), input).await
 }
 /// 完整任务快照仅对发起窗口开放。
 #[tauri::command]

@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentRun, AgentSession } from "../../domain/agent";
 
-vi.mock("../../api/agent", () => ({ children: vi.fn().mockResolvedValue([]), send: vi.fn(), status: vi.fn(), session: vi.fn(), sessions: vi.fn(), createSession: vi.fn() }));
+vi.mock("../../api/agent", () => ({ children: vi.fn().mockResolvedValue([]), send: vi.fn(), regenerate: vi.fn(), status: vi.fn(), session: vi.fn(), sessions: vi.fn(), createSession: vi.fn(), branchSession: vi.fn(), deleteMessage: vi.fn() }));
 vi.mock("./providerStore", () => ({ activeProviderId: { value: "model" } }));
 vi.mock("./noteStore", () => ({ notes: { value: [{ path: "英语/课文.md" }, { path: "英语/语法.qdeck" }, { path: "其他.md" }] }, noteOperationBusy: { value: false }, notePersistence: { flushAll: vi.fn() }, activeNotePath: { value: "" } }));
 vi.mock("../agentFiles", () => ({ coordinateAgentWrite: vi.fn(), undoAgentChange: vi.fn() }));
@@ -11,7 +11,7 @@ vi.mock("./reviewStore", () => ({ refreshStats: vi.fn() }));
 import * as api from "../../api/agent";
 import { notePersistence } from "./noteStore";
 import { settleAgentReviews } from "../agentReview";
-import { agentChildren, agentState, sendAgentMessage, selectAgentSession, stopAgent, leaveAgentVault } from "./agentStore";
+import { agentChildren, agentState, sendAgentMessage, regenerateAgentMessage, selectAgentSession, stopAgent, leaveAgentVault, quoteAgentMessage, clearAgentQuote, branchAgentSession, deleteAgentMessage } from "./agentStore";
 
 /** 隔离会话身份，验证附件不会跟随错误的对话发送。 */
 function session(id: string): AgentSession { return { id, title: id, selectedPaths: [], messages: [], summary: "", updatedAt: 1, formatVersion: 1 }; }
@@ -21,7 +21,7 @@ const image = { name: "paste.png", mimeType: "image/png", dataBase64: "aW1hZ2U="
 beforeEach(() => {
   vi.resetAllMocks(); agentChildren.reset();
   vi.mocked(api.children).mockResolvedValue([]);
-  Object.assign(agentState, { loading: false, sending: false, readingImages: false, run: null, session: session("a"), sessions: [session("a")], draft: "", selectedPaths: [], images: [{ ...image }], error: "" });
+  Object.assign(agentState, { loading: false, sending: false, readingImages: false, run: null, session: session("a"), sessions: [session("a")], draft: "", selectedPaths: [], quotedMessage: null, images: [{ ...image }], error: "" });
   vi.mocked(api.session).mockImplementation(async id => session(id));
   vi.mocked(api.sessions).mockResolvedValue([session("a"), session("b")]);
 });
@@ -150,4 +150,79 @@ test("离库与发送准备交错不会遗留后台任务", async () => {
   expect(api.send).not.toHaveBeenCalled();
   finishReviews(); await leaving;
   expect(agentState.session).toBeNull(); expect(agentState.run).toBeNull(); expect(agentState.sending).toBe(false);
+});
+
+/** 引用草稿按会话隔离，发送附带 quoteMessageId 且成功后自动清空。 */
+test("引用消息按会话保留并随发送提交后清空", async () => {
+  quoteAgentMessage({ messageId: "m1", role: "assistant", excerpt: "先查索引" });
+  await selectAgentSession("b");
+  expect(agentState.quotedMessage).toBeNull();
+  await selectAgentSession("a");
+  expect(agentState.quotedMessage?.messageId).toBe("m1");
+  vi.mocked(api.send).mockResolvedValue({ id: "done", sessionId: "a", state: "completed" } as AgentRun);
+  await sendAgentMessage("为什么？");
+  expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ content: "为什么？", quoteMessageId: "m1" }));
+  expect(agentState.quotedMessage).toBeNull();
+  clearAgentQuote();
+});
+
+/** 创建分支自动切换到新会话并保留旧会话未发送草稿；删除消息同步清理过期引用。 */
+test("创建分支与删除消息更新当前会话状态", async () => {
+  agentState.session = {
+    ...session("a"),
+    messages: [
+      { id: "u1", role: "user", kind: "text", content: "第一问", data: null },
+      { id: "a1", role: "assistant", kind: "text", content: "第一答", data: null },
+    ],
+  };
+  agentState.draft = "未发草稿";
+  quoteAgentMessage({ messageId: "a1", role: "assistant", excerpt: "第一答" });
+
+  // 删除被引用的消息时清空草稿引用。
+  vi.mocked(api.deleteMessage).mockResolvedValueOnce({ ...agentState.session, messages: [agentState.session.messages[0]] });
+  expect(await deleteAgentMessage("a1")).toBe(true);
+  expect(agentState.session?.messages.map(m => m.id)).toEqual(["u1"]);
+  expect(agentState.quotedMessage).toBeNull();
+
+  // 从 u1 创建分支：切换到新会话并保留原草稿。
+  const branch: AgentSession = {
+    ...session("branch-1"),
+    title: "a · 分支",
+    messages: [{ id: "u1", role: "user", kind: "text", content: "第一问", data: null }],
+    branchedFromSessionId: "a",
+    branchedFromMessageId: "u1",
+  };
+  vi.mocked(api.branchSession).mockResolvedValueOnce(branch);
+  vi.mocked(api.sessions).mockResolvedValueOnce([branch, session("a")]);
+  expect(await branchAgentSession("u1")).toBe(true);
+  expect(agentState.session?.id).toBe("branch-1");
+  expect(agentState.draft).toBe("");
+  await selectAgentSession("a");
+  expect(agentState.draft).toBe("未发草稿");
+});
+
+/** 重新生成不清空发送框草稿与图片，提交当前选中资料范围与目标消息 ID。 */
+test("重新生成保留发送框未发草稿并调用后端 regenerate", async () => {
+  agentState.session = {
+    ...session("a"),
+    messages: [
+      { id: "u1", role: "user", kind: "text", content: "第一问", data: null },
+      { id: "a1", role: "assistant", kind: "text", content: "第一答", data: null },
+    ],
+  };
+  agentState.draft = "还没发的新问题";
+  agentState.selectedPaths = ["英语/"];
+  vi.mocked(api.regenerate).mockImplementation(async input => ({
+    id: input.requestId, sessionId: "a", state: "completed", sequence: 1,
+    text: "", phase: "", pendingWrite: null, pendingWriteId: null, error: null, reasoning: "", reasoningMessageId: "",
+  } as AgentRun));
+  await regenerateAgentMessage("a1");
+  expect(api.regenerate).toHaveBeenCalledWith(expect.objectContaining({
+    sessionId: "a",
+    messageId: "a1",
+    providerId: "model",
+    selectedPaths: ["英语/课文.md", "英语/语法.qdeck"],
+  }));
+  expect(agentState.draft).toBe("还没发的新问题");
+  expect(agentState.images).toEqual([image]);
 });

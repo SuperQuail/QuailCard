@@ -303,6 +303,7 @@ async fn root_grants_child_scope_and_status_reports_it() {
         provider_id: "test".into(),
         selected_paths: vec![],
         images: vec![],
+        quote_message_id: None,
     };
     let (control, _) = AgentTasks::default()
         .register("main", "root", &input.request_id, &session.id)

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { History, Plus, X, Bookmark, ArrowDown, NotebookPen, LoaderCircle, BookOpen, Layers, FolderOpen } from "@lucide/vue";
+import { History, Plus, X, Bookmark, ArrowDown, NotebookPen, LoaderCircle, BookOpen, Layers, FolderOpen, AtSign } from "@lucide/vue";
 import { projectAgentAutonomy, projectAgentAutonomyRun } from "../../domain/agentAutonomy";
-import type { AgentChildDetailState, AgentChildInfo, AgentImage, AgentMessage, AgentRun, AgentSession } from "../../domain/agent";
+import type { AgentChildDetailState, AgentChildInfo, AgentImage, AgentMessage, AgentMessageQuote, AgentRun, AgentSession } from "../../domain/agent";
 import AgentImages from "./AgentImages.vue";
 import AgentVideo from "./AgentVideo.vue";
 import type { AppendWordGroupResult, NoteSummary, ProviderSummary } from "../../domain/types";
@@ -21,7 +21,8 @@ import AgentContextGauge from "./AgentContextGauge.vue";
 import AgentBookMark from "./AgentBookMark.vue";
 import AgentRecentStudy from "./AgentRecentStudy.vue";
 import AgentSelection from "./AgentSelection.vue";
-import AgentCopyReply from "./AgentCopyReply.vue";
+import AgentMessageActions from "./AgentMessageActions.vue";
+import { messageQuoteExcerpt } from "../../markdown/plainText";
 import { useTranscriptScroll } from "./useTranscriptScroll";
 import type { AgentStudyFlow } from "../../composables/useAgentStudy";
 import AgentHistory from "./AgentHistory.vue";
@@ -35,7 +36,7 @@ import AgentAutonomyNotice from "./AgentAutonomyNotice.vue";
 import VirtualScrollbar from "../VirtualScrollbar.vue";
 const props = defineProps<{
   session: AgentSession | null; sessions: AgentSession[]; run: AgentRun | null; draft: string;
-  selectedPaths: string[]; providerId: string; providers: ProviderSummary[]; notes: NoteSummary[];
+  selectedPaths: string[]; quotedMessage?: AgentMessageQuote | null; providerId: string; providers: ProviderSummary[]; notes: NoteSummary[];
   memory: string; error: string; loading: boolean; sending: boolean; aiGrading: boolean;
   answeringCardOperation?: string | null;
   suspended?: boolean; study?: AgentStudyFlow; wordGroups?: Array<{ path: string; title: string }>;
@@ -45,8 +46,9 @@ const props = defineProps<{
   reviewFlow: (message: AgentMessage) => ReviewSessionFlow;
 }>();
 const emit = defineEmits<{
-  send: [text: string]; stop: []; newSession: []; session: [id: string]; close: []; settings: [];
+  send: [text: string]; regenerate: [messageId: string]; stop: []; newSession: []; session: [id: string]; close: []; settings: [];
   draft: [text: string]; scope: [paths: string[]]; deleteSession: [id: string]; action: [name: string, value: string];
+  clearQuote: []; quote: [quote: AgentMessageQuote]; branch: [messageId: string]; deleteMessage: [messageId: string];
   memory: [content: string]; collected: [result: AppendWordGroupResult];
   pasteImages: [files: File[]]; removeImage: [index: number];
   adopt: [messageId: string, ids: string[]]; dismissDrafts: [messageId: string];
@@ -126,7 +128,73 @@ watch(detailsOpen, (open, _, cleanup) => {
 // 新快照、取消和切换授权都替换调用列表，旧详情不能跟随到新任务。
 watch(() => props.study?.state.calls, () => { detailsOpen.value = false; });
 // 工作区可能早于持有组合函数的父组件销毁。
-onBeforeUnmount(() => props.study?.cancel?.());
+onBeforeUnmount(() => { clearTimeout(highlightTimer); props.study?.cancel?.(); });
+const messageActionBusy = computed(() => blocked.value || studyBusy.value);
+const regenerateDisabled = computed(() => messageActionBusy.value || !ready.value || !!props.readingImages);
+const highlightedMessage = ref("");
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** 仅允许对已落盘消息执行引用、分支和删除，避免流式临时节点引用失效。 */
+function isPersistedMessage(message: AgentMessage): boolean {
+  return Boolean(props.session?.messages.some(item => item.id === message.id));
+}
+
+/** 只要该消息之前存在已落盘的用户提问，即可倒回该轮重新生成。 */
+function canRegenerateMessage(message: AgentMessage): boolean {
+  const messages = props.session?.messages ?? [];
+  const index = messages.findIndex(item => item.id === message.id);
+  if (index < 0) return false;
+  for (let i = index; i >= 0; i -= 1) {
+    if (messages[i].role === "user" && messages[i].kind === "text") return true;
+  }
+  return false;
+}
+
+/** 该消息之后是否还有新的用户轮次；有后续轮次时需轻量确认再倒回重答。 */
+function hasLaterTurns(message: AgentMessage): boolean {
+  const messages = props.session?.messages ?? [];
+  const index = messages.findIndex(item => item.id === message.id);
+  if (index < 0) return false;
+  return messages.slice(index + 1).some(item => item.role === "user" && item.kind === "text");
+}
+
+/** 仅当用户消息位于对话末尾（如删除旧回复后）才在用户气泡下显示快捷重新生成。 */
+function isTrailingUserMessage(message: AgentMessage): boolean {
+  const messages = props.session?.messages ?? [];
+  return messages.length > 0 && messages[messages.length - 1].id === message.id;
+}
+
+/** 读取已发用户消息携带的引用元数据，缺字段或空摘要按无引用处理。 */
+function messageQuote(message: AgentMessage): AgentMessageQuote | null {
+  const raw = message.data?.quote as Record<string, unknown> | undefined;
+  if (!raw || typeof raw.messageId !== "string" || typeof raw.excerpt !== "string" || !raw.excerpt.trim()) return null;
+  return { messageId: raw.messageId, role: raw.role === "user" ? "user" : "assistant", excerpt: raw.excerpt };
+}
+
+/** 填充输入框顶部引用条并聚焦输入框，保留用户已有草稿。 */
+function quoteMessage(message: AgentMessage): void {
+  const excerpt = messageQuoteExcerpt(message.content);
+  if (!excerpt) return;
+  emit("quote", {
+    messageId: message.id,
+    role: message.role === "user" ? "user" : "assistant",
+    excerpt,
+  });
+  void nextTick(() => composer.value?.querySelector("textarea")?.focus());
+}
+
+/** 点击气泡顶部引用条平滑定位到原消息并短暂高亮；原消息已被删除时静默忽略。 */
+function jumpToMessage(messageId: string): void {
+  const container = scroll.value;
+  if (!container) return;
+  const target = Array.from(container.querySelectorAll<HTMLElement>("[data-message-id]"))
+    .find(el => el.dataset.messageId === messageId);
+  if (!target) return;
+  target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  highlightedMessage.value = messageId;
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => { highlightedMessage.value = ""; }, 1600);
+}
 const { batches, active: activeBatch, choose, closeSelection } = useAgentDraftSelection(() => props.session);
 // 破坏性操作只来自实时运行，历史消息和普通保存请求不能生成删除按钮。
 const deletion = computed(() => {
@@ -237,7 +305,10 @@ function selectHistory(id: string): void {
   if (window.innerWidth < 768) historyOpen.value = false;
 }
 watch([() => props.run?.sequence, () => historyMessages.value.length, () => timeline.value.length], followOutput, { flush: 'post' });
-watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.value = false; });
+watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.value = false; highlightedMessage.value = ''; });
+watch(() => props.session?.messages, messages => {
+  if (selectedReview.value && !messages?.some(item => item.id === selectedReview.value)) selectedReview.value = '';
+});
 </script>
 <template>
   <section class="agent-workspace relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" aria-label="学习 Agent 工作区" @keydown.esc="cancelDecision">
@@ -273,9 +344,36 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
           <AgentRecentStudy v-if="recent.length" :topics="recent" :disabled="blocked || !ready || !!readingImages"
             @send="emit('send', $event)" @note="emit('action', 'note', $event)" />
         </div>
-        <article v-for="{ message, following } in timeline" :key="message.id" class="min-w-0" :aria-label="['agent_message', 'goal_round'].includes(message.kind) ? '任务状态' : message.role === 'user' ? '你' : '学习 Agent'" :class="message.role === 'user' && message.kind !== 'agent_message' ? 'ml-auto w-fit max-w-[80%] rounded-[22px] bg-bg-side px-5 py-3' : 'w-full'">
-          <AgentImages v-if="message.role === 'user'" :images="messageImages(message)" />
-          <template v-if="message.kind === 'review'">
+        <article v-for="{ message, following } in timeline" :key="message.id" :data-message-id="message.id" class="min-w-0" :aria-label="['agent_message', 'goal_round'].includes(message.kind) ? '任务状态' : message.role === 'user' ? '你' : '学习 Agent'" :class="[message.role === 'user' && message.kind !== 'agent_message' ? 'ml-auto flex max-w-[80%] flex-col items-end' : 'w-full', highlightedMessage === message.id ? 'msg-highlight' : '']">
+          <template v-if="message.role === 'user' && message.kind === 'text'">
+            <div class="w-fit max-w-full rounded-[22px] bg-bg-side px-5 py-3">
+              <button v-if="messageQuote(message)" type="button" class="quote-chip mb-2 flex w-full items-start gap-1.5 rounded-lg border-l-2 border-accent bg-bg-paper/70 px-2.5 py-1.5 text-left text-[12px] text-ink-2 hover:bg-bg-paper" @click="jumpToMessage(messageQuote(message)!.messageId)">
+                <AtSign :size="12" class="mt-0.5 shrink-0 text-accent-strong" aria-hidden="true" />
+                <span class="line-clamp-2 break-words">{{ messageQuote(message)!.role === 'user' ? '你' : '学习 Agent' }}：{{ messageQuote(message)!.excerpt }}</span>
+              </button>
+              <AgentImages :images="messageImages(message)" />
+              <div v-if="message.content" :data-agent-reply="message.id">
+                <AgentText :text="message.content" :animate="false" @progress="followOutput" @note="emit('action', 'note', $event)" />
+              </div>
+            </div>
+            <AgentMessageActions
+              v-if="isPersistedMessage(message)"
+              align="right"
+              :text="message.content"
+              :can-copy="!!message.content"
+              :can-regenerate="isTrailingUserMessage(message)"
+              :regenerate-disabled="regenerateDisabled"
+              :can-quote="!!message.content"
+              :can-branch="true"
+              :can-delete="true"
+              :busy="messageActionBusy"
+              @regenerate="emit('regenerate', message.id)"
+              @quote="quoteMessage(message)"
+              @branch="emit('branch', message.id)"
+              @delete="emit('deleteMessage', message.id)"
+            />
+          </template>
+          <template v-else-if="message.kind === 'review'">
             <AgentReview v-if="message.id === activeReview && !running && !suspended" :key="JSON.stringify([session?.id, message.id, selectedPaths, session?.selectedPaths])" :flow="reviewFlow(message)" :ai-grading="aiGrading"
               :study-enabled="!!study && ready" :study-busy="studyDisabled" :study-label="studyBusy && !study?.state.compacting ? studyLabel : undefined" @study="study?.generate()"
               @summary="emit('send', $event)" @generate="emit('send', '请帮助我从允许范围内的笔记生成学习卡片')" />
@@ -290,10 +388,37 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
           <AgentAutonomyNotice v-else-if="['agent_message', 'goal_round'].includes(message.kind)" :message="message" />
           <component :is="renderers[message.kind]" v-else-if="renderers[message.kind]" :message="message" :disabled="running" @action="(name: string, value: string) => emit('action', name, value)" />
           <template v-else>
-            <div :data-agent-reply="(message.role === 'assistant' || message.role === 'user') && message.kind === 'text' ? message.id : undefined">
+            <div :data-agent-reply="message.role === 'assistant' && message.kind === 'text' ? message.id : undefined">
               <AgentText :text="message.content" :animate="animateMessage(message)" @progress="followOutput" @note="emit('action', 'note', $event)" />
             </div>
-            <AgentCopyReply v-if="message.role === 'assistant' && message.kind === 'text' && message.content" :text="message.content" />
+            <AgentMessageActions
+              v-if="message.role === 'assistant' && message.kind === 'text' && message.content"
+              align="left"
+              :text="message.content"
+              :can-copy="true"
+              :can-regenerate="canRegenerateMessage(message)"
+              :confirm-regenerate="hasLaterTurns(message)"
+              :regenerate-disabled="regenerateDisabled"
+              :can-quote="isPersistedMessage(message)"
+              :can-branch="isPersistedMessage(message)"
+              :can-delete="isPersistedMessage(message)"
+              :busy="messageActionBusy"
+              @regenerate="emit('regenerate', message.id)"
+              @quote="quoteMessage(message)"
+              @branch="emit('branch', message.id)"
+              @delete="emit('deleteMessage', message.id)"
+            />
+            <AgentMessageActions
+              v-else-if="['status', 'interrupted'].includes(message.kind) && isPersistedMessage(message)"
+              align="left"
+              :can-regenerate="canRegenerateMessage(message)"
+              :confirm-regenerate="hasLaterTurns(message)"
+              :regenerate-disabled="regenerateDisabled"
+              :can-delete="true"
+              :busy="messageActionBusy"
+              @regenerate="emit('regenerate', message.id)"
+              @delete="emit('deleteMessage', message.id)"
+            />
           </template>
         </article>
         <div v-if="running && !deletion" class="space-y-3" role="status">
@@ -318,8 +443,8 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
       </div>
       <AgentCardDecision v-if="decision" :key="decision.action === 'adopt' ? decision.messageId : decision.operationId"
         :decision="decision" :busy="decisionBusy" @decide="decideCards" @inspect="inspectDrafts" />
-      <AgentComposer :key="session?.id" class="mx-auto w-full max-w-[760px]" :draft="draft" :selected-paths="selectedPaths" :notes="notes" :ready="ready" :running="running" :loading="loading || !!study?.state.compacting" :error="error"
-        :images="images" :reading-images="readingImages" @paste-images="emit('pasteImages', $event)" @remove-image="emit('removeImage', $event)"
+      <AgentComposer :key="session?.id" class="mx-auto w-full max-w-[760px]" :draft="draft" :selected-paths="selectedPaths" :quoted-message="quotedMessage" :notes="notes" :ready="ready" :running="running" :loading="loading || !!study?.state.compacting" :error="error"
+        :images="images" :reading-images="readingImages" @paste-images="emit('pasteImages', $event)" @remove-image="emit('removeImage', $event)" @clear-quote="emit('clearQuote')"
         @send="emit('send', $event)" @stop="emit('stop')" @draft="emit('draft', $event)" @scope="emit('scope', $event)" @settings="emit('settings')">
         <template #context>
           <AgentContextGauge :usage="session?.contextUsage" :provider="provider" :can-compact="!!study && !empty && ready && !blocked && !studyDisabled" :busy="study?.state.compacting"
@@ -360,6 +485,7 @@ watch(() => props.session?.id, () => { selectedReview.value = ''; memoryOpen.val
 
 <style scoped>
 .agent-workspace :deep(.icon-btn) { width: 36px; height: 36px; border-radius: 50%; }
+.msg-highlight { border-radius: 16px; outline: 2px solid color-mix(in srgb, var(--qc-accent) 45%, transparent); outline-offset: 6px; transition: outline-color 300ms; }
 .agent-workspace :deep(button:disabled) { cursor: default; }
 header .icon-btn:disabled { opacity: 0.35; }
 .agent-workspace { container: agent / inline-size; }

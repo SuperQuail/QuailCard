@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./backend";
-import type { AgentChange, AgentChildInfo, AgentInput, AgentMemory, AgentObservation, AgentPendingWrite, AgentRun, AgentSession, AgentToolInspection } from "../domain/agent";
+import type { AgentChange, AgentChildInfo, AgentInput, AgentMemory, AgentObservation, AgentPendingWrite, AgentRegenerateInput, AgentRun, AgentSession, AgentToolInspection } from "../domain/agent";
 
 /** 浏览器仅使用独立演示数据，真实工具执行始终在后端。 */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -31,8 +31,18 @@ export function interruptChild(runId: string, childId: string): Promise<void> { 
 export function messageChild(runId: string, childId: string, message: string): Promise<void> { return call("agent_message_child", { runId, childId, message }); }
 /** 删除仅针对会话记录，笔记与卡片保留。 */
 export function deleteSession(id: string): Promise<void> { return call("agent_delete_session", { id }); }
+/** 删除单条已落盘消息，返回更新后的安全会话投影。 */
+export function deleteMessage(sessionId: string, messageId: string): Promise<AgentSession> {
+  return call("agent_delete_message", { sessionId, messageId });
+}
+/** 从指定消息分叉出新会话，原会话保持不变。 */
+export function branchSession(sessionId: string, messageId: string): Promise<AgentSession> {
+  return call("agent_branch_session", { sessionId, messageId });
+}
 /** 后端登记完成才返回任务身份。 */
 export function send(input: AgentInput): Promise<AgentRun> { return call("agent_send", { input }); }
+/** 重新生成指定消息所属轮次，复用原用户提问与附件。 */
+export function regenerate(input: AgentRegenerateInput): Promise<AgentRun> { return call("agent_regenerate", { input }); }
 /** 查询完整快照供重连恢复。 */
 export function status(id: string): Promise<AgentRun> { return call("agent_status", { id }); }
 /** 停止未完成工作，保留已完成改动。 */

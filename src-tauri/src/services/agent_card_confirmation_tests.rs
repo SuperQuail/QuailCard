@@ -92,6 +92,7 @@ async fn card_turn(
         provider_id: "test".into(),
         selected_paths: vec!["a.md".into(), "b.md".into()],
         images: vec![],
+        quote_message_id: None,
     };
     let tasks = AgentTasks::default();
     let (control, _) = tasks

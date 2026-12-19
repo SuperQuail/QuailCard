@@ -26,6 +26,8 @@ fn session_write_lock() -> Result<std::sync::MutexGuard<'static, ()>, CommandErr
 mod changes;
 #[path = "agent_children.rs"]
 mod children;
+#[path = "agent_messages.rs"]
+mod messages;
 #[path = "agent_observation.rs"]
 mod observation;
 #[path = "agent_progress.rs"]
@@ -120,6 +122,16 @@ impl AgentFiles {
         Ok(session)
     }
 
+    /// 持有 session_write_lock 后写入完整会话格式并刷新观察缓存。
+    fn write_session_locked(&self, session: &AgentSession) -> Result<(), CommandError> {
+        let path = self.record_path("sessions", &session.id)?;
+        let mut session = session.clone();
+        session.format_version = 1;
+        self.invalidate_observation(&session.id)?;
+        envelope::save_json(&path, &session)?;
+        self.cache_saved_session(&session)
+    }
+
     /// 新会话先落盘，避免首次发送失败后丢失会话身份。
     pub(crate) fn create_session(&self) -> Result<AgentSession, CommandError> {
         let _guard = session_write_lock()?;
@@ -130,9 +142,7 @@ impl AgentFiles {
             updated_at: now_timestamp(),
             ..Default::default()
         };
-        self.invalidate_observation(&session.id)?;
-        envelope::save_json(&self.record_path("sessions", &session.id)?, &session)?;
-        self.cache_saved_session(&session)?;
+        self.write_session_locked(&session)?;
         Ok(session)
     }
 

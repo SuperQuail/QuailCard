@@ -1,4 +1,4 @@
-import type { AgentSession, AgentRun, AgentInput } from "../../domain/agent";
+import type { AgentSession, AgentRun, AgentInput, AgentRegenerateInput } from "../../domain/agent";
 const sessions: AgentSession[] = [];
 let memory = "";
 let revision = 0;
@@ -18,6 +18,38 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     const index = sessions.findIndex(session => session.id === args.id);
     if (index >= 0) sessions.splice(index, 1);
   },
+  agent_delete_message: args => {
+    const session = sessions.find(item => item.id === args.sessionId);
+    if (!session) throw new Error("会话不存在");
+    const index = session.messages.findIndex(message => message.id === args.messageId);
+    if (index < 0) throw new Error("消息不存在");
+    session.messages.splice(index, 1);
+    if (!session.messages.length) session.title = "新会话";
+    session.updatedAt = Date.now() / 1000;
+    revision += 1;
+    return session;
+  },
+  agent_branch_session: args => {
+    const source = sessions.find(item => item.id === args.sessionId);
+    if (!source) throw new Error("会话不存在");
+    const cut = source.messages.findIndex(message => message.id === args.messageId);
+    if (cut < 0) throw new Error("消息不存在");
+    const base = source.title.replace(/ · 分支$/, "").trim() || "新会话";
+    const branch: AgentSession = {
+      formatVersion: 1,
+      id: crypto.randomUUID(),
+      title: `${base.slice(0, 27)} · 分支`,
+      updatedAt: Date.now() / 1000,
+      messages: structuredClone(source.messages.slice(0, cut + 1)),
+      summary: "",
+      selectedPaths: [...source.selectedPaths],
+      branchedFromSessionId: source.id,
+      branchedFromMessageId: String(args.messageId),
+    };
+    sessions.unshift(branch);
+    revision += 1;
+    return branch;
+  },
   agent_observe_session: args => {
     if (args.childId) throw new Error("子代理详情需要桌面应用");
     const session = sessions.find(item => item.id === args.sessionId);
@@ -30,7 +62,26 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     const input = args.input as AgentInput;
     const session = sessions.find(s => s.id === input.sessionId)!;
     session.title = input.content.slice(0, 24) || "图片对话";
-    session.messages.push({ id: crypto.randomUUID(), role: "user", kind: "text", content: input.content, data: { images: input.images ?? [] } }, { id: crypto.randomUUID(), role: "assistant", kind: "text", content: "这是浏览器演示。请在桌面应用中配置模型，即可检索笔记、直接修改文件并开展学习。", data: null });
+    const quoted = input.quoteMessageId ? session.messages.find(m => m.id === input.quoteMessageId && m.kind === "text") : undefined;
+    const data: Record<string, unknown> = { images: input.images ?? [] };
+    if (quoted) data.quote = { messageId: quoted.id, role: quoted.role === "user" ? "user" : "assistant", excerpt: quoted.content.replace(/\s+/g, " ").trim().slice(0, 200) };
+    session.messages.push({ id: crypto.randomUUID(), role: "user", kind: "text", content: input.content, data }, { id: crypto.randomUUID(), role: "assistant", kind: "text", content: "这是浏览器演示。请在桌面应用中配置模型，即可检索笔记、直接修改文件并开展学习。", data: null });
+    run = { id: input.requestId, sessionId: input.sessionId, state: "completed", sequence: 1, text: "", phase: "演示完成", pendingWrite: null, pendingWriteId: null, error: null, reasoning: "", reasoningMessageId: "" }; return run;
+  },
+  agent_regenerate: args => {
+    revision += 1;
+    const input = args.input as AgentRegenerateInput;
+    const session = sessions.find(s => s.id === input.sessionId);
+    if (!session) throw new Error("会话不存在");
+    const target = session.messages.findIndex(m => m.id === input.messageId);
+    if (target < 0) throw new Error("消息不存在");
+    let userIdx = -1;
+    for (let i = target; i >= 0; i -= 1) {
+      if (session.messages[i].role === "user" && session.messages[i].kind === "text") { userIdx = i; break; }
+    }
+    if (userIdx < 0) throw new Error("找不到对应的用户提问");
+    session.messages.splice(userIdx + 1);
+    session.messages.push({ id: crypto.randomUUID(), role: "assistant", kind: "text", content: "这是重新生成的浏览器演示回复。", data: null });
     run = { id: input.requestId, sessionId: input.sessionId, state: "completed", sequence: 1, text: "", phase: "演示完成", pendingWrite: null, pendingWriteId: null, error: null, reasoning: "", reasoningMessageId: "" }; return run;
   },
   agent_status: () => run,

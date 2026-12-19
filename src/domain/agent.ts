@@ -8,6 +8,14 @@ export interface AgentSession {
   /** 新增字段可缺省以兼容旧会话；续轮许可不属于持久化契约。 */
   goal?: Goal | null; plan?: Plan; parentSessionId?: string | null;
   delegationDepth?: number; completedMessageCount?: number; children?: string[];
+  /** 由哪条会话及消息分叉而来，仅用于界面标识。 */
+  branchedFromSessionId?: string | null; branchedFromMessageId?: string | null;
+}
+/** 历史消息引用摘要：前端仅提交 messageId，已发送气泡只展示脱敏后的精简预览。 */
+export interface AgentMessageQuote {
+  messageId: string;
+  role: "user" | "assistant";
+  excerpt: string;
 }
 /** 消息显示数据不包含供应商凭据与推理内容。 */
 export interface AgentMessage {
@@ -18,6 +26,11 @@ export interface AgentMessage {
 export interface AgentInput {
   sessionId: string; requestId: string; content: string; providerId: string; selectedPaths: string[];
   images?: NonNullable<import("./generation").GenerationInput["images"]>;
+  quoteMessageId?: string | null;
+}
+/** 重新生成不回传正文与图片，由后端定位所属用户轮次并保留原输入。 */
+export interface AgentRegenerateInput {
+  sessionId: string; messageId: string; requestId: string; providerId: string; selectedPaths: string[];
 }
 /** 仅来自当前任务的真实预览。前端只能答复操作身份，不回传路径、数量或待删卡片。 */
 export interface AgentCardConfirmation {

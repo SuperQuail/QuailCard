@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, Settings, Square, X } from "@lucide/vue";
+import { ArrowUp, AtSign, Settings, Square, X } from "@lucide/vue";
 import type { NoteSummary } from "../../domain/types";
-import type { AgentImage } from "../../domain/agent";
+import type { AgentImage, AgentMessageQuote } from "../../domain/agent";
 import { clipboardImages } from "../../services/agentImages";
 import { looksLikeBilibili } from "../../services/videoLink";
 import AgentImages from "./AgentImages.vue";
@@ -30,11 +30,13 @@ const selectedScroll = ref<HTMLElement | null>(null);
 
 const props = defineProps<{
   draft: string; selectedPaths: string[];
+  quotedMessage?: AgentMessageQuote | null;
   images?: AgentImage[]; readingImages?: boolean;
   notes: NoteSummary[]; ready: boolean; running: boolean; loading: boolean; error: string;
 }>();
 const emit = defineEmits<{
   send: [text: string]; stop: []; draft: [text: string]; scope: [paths: string[]];
+  clearQuote: [];
   settings: [];
   pasteImages: [files: File[]]; removeImage: [index: number];
 }>();
@@ -272,6 +274,14 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
         </span>
       </div>
       <VirtualScrollbar :target="selectedScroll" />
+      <div v-if="quotedMessage" class="quote-preview mb-2 flex items-start gap-2 rounded-xl border-l-2 border-accent bg-bg-side px-3 py-2 text-[12px] text-ink-2" role="region" aria-label="引用消息预览">
+        <AtSign :size="13" class="mt-0.5 shrink-0 text-accent-strong" aria-hidden="true" />
+        <div class="min-w-0 flex-1">
+          <span class="mr-1.5 font-medium text-ink">{{ quotedMessage.role === 'user' ? '引用「你」' : '引用「学习 Agent」' }}</span>
+          <span class="line-clamp-2 break-words text-ink-2">{{ quotedMessage.excerpt }}</span>
+        </div>
+        <button type="button" class="grid size-6 shrink-0 place-items-center rounded hover:bg-bg-hover" aria-label="取消引用消息" title="取消引用" @click="emit('clearQuote')"><X :size="13" /></button>
+      </div>
       <AgentImages :images="images ?? []" editable :disabled="running || readingImages" @remove="emit('removeImage', $event)" />
       <p v-if="readingImages" class="px-2 text-[12px] text-ink-2" role="status">正在读取图片…</p>
       <p v-if="videoLinkHint" class="px-2 text-[12px] text-ink-2" role="status">

@@ -115,6 +115,7 @@ impl ChildExecutor for OwnedFactory {
                 provider_id: "fake-owned".into(),
                 selected_paths: session.selected_paths.clone(),
                 images: vec![],
+                quote_message_id: None,
             };
             let model = OwnedModel { session: session.clone(), signals, calls: AtomicUsize::new(0) };
             // 孙开始前确保兄弟已落盘；等待不持模型槽，取消测试不依赖调度顺序。
@@ -196,6 +197,7 @@ impl Harness {
             provider_id: "fake-owned".into(),
             selected_paths: root.selected_paths.clone(),
             images: vec![],
+            quote_message_id: None,
         };
         let (control, _) = AgentTasks::default().register("test", "vault", &input.request_id, &root.id).unwrap();
         let (release, receive) = oneshot::channel();

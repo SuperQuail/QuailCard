@@ -81,6 +81,7 @@ async fn run_script(
         provider_id: "test".into(),
         selected_paths: vec![],
         images: vec![],
+        quote_message_id: None,
     };
     let tasks = AgentTasks::default();
     let (control, _) = tasks

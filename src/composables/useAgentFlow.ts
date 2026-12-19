@@ -1,4 +1,4 @@
-import { deleteAgentSession, agentState, openAgent, sendAgentMessage, selectAgentSession, stopAgent, showAgentChange, undoAgent, saveAgentMemory, adoptAgentCards } from "../services/stores/agentStore";
+import { deleteAgentSession, deleteAgentMessage, branchAgentSession, quoteAgentMessage, clearAgentQuote, regenerateAgentMessage, agentState, openAgent, sendAgentMessage, selectAgentSession, stopAgent, showAgentChange, undoAgent, saveAgentMemory, adoptAgentCards } from "../services/stores/agentStore";
 import { expandAgentScope } from "../domain/agentScope";
 import { agentReviewFlow } from "../services/agentReview";
 import { useAgentStudy } from "./useAgentStudy";
@@ -40,6 +40,14 @@ export function useAgentFlow(options: { selectNote: (path: string) => Promise<vo
   }
   /** 停止失败保留任务状态供用户重试。 */
   async function stop(): Promise<void> { try { await stopAgent(); } catch (error) { agentState.error = resolveError(error); } }
-  return { study: useAgentStudy(options.showToast, path => action("note", path)), ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory,
+  /** 创建分支并提示切换结果。 */
+  async function branch(messageId: string): Promise<void> {
+    if (await branchAgentSession(messageId)) options.showToast("已创建分支会话");
+  }
+  /** 删除单条消息后提示结果，笔记与卡片保持不变。 */
+  async function removeMessage(messageId: string): Promise<void> {
+    if (await deleteAgentMessage(messageId)) options.showToast("已删除消息");
+  }
+  return { study: useAgentStudy(options.showToast, path => action("note", path)), ...agentChildDetail, refreshChildren: agentChildren.refreshChildren, interruptChild: agentChildren.interruptChild, messageChild: agentChildren.messageChild, resumeGoal: agentChildren.resumeGoal, state: agentState, pasteImages: pasteAgentImages, removeImage: removeAgentImage, open: openAgent, send: sendAgentMessage, regenerate: regenerateAgentMessage, select: selectAgentSession, deleteSession: deleteAgentSession, quoteMessage: quoteAgentMessage, clearQuote: clearAgentQuote, branchSession: branch, deleteMessage: removeMessage, stop, action, reviewFlow, undo: undoAgent, saveMemory: saveAgentMemory,
     adopt: adoptAgentCards, dismissDrafts: dismissAgentCardDrafts, resolveCardConfirmation: resolveAgentCardConfirmation };
 }

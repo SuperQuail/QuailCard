@@ -329,6 +329,7 @@ async fn execute_fixture(
         provider_id: "test".into(),
         selected_paths: scope,
         images: vec![],
+        quote_message_id: None,
     };
     let tasks = AgentTasks::default();
     let (control, _) = tasks
@@ -643,6 +644,7 @@ async fn cancellation_before_editor_ack_does_not_write() {
         images: vec![],
         provider_id: "test".into(),
         selected_paths: vec![],
+        quote_message_id: None,
     };
     let model = FakeModel {
         replies: Mutex::new(

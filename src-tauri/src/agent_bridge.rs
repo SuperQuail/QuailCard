@@ -1,6 +1,6 @@
 //! 应用组合根：把具体存储、认证与 Agent 端口连接起来。
 use crate::{
-    agent_models::{AgentChange, AgentInput, AgentRun},
+    agent_models::{AgentChange, AgentInput, AgentRegenerateInput, AgentRun},
     ai::agent::ConfiguredAgentModel,
     error::CommandError,
     models::ProviderConfig,
@@ -28,6 +28,26 @@ pub(crate) fn files(app: &tauri::AppHandle) -> Result<AgentFiles, CommandError> 
 pub(crate) fn delete_session(app: &tauri::AppHandle, id: &str) -> Result<(), CommandError> {
     app.state::<AgentTasks>().ensure_idle()?;
     files(app)?.delete_session(id)
+}
+
+/// 仅在闲置时移除单条消息，防止与进行中的轮次产生写入竞态。
+pub(crate) fn delete_message(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    message_id: &str,
+) -> Result<crate::agent_models::AgentSession, CommandError> {
+    app.state::<AgentTasks>().ensure_idle()?;
+    files(app)?.delete_message(session_id, message_id)
+}
+
+/// 仅在闲置时从指定消息分叉新会话，原会话历史保持不变。
+pub(crate) fn branch_session(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    message_id: &str,
+) -> Result<crate::agent_models::AgentSession, CommandError> {
+    app.state::<AgentTasks>().ensure_idle()?;
+    files(app)?.branch_session(session_id, message_id)
 }
 
 type CredentialLoader = for<'a> fn(
@@ -94,6 +114,60 @@ pub(crate) async fn model(
     ))
 }
 
+/// 统一的后台运行派发，供正常发送与重新生成共用，保持取消、异常收尾与持久化一致。
+fn spawn_execution(
+    app: tauri::AppHandle,
+    repository: AgentFiles,
+    mut session: crate::agent_models::AgentSession,
+    input: AgentInput,
+    task_control: std::sync::Arc<crate::services::agent_tasks::AgentControl>,
+    settings: crate::agent_execution_settings::AgentExecutionSettings,
+) {
+    tauri::async_runtime::spawn(async move {
+        // 认证阶段允许直接取消；执行阶段必须协作收尾而非丢弃 future。
+        let configured = tokio::select! { biased;
+            _ = task_control.cancelled() => Err(CommandError::new("AGENT_CANCELLED", "已停止")),
+            result = model(&app, &input.provider_id, &session.id) => result,
+        };
+        let result = match configured {
+            Ok((model, learning)) => {
+                crate::agent_child_executor::execute_root(
+                    &app,
+                    model,
+                    learning,
+                    &mut session,
+                    &input,
+                    task_control.clone(),
+                    settings,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        let mut result = result;
+        if session
+            .messages
+            .iter()
+            .any(|message| message.kind == "running")
+        {
+            session.messages.retain(|message| message.kind != "running");
+            if let Err(error) = &result {
+                session.messages.push(crate::agent_models::AgentMessage {
+                    id: uuid::Uuid::now_v7().to_string(),
+                    role: "assistant".into(),
+                    kind: "status".into(),
+                    content: error.message.clone(),
+                    data: serde_json::Value::Null,
+                });
+            }
+            if let Err(error) = repository.save_session(&session) {
+                result = Err(error);
+            }
+        }
+        task_control.complete(result.as_ref().err());
+    });
+}
+
 /// 先登记任务再派发后台执行，取消和快速重试不会产生重复写入。
 pub(crate) async fn start(
     app: tauri::AppHandle,
@@ -150,50 +224,45 @@ pub(crate) async fn start(
             control.complete(Some(&error));
             return Err(error);
         }
-        let task_control = control.clone();
-        tauri::async_runtime::spawn(async move {
-            // 认证阶段允许直接取消；执行阶段必须协作收尾而非丢弃 future。
-            let configured = tokio::select! { biased;
-                _ = task_control.cancelled() => Err(CommandError::new("AGENT_CANCELLED", "已停止")),
-                result = model(&app, &input.provider_id, &session.id) => result,
-            };
-            let result = match configured {
-                Ok((model, learning)) => {
-                    crate::agent_child_executor::execute_root(
-                        &app,
-                        model,
-                        learning,
-                        &mut session,
-                        &input,
-                        task_control.clone(),
-                        settings,
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-            let mut result = result;
-            if session
-                .messages
-                .iter()
-                .any(|message| message.kind == "running")
-            {
-                session.messages.retain(|message| message.kind != "running");
-                if let Err(error) = &result {
-                    session.messages.push(crate::agent_models::AgentMessage {
-                        id: uuid::Uuid::now_v7().to_string(),
-                        role: "assistant".into(),
-                        kind: "status".into(),
-                        content: error.message.clone(),
-                        data: serde_json::Value::Null,
-                    });
-                }
-                if let Err(error) = repository.save_session(&session) {
-                    result = Err(error);
-                }
+        spawn_execution(app, repository, session, input, control.clone(), settings);
+    }
+    Ok(control.snapshot())
+}
+
+/// 重新生成指定消息所属轮次：先登记任务与倒回历史，再复用统一后台执行链。
+pub(crate) async fn regenerate(
+    app: tauri::AppHandle,
+    owner: String,
+    input: AgentRegenerateInput,
+) -> Result<AgentRun, CommandError> {
+    uuid::Uuid::parse_str(&input.request_id)
+        .map_err(|_| CommandError::validation("请求 ID 无效"))?;
+    let settings = app.state::<Storage>().agent_execution_settings().await?;
+    let root = app
+        .state::<VaultState>()
+        .root()?
+        .ok_or_else(|| CommandError::new("VAULT_NOT_OPEN", "请先打开知识库"))?;
+    let repository = AgentFiles::new(&root)?;
+    let validated_paths = repository.validate_selection(&input.selected_paths)?;
+    if app.state::<VaultState>().root()?.as_ref() != Some(&root) {
+        return Err(CommandError::validation("知识库已切换，请重新选择资料"));
+    }
+    let root_text = root.to_string_lossy();
+    let (control, fresh) = app.state::<AgentTasks>().register(
+        &owner,
+        &root_text,
+        &input.request_id,
+        &input.session_id,
+    )?;
+    if fresh {
+        let (session, rebuilt) = match repository.prepare_regenerate(&input, &validated_paths) {
+            Ok(pair) => pair,
+            Err(error) => {
+                control.complete(Some(&error));
+                return Err(error);
             }
-            task_control.complete(result.as_ref().err());
-        });
+        };
+        spawn_execution(app, repository, session, rebuilt, control.clone(), settings);
     }
     Ok(control.snapshot())
 }
