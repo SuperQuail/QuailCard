@@ -217,7 +217,7 @@ async fn read_layout(file: &mut tokio::fs::File, file_len: u64) -> Result<WavLay
             return Err(invalid_audio());
         }
         if &header[..4] == b"fmt " {
-            if size < 16 || size > 1024 {
+            if !(16..=1024).contains(&size) {
                 return Err(invalid_audio());
             }
             let mut payload = vec![0u8; size as usize];
