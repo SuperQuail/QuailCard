@@ -12,6 +12,7 @@ import { createVideoLogin } from "./videoLogin";
 import { chooseQuality, inputPage } from "./videoSelection";
 import { createVideoTasks } from "./videoTasks";
 import { createVideoResources } from "./videoResources";
+import { isAndroid } from "../platform";
 
 /** 视频工作区状态；异步控制器只接收各自所需状态。 */
 export const videoState = reactive({
@@ -25,6 +26,11 @@ export const videoState = reactive({
   history: [] as VideoTaskHistory[], historyError: "",
   avatar: "",
 });
+
+// Android 不提供截图；平台标识异步到达时也先收敛，随后设置加载仍不得把它改回 true。
+watch(isAndroid, android => {
+  if (android) videoState.screenshots = false;
+}, { immediate: true });
 /** 视频工具登录态的本地缓存键：记住最近一次已登录的昵称与头像，避免每次进入页面都重新请求。 */
 const LOGIN_CACHE_KEY = "quailcard.videoLogin";
 
@@ -158,7 +164,9 @@ export async function probeLink(preserve = false): Promise<void> {
     const first = probe.pages.find(page => page.page === selected) ?? probe.pages[0];
     videoState.pages = retained.length ? retained : first ? [first.page] : [];
     // mode 是用户偏好：首次解析与重新解析都不重置，避免换链接后丢失输出模式。
-    if (!previous) videoState.screenshots = videoState.settings?.screenshotsEnabled ?? true;
+    if (!previous) {
+      videoState.screenshots = !isAndroid.value && (videoState.settings?.screenshotsEnabled ?? true);
+    }
   } catch (error) {
     if (epoch === probeGeneration) {
       videoState.error = resolveError(error);
@@ -188,7 +196,8 @@ export async function startTask(): Promise<void> {
   }
   if (!activeProviderId.value) { videoState.error = "请先在设置中选择模型供应商"; return; }
   await tasks.start({ url: videoState.probeUrl, providerId: activeProviderId.value,
-    quality: videoState.quality, pages: [...videoState.pages], screenshots: videoState.screenshots,
+    quality: videoState.quality, pages: [...videoState.pages],
+    screenshots: !isAndroid.value && videoState.screenshots,
     forceTranscribe: videoState.forceTranscribe, mode: videoState.mode });
 }
 

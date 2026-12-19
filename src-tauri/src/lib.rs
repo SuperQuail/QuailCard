@@ -17,6 +17,7 @@ mod agent_video;
 mod agent_word_groups;
 mod agent_writes;
 mod ai;
+mod android_vault;
 #[cfg(test)]
 mod architecture_tests;
 mod attachment_commands;
@@ -27,6 +28,9 @@ mod card_generation;
 mod commands;
 mod commands_links;
 mod dictionary;
+#[cfg(target_os = "android")]
+mod dictionary_android;
+mod dictionary_staging;
 mod error;
 mod generation_commands;
 mod image_clipboard;
@@ -39,7 +43,10 @@ mod scheduler;
 mod services;
 mod storage;
 mod structured_update;
+mod user_file_access;
 mod vault;
+mod vault_archive;
+mod vault_archive_commands;
 mod vault_crypto;
 mod vaultfs;
 mod video;
@@ -51,12 +58,16 @@ mod voice_commands;
 mod word_group;
 mod word_group_commands;
 
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
-use tauri::{Manager, Runtime};
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
+use tauri::Runtime;
 use vaultfs::VaultState;
 
 /// 定位内置 ECDICT 词典文件：发布时读取打包资源，开发时回退到源码资源目录。
+#[cfg(not(target_os = "android"))]
 fn resolve_dictionary_path<R: Runtime>(
     app: &tauri::App<R>,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -68,19 +79,36 @@ fn resolve_dictionary_path<R: Runtime>(
     Ok(dev_path)
 }
 
+/** Android 根层返回键最后一步：前端已落盘草稿，这里结束 Activity；桌面没有调用入口。 */
+#[tauri::command]
+fn exit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// 创建并运行 QuailCard 的 Tauri 应用实例。
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init());
+    // Android 的自定义插件在后台线程复制词典资产，避免占用主线程。
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(dictionary_android::plugin());
+    // Android 音频由系统 MediaCodec 解码；桥接命令只在 Rust 侧调用，不暴露给前端。
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(video::media::android::plugin());
+    builder
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
             let storage = storage::Storage::open(&app_data_dir)?;
             let services = services::AppServices::new()?;
             tauri::async_runtime::block_on(services.initialize(&storage))?;
+            #[cfg(not(target_os = "android"))]
             let dictionary = dictionary::Dictionary::connect(&resolve_dictionary_path(app)?)?;
+            #[cfg(target_os = "android")]
+            let dictionary = dictionary::Dictionary::for_android(app.handle(), &app_data_dir);
             let speech = services::SpeechService::new(app_data_dir.join("speech"));
             let mcp_server = mcp::McpServerHandle::new(
                 &app_data_dir,
@@ -88,11 +116,21 @@ pub fn run() {
             )?;
             app.manage(storage);
             app.manage(services);
-            app.manage(dictionary);
+            app.manage(dictionary.clone());
             app.manage(speech);
             app.manage(mcp_server);
             app.manage(VaultState::new());
+            app.manage(vault_archive_commands::VaultImportSessions::default());
             app.manage(services::agent_tasks::AgentTasks::default());
+            #[cfg(target_os = "android")]
+            {
+                let dictionary = dictionary;
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = dictionary.ensure_ready().await {
+                        eprintln!("DICTIONARY_BACKGROUND_PREPARE_ERROR: {error}");
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -142,6 +180,14 @@ pub fn run() {
             attachment_commands::copy_note_attachment_image,
             attachment_commands::save_note_attachment_as,
             attachment_commands::reveal_note_attachment,
+            // Android 专属 Vault 与归档
+            vault_archive_commands::get_android_vault_state,
+            vault_archive_commands::create_android_vault,
+            vault_archive_commands::open_android_vault,
+            vault_archive_commands::prepare_android_vault_import,
+            vault_archive_commands::confirm_android_vault_import,
+            vault_archive_commands::cancel_android_vault_import,
+            vault_archive_commands::export_android_vault_zip,
             // Vault 与笔记
             commands::open_vault,
             commands::close_vault,
@@ -247,6 +293,7 @@ pub fn run() {
             mcp_commands::stop_mcp_server,
             mcp_commands::regenerate_mcp_token,
             mcp_commands::copy_mcp_client_config,
+            exit_app,
         ])
         .build(tauri::generate_context!())
         .expect("QuailCard 启动失败")

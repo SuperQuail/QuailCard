@@ -19,6 +19,7 @@ import StatusBar from "./components/StatusBar.vue";
 import ToastHost from "./components/ToastHost.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import VaultSetup from "./components/VaultSetup.vue";
+import AndroidVaultSetup from "./components/AndroidVaultSetup.vue";
 import AgentWorkspace from "./components/agent/AgentWorkspace.vue";
 import AgentDiff from "./components/agent/AgentDiff.vue";
 import AgentVideoGuidance from "./components/agent/AgentVideoGuidance.vue";
@@ -33,8 +34,13 @@ import { useNoteTabs } from "./composables/useNoteTabs";
 import { useReviewSessionFlow } from "./composables/useReviewSessionFlow";
 import { useTypingSessionFlow } from "./composables/useTypingSessionFlow";
 import { useToast } from "./composables/useToast";
+import { useVaultArchive } from "./composables/useVaultArchive";
+import { useAppLifecycle } from "./composables/useAppLifecycle";
+import { useAndroidBackButton } from "./composables/useAndroidBackButton";
+import { useVisualViewport } from "./composables/useVisualViewport";
+import { dispatchBackLayer } from "./composables/useBackLayer";
 import { countContentWords } from "./markdown/model";
-import { createCardDeck, createNoteFile, createWordGroup, clearSelectedNote, handleMcpVaultChanged, initialize, leaveVault, openVault, rescanVault, selectNote } from "./services/appState";
+import { createAndroidVault, createCardDeck, createNoteFile, createWordGroup, clearSelectedNote, handleMcpVaultChanged, initialize, leaveVault, openAndroidVault, openVault, rescanVault, selectNote } from "./services/appState";
 import { activeCardId, activeNoteCards, reloadActiveCards } from "./services/stores/cardStore";
 import { activeNoteContent, activeNotePath, extraFolders, findNote, notes, refreshNotes, renameNoteFile, renameFolder, createFolder, updateNoteDraft, notePersistence, noteOperationBusy, lastNotePathChange, savedAt } from "./services/stores/noteStore";
 import { remapNotePath } from "./domain/notePaths";
@@ -48,9 +54,10 @@ import { openLogin } from "./services/stores/videoStore";
 import { dismissVideoGuidance } from "./services/stores/agentStore";
 import { aiGradingEnabled, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
 import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, errorMessage as uiErrorMessage, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setTheme, setUpdateLinksOnRename, sidePanelTab, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
-import { attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
-import { applyMcpStatus, copyMcpClientConfig, mcpBusy, mcpSettings, mcpStatus, regenerateMcpToken, saveMcpSettings, startMcpServer, stopMcpServer } from "./services/stores/mcpStore";
-import { importWordList, isTauri, revealDataFolder } from "./api/backend";
+import { androidVaultExists, attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
+import { applyMcpStatus, copyMcpClientConfig, mcpBusy, mcpSettings, mcpStatus, refreshMcpStatus, regenerateMcpToken, saveMcpSettings, startMcpServer, stopMcpServer } from "./services/stores/mcpStore";
+import { exitApp, importWordList, isTauri, revealDataFolder } from "./api/backend";
+import { isAndroid } from "./services/platform";
 
 const { toastMessage, showToast } = useToast();
 
@@ -235,6 +242,15 @@ const { handleSelectNote, handleQuickCapture, handleDeleteSelection, handleMoveE
     }
   },
 });
+/** Android Vault ZIP 导入/导出：确认框与 toast 由壳层注入，业务在 composable。 */
+const { busy: vaultArchiveBusy, importVaultArchive, exportVaultArchive } = useVaultArchive({
+  showToast,
+  showError: (message) => {
+    if (view.value === "vault") vaultSetupError.value = message;
+    else showToast(message);
+  },
+  confirm: askConfirm,
+});
 
 /** 侧栏与双链跳转：左栏页签、大纲定位、反链与 [[链接]] 打开。 */
 const { backlinks, jumpToHeading, openBacklink, openLink } = useNoteSidebars({
@@ -325,6 +341,26 @@ async function handleChangeVault(): Promise<void> {
 async function handleOpenVaultFromSetup(path: string): Promise<void> {
   vaultSetupError.value = "";
   const ok = await openVault(path);
+  if (!ok && uiErrorMessage.value) {
+    vaultSetupError.value = uiErrorMessage.value;
+    uiErrorMessage.value = "";
+  }
+}
+
+/** Android 启动页打开应用专属 Vault；失败时把安全错误显示在启动页内。 */
+async function handleOpenAndroidVaultFromSetup(): Promise<void> {
+  vaultSetupError.value = "";
+  const ok = await openAndroidVault();
+  if (!ok && uiErrorMessage.value) {
+    vaultSetupError.value = uiErrorMessage.value;
+    uiErrorMessage.value = "";
+  }
+}
+
+/** Android 启动页新建空白 Vault 并打开。 */
+async function handleCreateAndroidVaultFromSetup(): Promise<void> {
+  vaultSetupError.value = "";
+  const ok = await createAndroidVault();
   if (!ok && uiErrorMessage.value) {
     vaultSetupError.value = uiErrorMessage.value;
     uiErrorMessage.value = "";
@@ -477,35 +513,84 @@ function runCommand(actionId: string): void {
   }
 }
 
-/** 关闭最上层覆盖层。 */
-function closeTopOverlay(): void {
+/** 关闭最上层覆盖层；返回是否真的关闭了一层，供 Android 返回键复用 Esc 的关闭顺序。 */
+function closeTopOverlay(): boolean {
   if (cardEditor.value.open) {
-    if (cardSaving.value) return;
+    if (cardSaving.value) return false;
     cardEditor.value.open = false;
-    return;
+    return true;
   }
   if (aiSplit.value.open) {
     closeAiSplit();
-    return;
+    return true;
   }
   if (paletteOpen.value) {
     paletteOpen.value = false;
-    return;
+    return true;
   }
   if (captureOpen.value) {
     captureOpen.value = false;
-    return;
+    return true;
   }
   if (settingsOpen.value) {
     settingsOpen.value = false;
     settingsSection.value = null;
-    return;
+    return true;
   }
   if (agentState.change) {
     agentState.change = null;
+    return true;
+  }
+  if (agentState.videoGuidance) {
+    dismissVideoGuidance();
+    return true;
+  }
+  return false;
+}
+
+/** Android 返回键：确认框 → 壳层浮层 → 组件局部浮层 → 窄屏抽屉 → 工作区 → 退出。 */
+function handleAndroidBack(): void {
+  if (confirmRequest.value) {
+    settleConfirm(false);
     return;
   }
+  if (closeTopOverlay()) return;
+  // 组件内局部浮层（菜单/划词条/工作区自己的确认）先于抽屉消费，避免抽屉关了菜单还浮着。
+  if (dispatchBackLayer()) return;
+  // 抽屉是 fixed 覆盖层；窄屏下先于工作区关闭，避免返回键直接退出工作区。
+  if (window.innerWidth < 768 && treeOpen.value) {
+    treeOpen.value = false;
+    return;
+  }
+  if (window.innerWidth < 1024 && panelOpen.value) {
+    panelOpen.value = false;
+    return;
+  }
+  if (agentState.open) {
+    agentState.open = false;
+    return;
+  }
+  void leaveAndroidApp();
 }
+
+/** 根层返回：先落盘全部草稿再结束 Activity；写盘失败也放行退出，内存草稿仍会保留到进程结束。 */
+async function leaveAndroidApp(): Promise<void> {
+  try { await notePersistence.flushAll(); } catch { /* 退出优先。 */ }
+  try { await exitApp(); } catch { showToast("无法退出应用"); }
+}
+
+/** 回前台：5 秒节流由生命周期组合函数统一处理；Android 再对账后台期间可能丢失的 MCP 事件与卡片。 */
+useAppLifecycle({
+  flushDrafts: () => notePersistence.flushAll(),
+  onForeground: (android) => {
+    void rescanVault();
+    if (!android) return;
+    void refreshMcpStatus().catch(() => {});
+    void reloadActiveCards().catch(() => {});
+  },
+});
+useAndroidBackButton(handleAndroidBack);
+useVisualViewport();
 
 /** 全局快捷键仅在已进入主工作台时生效；Alt+B 仅在无遮挡的笔记工作区切换右栏。 */
 function handleGlobalKeydown(event: KeyboardEvent): void {
@@ -532,19 +617,10 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
   }
 }
 
-/** 窗口重新聚焦时扫描 Vault，检测外部修改（5 秒节流）。 */
-let lastRescanAt = 0;
-function handleWindowFocus(): void {
-  const now = Date.now();
-  if (now - lastRescanAt < 5000) {
-    return;
-  }
-  lastRescanAt = now;
-  void rescanVault();
-}
-
 /** 屏蔽非表单区的浏览器原生右键菜单；普通输入框保留原生复制粘贴菜单。 */
 function preventNativeContextMenu(event: MouseEvent): void {
+  // Android 的长按选区/粘贴菜单是原生的，必须放行；桌面仍屏蔽非表单区右键。
+  if (isAndroid.value) return;
   const target = event.target as HTMLElement | null;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
     return;
@@ -562,7 +638,6 @@ onMounted(() => {
   applyFontSize();
   void initialize();
   window.addEventListener("keydown", handleGlobalKeydown);
-  window.addEventListener("focus", handleWindowFocus);
   window.addEventListener("contextmenu", preventNativeContextMenu);
   if (isTauri()) {
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
@@ -578,7 +653,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleGlobalKeydown);
-  window.removeEventListener("focus", handleWindowFocus);
   window.removeEventListener("contextmenu", preventNativeContextMenu);
   while (mcpUnlisteners.length > 0) {
     mcpUnlisteners.pop()?.();
@@ -589,13 +663,23 @@ watch(() => theme.value, applyTheme);
 </script>
 
 <template>
-  <div v-if="view === 'loading'" class="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-[12px] text-ink-3">
+  <div v-if="view === 'loading'" class="app-safe-page flex min-h-screen flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-[12px] text-ink-3">
     <template v-if="uiErrorMessage">
       <p class="max-w-md text-danger">{{ uiErrorMessage }}</p>
       <button type="button" class="primary-btn" @click="void initialize()">重试加载</button>
     </template>
     <template v-else>正在加载本地数据…</template>
   </div>
+
+  <AndroidVaultSetup
+    v-else-if="view === 'vault' && isAndroid"
+    :has-vault="androidVaultExists"
+    :opening="noteOperationBusy || vaultArchiveBusy"
+    :error="vaultSetupError"
+    @open-vault="void handleOpenAndroidVaultFromSetup()"
+    @create-vault="void handleCreateAndroidVaultFromSetup()"
+    @import-vault="void importVaultArchive()"
+  />
 
   <VaultSetup
     v-else-if="view === 'vault'"
@@ -605,7 +689,7 @@ watch(() => theme.value, applyTheme);
     @open-vault="(path) => void handleOpenVaultFromSetup(path)"
   />
 
-  <div v-else class="flex h-screen min-h-0 flex-col overflow-hidden">
+  <div v-else class="app-shell flex min-h-0 flex-col overflow-hidden">
     <div class="flex min-h-0 flex-1">
       <Ribbon
         :agent-open="agentState.open"
@@ -625,7 +709,7 @@ watch(() => theme.value, applyTheme);
       />
 
       <aside
-        class="shrink-0 overflow-hidden border-r border-hairline bg-bg-side transition-[width] duration-200 max-md:fixed max-md:inset-y-0 max-md:left-[52px] max-md:z-40 max-md:shadow-xl"
+        class="qc-drawer-left shrink-0 overflow-hidden border-r border-hairline bg-bg-side transition-[width] duration-200 max-md:fixed max-md:inset-y-0 max-md:left-[52px] max-md:z-40 max-md:shadow-xl"
         :inert="!treeOpen"
         :class="treeOpen ? 'w-[252px]' : 'w-0 border-r-0'"
       >
@@ -652,7 +736,7 @@ watch(() => theme.value, applyTheme);
           />
         </div>
       </aside>
-      <div v-if="treeOpen" class="fixed inset-0 left-[52px] z-30 bg-ink/30 md:hidden" @click="treeOpen = false" />
+      <div v-if="treeOpen" class="qc-drawer-left-backdrop fixed inset-0 left-[52px] z-30 bg-ink/30 md:hidden" @click="treeOpen = false" />
 
       <AgentWorkspace v-if="agentState.open" :study="agent.study" :word-groups="wordGroupTargets" @collected="handleWordCollected"
         :images="agentState.images" :reading-images="agentState.readingImages" @paste-images="agent.pasteImages" @remove-image="agent.removeImage"
@@ -753,7 +837,7 @@ watch(() => theme.value, applyTheme);
       </main>
 
       <aside
-        class="shrink-0 overflow-hidden border-l border-hairline bg-bg-side transition-[width] duration-200 max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-40 max-lg:shadow-xl"
+        class="qc-drawer-right shrink-0 overflow-hidden border-l border-hairline bg-bg-side transition-[width] duration-200 max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-40 max-lg:shadow-xl"
         id="note-card-panel"
         :inert="!panelOpen"
         v-show="!agentState.open && !reviewSession.open && !typingSession.open"
@@ -840,6 +924,7 @@ watch(() => theme.value, applyTheme);
       :attachment-folder-saving="attachmentFolderSaving"
       :attachment-folder-status="attachmentFolderStatus"
       :data-locations="dataLocations"
+      :vault-archive-busy="vaultArchiveBusy"
       :initial-section="settingsSection"
       @close="settingsOpen = false; settingsSection = null"
       @update-theme="(next) => setTheme(next)"
@@ -861,6 +946,8 @@ watch(() => theme.value, applyTheme);
       @update-links-on-rename="(enabled) => void runSettingAction(() => setUpdateLinksOnRename(enabled))"
       @save-attachment-folder="(folder) => void runSettingAction(() => setAttachmentFolder(folder))"
       @reveal-data-folder="(target) => void handleRevealDataFolder(target)"
+      @import-vault-archive="void importVaultArchive()"
+      @export-vault-archive="void exportVaultArchive()"
     />
 
     <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"

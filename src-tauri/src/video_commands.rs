@@ -4,19 +4,22 @@ use tauri::{Manager, Window};
 
 use crate::{
     error::CommandError,
-    paths,
     services::AppServices,
     storage::Storage,
     video::{
         asr,
         bilibili::media,
-        components::{self, Component},
         models::{
             VideoComponentStatus, VideoDownloadStatus, VideoModelStatus, VideoPage, VideoProbe,
             VideoQuality, VideoSettings, VideoStartInput, VideoTaskHistory, VideoTaskStatus,
         },
     },
     video_bridge,
+};
+#[cfg(not(target_os = "android"))]
+use crate::{
+    paths,
+    video::components::{self, Component},
 };
 
 /// 解析链接并返回视频信息与可用清晰度，供界面先展示再开始。
@@ -104,52 +107,81 @@ pub fn video_task_cancel(
 pub async fn video_components(
     app: tauri::AppHandle,
 ) -> Result<Vec<VideoComponentStatus>, CommandError> {
-    let settings = app.state::<Storage>().get_video_settings().await;
-    let entries = [
-        (Component::Ffmpeg, "ffmpeg", "ffmpeg（媒体解码与截图）"),
-        (Component::Whisper, "whisper", "whisper-cli（本地转写）"),
-    ];
-    let mut result = Vec::new();
-    for (component, id, label) in entries {
-        let path = video_bridge::component_path(&app, &settings, component);
-        let mut entry = VideoComponentStatus {
-            id: id.to_string(),
-            name: label.to_string(),
-            available: path.is_file(),
-            path: paths::simplified(&path),
-            source: if path.is_file() {
-                "已定位"
+    // Android 没有 ffmpeg/whisper-cli；报告系统内置解码器，不能用桌面组件缺失误导用户。
+    #[cfg(target_os = "android")]
+    {
+        use crate::video::media::android::{probe_available, AndroidAudioBridge};
+
+        let bridge = app.state::<AndroidAudioBridge>();
+        let available = probe_available(&bridge).await;
+        Ok(vec![VideoComponentStatus {
+            id: "android_media_codec".to_string(),
+            name: "系统音频解码（Android MediaCodec）".to_string(),
+            available,
+            path: String::new(),
+            source: if available {
+                "Android 内置"
             } else {
-                "未找到"
+                "不可用"
             }
-            .into(),
-            detail: String::new(),
-        };
-        if component == Component::Whisper && entry.available {
-            let probe = components::probe_whisper(&path).await;
-            entry.available = probe.runnable;
-            entry.source = if probe.gpu_available {
-                probe.gpu_backend.unwrap_or_else(|| "GPU".into())
-            } else if probe.runnable {
-                "可运行（设备以任务诊断为准）".into()
+            .to_string(),
+            detail: if available {
+                "使用系统 AAC 解码，无需 ffmpeg"
             } else {
-                "自检失败".into()
+                "当前设备未找到可用的 AAC 解码器"
+            }
+            .to_string(),
+        }])
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let settings = app.state::<Storage>().get_video_settings().await;
+        let entries = [
+            (Component::Ffmpeg, "ffmpeg", "ffmpeg（媒体解码与截图）"),
+            (Component::Whisper, "whisper", "whisper-cli（本地转写）"),
+        ];
+        let mut result = Vec::new();
+        for (component, id, label) in entries {
+            let path = video_bridge::component_path(&app, &settings, component);
+            let mut entry = VideoComponentStatus {
+                id: id.to_string(),
+                name: label.to_string(),
+                available: path.is_file(),
+                path: paths::simplified(&path),
+                source: if path.is_file() {
+                    "已定位"
+                } else {
+                    "未找到"
+                }
+                .into(),
+                detail: String::new(),
             };
-            entry.detail = probe.detail;
-            if !entry.available {
-                if let Some(cpu) = components::cpu_fallback(&path) {
-                    let fallback = components::probe_whisper(&cpu).await;
-                    if fallback.runnable {
-                        entry.available = true;
-                        entry.source = "CPU 回退可用".into();
-                        entry.detail.push_str("；独立 CPU 组件自检通过");
+            if component == Component::Whisper && entry.available {
+                let probe = components::probe_whisper(&path).await;
+                entry.available = probe.runnable;
+                entry.source = if probe.gpu_available {
+                    probe.gpu_backend.unwrap_or_else(|| "GPU".into())
+                } else if probe.runnable {
+                    "可运行（设备以任务诊断为准）".into()
+                } else {
+                    "自检失败".into()
+                };
+                entry.detail = probe.detail;
+                if !entry.available {
+                    if let Some(cpu) = components::cpu_fallback(&path) {
+                        let fallback = components::probe_whisper(&cpu).await;
+                        if fallback.runnable {
+                            entry.available = true;
+                            entry.source = "CPU 回退可用".into();
+                            entry.detail.push_str("；独立 CPU 组件自检通过");
+                        }
                     }
                 }
             }
+            result.push(entry);
         }
-        result.push(entry);
+        Ok(result)
     }
-    Ok(result)
 }
 
 /// 语音模型清单与本地状态。

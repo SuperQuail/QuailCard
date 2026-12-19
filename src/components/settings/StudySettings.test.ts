@@ -1,6 +1,10 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { setPlatform } from "../../services/platform";
 import StudySettings from "./StudySettings.vue";
+
+// 平台为共享响应式状态；测试结束恢复桌面，避免禁用项影响后续用例。
+afterEach(() => setPlatform("desktop"));
 
 describe("学习设置", () => {
   test("按复习与语音模拟面试分组", () => {
@@ -46,6 +50,15 @@ describe("学习设置", () => {
       autoSubmitAfterVoice: false,
       ttsEnabled: false,
     }]]);
+    wrapper.unmount();
+  });
+
+  test("Android 只禁用本地 Whisper 选项，DeepSeek 仍可选择", () => {
+    setPlatform("android");
+    const wrapper = mount(StudySettings, { props: { aiGradingEnabled: false } });
+    const select = wrapper.get('select[aria-label="语音识别引擎"]');
+    expect(select.get('option[value="local_whisper"]').attributes("disabled")).toBeDefined();
+    expect(select.get('option[value="deepseek"]').attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 });

@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// 单张图片体积上限：导入、读取、复制与另存共用同一约束。
-pub(super) const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
 impl VaultState {
     /// 验证图片载荷并以 UUID v7 唯一文件名导入配置目录。

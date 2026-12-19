@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ArrowDown, ArrowUp, X } from "@lucide/vue";
+import { copyText } from "../../utils/clipboard";
 
 const props = defineProps<{ value: unknown; fullscreen: boolean; raw: boolean; searching: boolean }>();
 const emit = defineEmits<{ closeSearch: [] }>();
@@ -76,7 +77,7 @@ const visible = computed(() => {
 async function copy() {
   const source = text.value;
   try {
-    await navigator.clipboard.writeText(source);
+    if (!(await copyText(source))) throw new Error("copy failed");
     if (viewer.value && text.value === source) showFeedback("已复制");
   } catch { if (viewer.value && text.value === source) showFeedback("复制失败"); }
 }
@@ -116,7 +117,7 @@ button:disabled { opacity: .5; }
 input { min-width: 0; flex: 1; padding: 4px 8px; border: 1px solid var(--qc-hairline); border-radius: 6px; color: var(--qc-ink); }
 pre { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 300px; padding: 10px 12px; margin: 0; font: 12px/20px var(--font-mono); border-radius: 7px; background: var(--qc-code-bg); color: var(--qc-ink); user-select: text; }
 pre:focus-visible { outline: 2px solid var(--qc-accent); outline-offset: -2px; }
-pre.large { max-height: calc(100vh - 180px); min-height: 100px; font-size: 13px; line-height: 1.7; }
+pre.large { max-height: calc(var(--qc-vv-height, 100dvh) - 180px); min-height: 100px; font-size: 13px; line-height: 1.7; }
 .key { color: var(--qc-accent-strong); font-weight: 500; }
 .string { color: var(--qc-success); }
 .literal { color: var(--qc-warning); }

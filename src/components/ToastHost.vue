@@ -7,7 +7,7 @@ defineProps<{ message: string }>();
   <Transition name="toast">
     <div
       v-if="message"
-      class="fixed bottom-9 left-1/2 z-90 -translate-x-1/2 rounded-lg bg-ink px-3.5 py-2 text-[12px] font-medium text-bg shadow-lg"
+      class="qc-toast fixed bottom-9 left-1/2 z-90 -translate-x-1/2 rounded-lg bg-ink px-3.5 py-2 text-[12px] font-medium text-bg shadow-lg"
     >
       {{ message }}
     </div>

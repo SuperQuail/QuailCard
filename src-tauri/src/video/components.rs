@@ -7,7 +7,9 @@
 #[path = "components/resource_tests.rs"]
 mod resource_tests;
 mod runtime;
-pub(crate) use runtime::{cpu_fallback, probe_whisper};
+pub(crate) use runtime::cpu_fallback;
+#[cfg(not(target_os = "android"))]
+pub(crate) use runtime::probe_whisper;
 
 use std::path::{Path, PathBuf};
 

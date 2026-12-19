@@ -1,22 +1,8 @@
 //! ffmpeg 适配器：远端签名媒体通过短命回环 Range 代理按需读取。
+use super::temporary::Temporary;
 use super::{run_process, AudioExtractor, CancelHandle, FrameExtractor, FrameSource, VideoFuture};
 use crate::error::CommandError;
 use std::path::{Path, PathBuf};
-
-/// 仅清理本次随机生成的文件，不删除已有目标或任务目录。
-struct Temporary(PathBuf);
-impl Temporary {
-    /// 临时文件保留真实扩展名，让 ffmpeg 正确选择输出容器。
-    fn beside(output: &Path, extension: &str) -> Self {
-        Self(output.with_file_name(format!(".qc-{}.{}", uuid::Uuid::now_v7(), extension)))
-    }
-}
-impl Drop for Temporary {
-    /// 错误、取消和未来被丢弃时均清理本次临时文件。
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 
 /// 绑定 ffmpeg 可执行文件的媒体工具。
 pub(crate) struct Ffmpeg {
@@ -61,6 +47,20 @@ impl Ffmpeg {
 }
 
 impl AudioExtractor for Ffmpeg {
+    /// 桌面音频能力由 ffmpeg 路径是否存在决定；Android 使用自己的原生适配器。
+    fn ensure_available<'a>(&'a self) -> VideoFuture<'a, ()> {
+        Box::pin(async move {
+            if self.program.as_os_str().is_empty() || !self.program.is_file() {
+                Err(CommandError::new(
+                    "VIDEO_COMPONENT_MISSING",
+                    "缺少媒体组件（ffmpeg），请重新安装或指定其路径",
+                ))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
     /// 输出单声道 PCM WAV；任何失败均保留旧文件并清理半成品。
     fn export_wav<'a>(
         &'a self,

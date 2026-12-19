@@ -66,6 +66,10 @@ impl<'a> FrameGrabber<'a> {
         input: &PipelineInput,
         cancel: CancelHandle,
     ) -> Result<Self, CommandError> {
+        // 平台能力兜底：即使 UI 或旧 Agent 传入 screenshots=true，也不得开始抽帧。
+        if !crate::video::platform::supports_screenshots(crate::models::AppPlatform::current()) {
+            return Err(crate::video::platform::screenshots_unavailable());
+        }
         let control = deps.control.clone();
         let cancel: CancelHandle =
             Arc::new(move || cancel() || control.as_ref().is_some_and(VideoControl::is_cancelled));

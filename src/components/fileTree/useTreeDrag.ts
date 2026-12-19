@@ -171,6 +171,8 @@ export function useTreeDrag(options: {
 
   /** 在行上按下左键：只记录起点与候选行，不阻止点击与右键菜单。 */
   function onPointerDown(row: TreeRow, event: PointerEvent): void {
+    // 触屏上下滚动与拖拽都会走 pointer 事件；Android 上禁用拖拽，改走行内「⋯ → 移动到…」。
+    if (event.pointerType === "touch") return;
     if (event.button !== 0 || drag.value) return;
     suppressClick = false;
     press = { row, x: event.clientX, y: event.clientY };

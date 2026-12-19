@@ -340,6 +340,13 @@ impl AppServices {
         voice: &VoiceSettings,
     ) -> Result<Box<dyn AsrProvider>, CommandError> {
         if voice.asr_engine == "local_whisper" {
+            if !crate::video::platform::supports_local_whisper(crate::models::AppPlatform::current())
+            {
+                return Err(CommandError::new(
+                    "LOCAL_WHISPER_UNAVAILABLE",
+                    "Android 暂不支持本地 Whisper，请切换为 DeepSeek 在线语音识别",
+                ));
+            }
             let config_dir = storage.config_dir();
             let video_settings = storage.get_video_settings().await;
             let resolved = video_components::resolve(

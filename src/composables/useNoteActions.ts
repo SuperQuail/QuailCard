@@ -3,6 +3,7 @@ import { renameFolder, renameNoteFile } from "../services/stores/noteStore";
 import { permanentDelete } from "../services/stores/uiStore";
 import type { NoteMove } from "../domain/notePaths";
 import { resolveError, resolveErrorCode } from "../utils/errorMessage";
+import { effectivePermanentDelete } from "../services/platform";
 
 /** 删除确认请求：展示层只渲染文案，具体决策（回收站 / 永久删除）由用例层决定。 */
 export interface DeleteConfirmRequest {
@@ -143,7 +144,7 @@ export function useNoteActions(options: NoteActionOptions) {
     if (items.length === 0) {
       return;
     }
-    const permanent = permanentDelete.value;
+    const permanent = effectivePermanentDelete(permanentDelete.value);
     if (permanent) {
       const confirmed = await askConfirm({
         title: "永久删除",

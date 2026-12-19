@@ -284,7 +284,12 @@ export interface BootstrapData {
   voiceSettings: VoiceSettings;
   /** 本机 MCP 服务配置。 */
   mcpSettings?: McpSettings;
+  /** 运行平台；旧后端缺省时前端按 desktop 处理。 */
+  platform?: AppPlatform;
 }
+
+/** 运行平台标识：android 为 Android 客户端，desktop 为桌面端。 */
+export type AppPlatform = "android" | "desktop";
 
 /** 本机 MCP 服务配置。 */
 export interface McpSettings {
@@ -525,6 +530,29 @@ export interface OpenAiLoginStatus {
   status: string;
   message: string;
   provider: ProviderSummary | null;
+}
+
+/** Android 应用专属 Vault 是否存在。 */
+export interface AndroidVaultState {
+  hasVault: boolean;
+}
+
+/** 已校验待确认的 Android Vault 导入预览；token 为一次性确认凭证。 */
+export interface VaultImportPreview {
+  token: string;
+  sourceName: string;
+  entryCount: number;
+  fileCount: number;
+  totalBytes: number;
+  hasQuailcard: boolean;
+  legacyLayout: boolean;
+}
+
+/** Android Vault ZIP 导出结果摘要。 */
+export interface VaultExportResult {
+  fileName: string;
+  bytes: number;
+  entries: number;
 }
 
 export type { AdoptCardsInput, AdoptCardsResult, GeneratedCard, GenerationContext, GenerationInput, GenerationResult, GenerationTaskStart, GenerationTaskStatus } from "./generation";

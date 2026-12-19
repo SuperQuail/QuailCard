@@ -15,7 +15,8 @@ mod remove;
 pub(crate) use attachment_actions::{
     attachment_file_hints, read_attachment_bytes, write_replacing,
 };
-pub(crate) use remove::remover_for;
+pub(crate) use attachments::MAX_IMAGE_BYTES;
+pub(crate) use remove::{effective_permanent, remover_for};
 
 use self::documents::{strip_known_extension, DocumentKind};
 

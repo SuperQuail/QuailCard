@@ -2,6 +2,7 @@
 import { Save } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { AsrEngineId, ProviderSummary, ReviewLimits, VoiceSettings } from "../../domain/types";
+import { isAndroid } from "../../services/platform";
 import SettingsSection from "./SettingsSection.vue";
 
 /** 学习设置：复习判分、每日上限与语音模拟面试，不再混在笔记库设置里。 */
@@ -96,7 +97,7 @@ function updateVoice(patch: Partial<VoiceSettings>): void {
         @change="updateVoice({ asrEngine: ($event.target as HTMLSelectElement).value as AsrEngineId })"
       >
         <option value="deepseek">DeepSeek 在线识别（推荐）</option>
-        <option value="local_whisper">本地 Whisper（离线）</option>
+        <option value="local_whisper" :disabled="isAndroid">{{ isAndroid ? "本地 Whisper（离线，Android 暂不支持）" : "本地 Whisper（离线）" }}</option>
       </select>
     </div>
     <div v-if="voiceSettings.asrEngine === 'deepseek'" class="setting-row">

@@ -86,7 +86,97 @@ body,
 #app {
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
+}
+
+/* ============================================================
+ * Android edge-to-edge：系统栏安全区与动态视口。
+ * 数值由 env() 与 useVisualViewport 的 CSS 变量提供；桌面端 env() 为 0，
+ * 因此这些规则不改变桌面布局。纯 Android 的追加规则统一挂在 .qc-android 下。
+ * ============================================================ */
+:root {
+  --qc-safe-top: env(safe-area-inset-top, 0px);
+  --qc-safe-right: env(safe-area-inset-right, 0px);
+  --qc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --qc-safe-left: env(safe-area-inset-left, 0px);
+}
+
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  height: var(--qc-vv-height, 100dvh);
+  padding-top: var(--qc-safe-top);
+  padding-right: var(--qc-safe-right);
+  padding-left: var(--qc-safe-left);
+}
+
+/* 启动页、加载页等占满一屏的普通文档流页面：只让上下系统栏不遮内容。 */
+.app-safe-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: var(--qc-safe-top);
+  padding-bottom: var(--qc-safe-bottom);
+}
+
+.qc-android .app-shell {
+  background: var(--qc-bg-side);
+}
+
+/* 全屏 fixed 浮层不继承 .app-shell 的内边距与高度，需单独消费安全区。 */
+.qc-android .qc-safe-inset {
+  padding-top: var(--qc-safe-top);
+  padding-right: var(--qc-safe-right);
+  padding-bottom: var(--qc-safe-bottom);
+  padding-left: var(--qc-safe-left);
+}
+
+.qc-android .qc-vv-height {
+  height: 100vh;
+  height: 100dvh;
+  height: var(--qc-vv-height, 100dvh);
+}
+
+/* 弹层背板：键盘弹出时按视觉视口收高并允许滚动，避免输入框被键盘盖住。 */
+.qc-android .overlay-backdrop {
+  max-height: var(--qc-vv-height, 100dvh);
+  padding-right: var(--qc-safe-right);
+  padding-bottom: var(--qc-safe-bottom);
+  padding-left: var(--qc-safe-left);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 触屏菜单与底部浮条：把按钮抬到手势条 / 导航栏之上。 */
+.qc-android .qc-status-safe {
+  height: auto;
+  min-height: 1.75rem;
+  padding-bottom: var(--qc-safe-bottom);
+}
+.qc-android .qc-toast {
+  bottom: calc(2.25rem + var(--qc-safe-bottom));
+}
+.qc-android .qc-speech-player {
+  bottom: calc(1.25rem + var(--qc-safe-bottom));
+}
+
+/* 窄屏的侧栏抽屉是 fixed，脱离 .app-shell 的 padding 盒，必须自己让开系统栏。 */
+@media (max-width: 767px) {
+  .qc-android .qc-drawer-left {
+    top: var(--qc-safe-top);
+    bottom: var(--qc-safe-bottom);
+    left: calc(52px + var(--qc-safe-left));
+  }
+  .qc-android .qc-drawer-left-backdrop {
+    left: calc(52px + var(--qc-safe-left));
+  }
+}
+@media (max-width: 1023px) {
+  .qc-android .qc-drawer-right {
+    top: var(--qc-safe-top);
+    bottom: var(--qc-safe-bottom);
+    right: var(--qc-safe-right);
+  }
 }
 
 body {
@@ -441,6 +531,12 @@ kbd.kbd {
 
 .toggle-switch.is-on::after {
   transform: translateX(16px);
+}
+
+/* 被禁用的开关保持可辨认但不可点：Android 上永久删除不能关闭。 */
+.toggle-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 /* 包住原生复选框的开关：键盘焦点落在隐藏的复选框上，这里补一圈可见焦点环。 */

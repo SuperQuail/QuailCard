@@ -5,5 +5,6 @@ pub(crate) mod bilibili;
 pub(crate) mod components;
 pub(crate) mod media;
 pub(crate) mod models;
+pub(crate) mod platform;
 pub(crate) mod transcript;
 pub(crate) mod url;

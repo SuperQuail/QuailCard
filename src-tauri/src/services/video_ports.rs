@@ -37,7 +37,8 @@ pub(crate) trait CloudAsr: Send + Sync {
 /// 媒体与语音能力集合，由组合根注入具体实现。
 pub(crate) struct VideoTools<'a> {
     pub audio: &'a dyn crate::video::media::AudioExtractor,
-    pub frames: &'a dyn crate::video::media::FrameExtractor,
+    /// Android 没有可用的抽帧能力；缺失时抽帧入口必须拒绝而不是解引用空值。
+    pub frames: Option<&'a dyn crate::video::media::FrameExtractor>,
     pub asr: &'a dyn AsrEngine,
     /// 仅当视频设置选择在线转写引擎时装配。
     pub cloud_asr: Option<&'a dyn CloudAsr>,

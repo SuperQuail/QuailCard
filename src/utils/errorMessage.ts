@@ -4,6 +4,7 @@ const ERROR_CODE_FALLBACK: Record<string, string> = {
   CLIPBOARD_ERROR: "无法写入剪贴板",
   SAVE_ERROR: "保存图片失败",
   IMAGE_DECODE_ERROR: "图片无法解码",
+  OPENAI_LOGIN_UNSUPPORTED: "Android 暂不支持 OpenAI 登录",
 };
 
 /** 提取后端命令错误码；非结构化错误没有 code 时返回空串。 */

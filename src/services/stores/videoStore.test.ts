@@ -3,6 +3,7 @@ import * as api from "../../api/video";
 import type { VideoProbe, VideoTaskStatus } from "../../domain/video";
 import { probeLink, startTask, videoState, logout, restoreHistory } from "./videoStore";
 import { chooseQuality, inputPage } from "./videoSelection";
+import { setPlatform } from "../platform";
 vi.mock("./providerStore", () => ({ activeProviderId: { value: "provider" } }));
 vi.mock("../../api/video", () => ({ probe: vi.fn(), start: vi.fn(), logout: vi.fn(), history: vi.fn() }));
 const url = "https://www.bilibili.com/video/BV1234567890?p=2";
@@ -34,10 +35,12 @@ beforeEach(() => {
   videoState.loginOpen = false;
   videoState.error = "";
   videoState.mode = "note";
+  videoState.screenshots = true;
+  setPlatform("desktop");
   vi.mocked(api.probe).mockResolvedValue(fixture());
 });
 // 本文件不启动真实任务或持久化用户设置。
-afterEach(() => { vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); setPlatform("desktop"); });
 
 // 分享文本中的 p 由输入助手提取；后端可补充短链选择。
 test("自动选择480P和输入P参数，不按接口首项选高清", async () => {
@@ -144,4 +147,17 @@ test("退出清除权威登录态并保留当前选择", async () => {
   await logout();
   expect(videoState.login?.loggedIn).toBe(false);
   expect(videoState.pages).toEqual([2]);
+});
+
+// Android 不提供截图：起始值必须 false，启动请求也不能把旧选择写给后端。
+test("Android 起始截图强制 false 且启动请求不带截图", async () => {
+  const task: VideoTaskStatus = { taskId: "android", state: "completed", step: "", progress: 100,
+    message: "", sequence: 1, segments: 0, shots: 0, transcriptSource: "", notePath: null, error: null };
+  vi.mocked(api.start).mockResolvedValue(task);
+  setPlatform("android");
+  videoState.url = url;
+  await probeLink();
+  expect(videoState.screenshots).toBe(false);
+  await startTask();
+  expect(api.start).toHaveBeenLastCalledWith(expect.objectContaining({ screenshots: false }));
 });

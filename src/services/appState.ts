@@ -9,6 +9,7 @@ import * as providerStore from "./stores/providerStore";
 import * as typingStore from "./stores/typingStore";
 import * as mcpStore from "./stores/mcpStore";
 import { leaveAgentVault } from "./stores/agentStore";
+import { effectivePermanentDelete, isAndroid, setPlatform } from "./platform";
 
 /**
  * 应用编排层：组合六个域 store，并承载跨域用例（初始化、打开 Vault、打开笔记等）。
@@ -24,6 +25,7 @@ export async function initialize(): Promise<void> {
   uiStore.errorMessage.value = "";
   try {
     const [data, status] = await Promise.all([backend.getBootstrapData(), backend.getVaultStatus()]);
+    setPlatform(data.platform);
     vaultStore.vaultPath.value = data.vaultPath;
     vaultStore.recentVaults.value = data.recentVaults;
     noteStore.notes.value = data.notes;
@@ -38,13 +40,16 @@ export async function initialize(): Promise<void> {
     uiStore.fontSize.value = data.fontSize;
     if (data.editorLineWidth) uiStore.editorLineWidth.value = data.editorLineWidth;
     if (data.editorFontFamily) uiStore.editorFontFamily.value = data.editorFontFamily;
-    uiStore.permanentDelete.value = data.permanentDelete;
+    uiStore.permanentDelete.value = effectivePermanentDelete(data.permanentDelete);
     uiStore.updateLinksOnRename.value = data.updateLinksOnRename;
     typingStore.applyPracticeSettings(data.practiceSettings);
     vaultStore.vaultStatus.value = status;
     await vaultStore.loadVaultConfig();
     await vaultStore.loadDataLocations();
     await mcpStore.refreshMcpStatus().catch(() => {});
+    if (isAndroid.value) {
+      await vaultStore.refreshAndroidVaultState();
+    }
     uiStore.applyFontSize();
     uiStore.initialized.value = true;
   } catch (error) {
@@ -90,6 +95,60 @@ export async function leaveVault(): Promise<void> {
     await mcpStore.refreshMcpStatus().catch(() => {});
   } catch (error) { uiStore.errorMessage.value = backend.resolveErrorMessage(error); }
   finally { noteStore.noteOperationBusy.value = false; }
+}
+
+/**
+ * 后端已经激活 Vault 后的统一收尾：发布路径并重载笔记、卡片统计、附件配置与 MCP 状态。
+ *
+ * Android 的默认库/导入库走这里（后端已 close+open），不再重复调用 open_vault。
+ */
+export async function afterVaultActivated(root: string, rememberRecent = true): Promise<void> {
+  vaultStore.applyOpenedVault(root, rememberRecent);
+  noteStore.resetForVaultLeave();
+  cardStore.clearActiveCards();
+  await noteStore.refreshNotes();
+  await vaultStore.loadVaultConfig();
+  await vaultStore.loadDataLocations();
+  await mcpStore.refreshMcpStatus().catch(() => {});
+  if (isAndroid.value) vaultStore.androidVaultExists.value = true;
+}
+
+/** Android 打开已存在的应用专属 Vault，并完成与桌面 openVault 相同的刷新。 */
+export async function openAndroidVault(): Promise<boolean> {
+  await leaveAgentVault();
+  if (noteStore.noteOperationBusy.value) return false;
+  noteStore.noteOperationBusy.value = true;
+  uiStore.errorMessage.value = "";
+  try {
+    await noteStore.notePersistence.flushAll();
+    const root = await backend.openAndroidVault();
+    await afterVaultActivated(root, false);
+    return true;
+  } catch (error) {
+    uiStore.errorMessage.value = backend.resolveErrorMessage(error);
+    return false;
+  } finally {
+    noteStore.noteOperationBusy.value = false;
+  }
+}
+
+/** Android 在应用专属目录新建空白 Vault 并打开。 */
+export async function createAndroidVault(): Promise<boolean> {
+  await leaveAgentVault();
+  if (noteStore.noteOperationBusy.value) return false;
+  noteStore.noteOperationBusy.value = true;
+  uiStore.errorMessage.value = "";
+  try {
+    await noteStore.notePersistence.flushAll();
+    const root = await backend.createAndroidVault();
+    await afterVaultActivated(root, false);
+    return true;
+  } catch (error) {
+    uiStore.errorMessage.value = backend.resolveErrorMessage(error);
+    return false;
+  } finally {
+    noteStore.noteOperationBusy.value = false;
+  }
 }
 
 /**

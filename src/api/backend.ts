@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AndroidVaultState,
   AiEvaluationResult,
   AdoptCardsInput,
   AdoptCardsResult,
@@ -49,6 +50,8 @@ import type {
   TranscribeVoiceResult,
   VaultStatus,
   VaultConfig,
+  VaultExportResult,
+  VaultImportPreview,
   VocabReviewMode,
   VoiceSettings,
   WordListImportResult,
@@ -97,6 +100,41 @@ export function closeVault(): Promise<void> {
 /** 查询当前 Vault 根目录。 */
 export function getVaultPath(): Promise<string | null> {
   return call<string | null>("get_vault_path");
+}
+
+/** 查询 Android 应用专属 Vault 是否存在（启动页据它决定新建/导入/打开）。 */
+export function getAndroidVaultState(): Promise<AndroidVaultState> {
+  return call<AndroidVaultState>("get_android_vault_state");
+}
+
+/** 在 Android 应用专属目录新建空白 Vault 并打开。 */
+export function createAndroidVault(): Promise<string> {
+  return call<string>("create_android_vault");
+}
+
+/** 打开已存在的 Android 应用专属 Vault。 */
+export function openAndroidVault(): Promise<string> {
+  return call<string>("open_android_vault");
+}
+
+/** 选择并校验 Android Vault ZIP，返回预览（用户取消为 null）。 */
+export function prepareAndroidVaultImport(): Promise<VaultImportPreview | null> {
+  return call<VaultImportPreview | null>("prepare_android_vault_import");
+}
+
+/** 确认执行 Android Vault ZIP 导入；allowMissingQuailcard 来自预览后的用户确认。 */
+export function confirmAndroidVaultImport(token: string, allowMissingQuailcard: boolean): Promise<string> {
+  return call<string>("confirm_android_vault_import", { token, allowMissingQuailcard });
+}
+
+/** 取消 Android Vault ZIP 导入并清理缓存。 */
+export function cancelAndroidVaultImport(token: string): Promise<void> {
+  return call<void>("cancel_android_vault_import", { token });
+}
+
+/** 导出 Android Vault ZIP 到系统保存对话框选中的位置（取消为 null）。 */
+export function exportAndroidVaultZip(): Promise<VaultExportResult | null> {
+  return call<VaultExportResult | null>("export_android_vault_zip");
 }
 
 /** 查询应用启动数据。 */
@@ -521,4 +559,9 @@ export function regenerateMcpToken(): Promise<void> {
 /** 在后端生成 MCP 客户端配置并直接写入系统剪贴板。 */
 export function copyMcpClientConfig(target: McpClientConfigTarget): Promise<void> {
   return call<void>("copy_mcp_client_config", { target });
+}
+
+/** Android 返回键到达根层后结束 Activity；调用前前端已 flush 全部草稿。 */
+export function exitApp(): Promise<void> {
+  return call<void>("exit_app");
 }

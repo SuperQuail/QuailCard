@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { Link, Play, Radar, RotateCw, Zap } from "@lucide/vue";
 import type { VideoMode, VideoProbe } from "../../domain/video";
 import { formatBytes, formatDuration } from "../../domain/video";
+import { isAndroid } from "../../services/platform";
 import VirtualScrollbar from "../VirtualScrollbar.vue";
 
 /** 分 P 列表滚动容器：浮层滚动条与它同级。 */
@@ -130,11 +131,12 @@ function qualityHint(available: boolean, requiresVip: boolean, estimatedBytes: n
           <input
             type="checkbox"
             :checked="screenshots"
-            :disabled="transcriptMode"
+            :disabled="transcriptMode || isAndroid"
             @change="emit('update:screenshots', ($event.target as HTMLInputElement).checked)"
           />
           生成关键画面截图
           <span v-if="transcriptMode" class="text-ink-3">字幕模式不使用截图</span>
+          <span v-else-if="isAndroid" class="text-ink-3">Android 暂不支持截图</span>
         </label>
         <label class="flex items-center gap-2 text-[12px] text-ink-2">
           <input

@@ -20,7 +20,13 @@ pub async fn transcribe_voice(
     services: State<'_, AppServices>,
     input: TranscribeVoiceInput,
 ) -> Result<TranscribeVoiceResult, CommandError> {
-    let resource_dir = app.path().resource_dir().ok();
+    // Android 的 resource_dir 是 asset:// URI，且不打包桌面 whisper 二进制。
+    // 不把它当文件系统路径传给组件解析器；用户显式配置的路径仍由服务层处理。
+    let resource_dir = if cfg!(target_os = "android") {
+        None
+    } else {
+        app.path().resource_dir().ok()
+    };
     services
         .transcribe_voice(&storage, resource_dir.as_deref(), input)
         .await

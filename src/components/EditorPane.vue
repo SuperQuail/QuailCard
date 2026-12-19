@@ -19,9 +19,10 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { captureCardSource } from "../domain/cardSource";
 import { normalizeLookupCandidate } from "../domain/dictionaryMeta";
-import { clampSelectionBarPosition } from "../domain/textSelection";
-import { clampImageMenuPosition } from "../domain/imageMenu";
 import { parentPath } from "../domain/notePaths";
+import { clampImageMenuToViewport, clampSelectionBarToViewport } from "../utils/viewport";
+import { isAndroid } from "../services/platform";
+import { useBackLayer } from "../composables/useBackLayer";
 import type { AppendWordGroupResult, CardSelection, NoteCard, NoteSummary } from "../domain/types";
 import { codeBlockPreview } from "../editor/codeBlocks";
 import { codeBlockTheme } from "../editor/codeBlockTheme";
@@ -151,6 +152,17 @@ const {
   contextMenu, lightboxImage, speechOwner,
 } = interactions;
 const tabCache = useEditorTabCache();
+
+/** Android 返回键：按当前 DOM 叠放顺序只关闭编辑器里最上面的一层局部浮层。 */
+useBackLayer(() => {
+  if (lightboxImage.value) { interactions.closeLightbox(); return true; }
+  if (contextMenu.value) { interactions.closeContextMenu(); return true; }
+  if (imageMenu.value) { closeImageMenu(); return true; }
+  if (wordLookup.value) { wordLookup.value = null; return true; }
+  if (selectionBar.value) { selectionBar.value = null; return true; }
+  return false;
+});
+
 let syncingDocument = false;
 let editorGeneration = 0;
 
@@ -204,7 +216,7 @@ function handleImageContextMenu(image: MarkdownImageReference, event: MouseEvent
   openImageMenu({
     notePath: props.notePath,
     source: image.source,
-    ...clampImageMenuPosition(event.clientX, event.clientY, { width: window.innerWidth, height: window.innerHeight }),
+    ...clampImageMenuToViewport(event.clientX, event.clientY),
   });
 }
 
@@ -347,7 +359,7 @@ function captureSelection(): SelectionBar | null {
     if (rect.width === 0 && rect.height === 0) return null;
     const containerText = domSelection.anchorNode?.textContent?.trim().slice(0, 240) ?? "";
     // 定位与笔记页、Agent 侧共用同一纯函数，避免两处各自夹取导致手感漂移。
-    const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight });
+    const placement = clampSelectionBarToViewport(rect);
     return {
       selection: null,
       rawText,
@@ -365,7 +377,7 @@ function captureSelection(): SelectionBar | null {
   const rect = view.coordsAtPos(from) ?? view.coordsAtPos(to);
   if (!source.excerpt.trim() || !rect) return null;
   const lookupWord = normalizeLookupCandidate(source.excerpt);
-  const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight });
+  const placement = clampSelectionBarToViewport(rect);
   return {
     selection: { notePath: props.notePath, source },
     rawText: source.excerpt,
@@ -398,6 +410,20 @@ function handleSelectionEnd(): void {
   } else if (!window.getSelection()?.toString().trim()) {
     selectionBar.value = null;
   }
+}
+
+/**
+ * Android 触屏选区靠长按与拖动手柄改变，只触发 selectionchange，不会有 mouseup/keyup。
+ * 防抖后复用现有捕获逻辑；桌面 isAndroid 为 false 时直接跳过，不影响原事件链。
+ */
+let touchSelectionTimer: number | null = null;
+function handleTouchSelectionChange(): void {
+  if (!isAndroid.value) return;
+  if (touchSelectionTimer !== null) window.clearTimeout(touchSelectionTimer);
+  touchSelectionTimer = window.setTimeout(() => {
+    touchSelectionTimer = null;
+    handleSelectionEnd();
+  }, 150);
 }
 
 /** 提交划词拆卡并清除选区。 */
@@ -485,10 +511,13 @@ onMounted(() => {
   window.addEventListener("keyup", handleSelectionKeyup);
   window.addEventListener("mousedown", handleGlobalEvent);
   window.addEventListener("keydown", handleGlobalEvent);
+  document.addEventListener("selectionchange", handleTouchSelectionChange);
 });
 
 onBeforeUnmount(() => {
   if (viewportTimer !== null) { window.clearTimeout(viewportTimer); viewportTimer = null; }
+  if (touchSelectionTimer !== null) { window.clearTimeout(touchSelectionTimer); touchSelectionTimer = null; }
+  document.removeEventListener("selectionchange", handleTouchSelectionChange);
   window.removeEventListener("mouseup", handleSelectionEnd);
   window.removeEventListener("keyup", handleSelectionKeyup);
   window.removeEventListener("mousedown", handleGlobalEvent);

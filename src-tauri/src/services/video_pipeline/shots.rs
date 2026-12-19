@@ -80,7 +80,10 @@ pub(super) async fn extract_shots(
     let referer = input.video.page_url();
     let frame_deps = FrameDeps {
         client: &deps.client,
-        frames: deps.tools.frames,
+        frames: deps
+            .tools
+            .frames
+            .ok_or_else(crate::video::platform::screenshots_unavailable)?,
         notes: deps.notes,
         settings: &deps.settings,
         vault_root: &deps.vault_root,

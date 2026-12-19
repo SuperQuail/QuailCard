@@ -244,11 +244,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .lookup-panel {
-  --top: clamp(12px, var(--lookup-top), 100vh - 332px);
+  --top: clamp(12px, var(--lookup-top), var(--qc-vv-height, 100dvh) - 332px);
   top: var(--top);
   left: clamp(12px, var(--lookup-left), 100vw - 332px);
   width: min(320px, 100vw - 24px);
-  max-height: calc(100vh - var(--top) - 12px);
+  max-height: calc(var(--qc-vv-height, 100dvh) - var(--top) - 12px);
   overflow-y: auto;
   overflow-wrap: anywhere;
 }

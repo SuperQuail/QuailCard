@@ -3,6 +3,7 @@ import { Check, LoaderCircle, LogIn, LogOut, Pencil, Plus } from "@lucide/vue";
 import { onBeforeUnmount, ref } from "vue";
 import { isTauri } from "../../api/backend";
 import { isProviderDeletable } from "../../domain/providerModels";
+import { isAndroid } from "../../services/platform";
 import { resolveError } from "../../utils/errorMessage";
 import { deleteProvider, getOpenAiLoginStatus, logoutOpenAi, startOpenAiLogin } from "../../services/stores/providerStore";
 import type { ProviderSummary } from "../../domain/types";
@@ -105,6 +106,10 @@ async function logoutSubscription(providerId: string): Promise<void> {
 
 /** 启动 OpenAI 订阅登录并轮询状态。 */
 async function startOauthLogin(): Promise<void> {
+  if (isAndroid.value) {
+    oauthMessage.value = "Android 暂不支持 OpenAI 登录";
+    return;
+  }
   if (oauthBusy.value) {
     return;
   }
@@ -195,10 +200,19 @@ onBeforeUnmount(() => {
           <template v-if="provider.providerType === 'openai_subscription'" #authentication>
             <div class="flex flex-col items-start gap-2">
               <span class="text-[11px] text-ink-2">OpenAI 订阅登录</span>
-              <button v-if="!provider.hasCredential" type="button" class="ghost-btn border border-hairline" :disabled="oauthBusy" @click="startOauthLogin">
-                <LoaderCircle v-if="oauthBusy" :size="14" class="animate-spin" />
-                <LogIn v-else :size="14" />登录 OpenAI
-              </button>
+              <template v-if="!provider.hasCredential">
+                <button
+                  type="button"
+                  class="ghost-btn border border-hairline disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="oauthBusy || isAndroid"
+                  :title="isAndroid ? 'Android 暂不支持 OpenAI 登录' : undefined"
+                  @click="startOauthLogin"
+                >
+                  <LoaderCircle v-if="oauthBusy" :size="14" class="animate-spin" />
+                  <LogIn v-else :size="14" />登录 OpenAI
+                </button>
+                <p v-if="isAndroid" class="text-[11px] text-ink-3">Android 暂不支持 OpenAI 登录</p>
+              </template>
               <button v-else type="button" class="ghost-btn border border-hairline" :disabled="oauthBusy" @click="void logoutSubscription(provider.id)">
                 <LogOut :size="14" />注销登录
               </button>

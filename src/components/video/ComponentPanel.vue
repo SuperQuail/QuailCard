@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { Download, PackageCheck, RefreshCw, TriangleAlert } from "@lucide/vue";
 import type { VideoComponentStatus, VideoDownloadStatus, VideoModelStatus, VideoSettings } from "../../domain/video";
 import { formatBytes } from "../../domain/video";
+import { isAndroid } from "../../services/platform";
 import SettingsSection from "../settings/SettingsSection.vue";
 
 const props = defineProps<{
@@ -65,7 +66,8 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
 
       <p v-if="missing.length" class="setting-block flex items-start gap-2 text-[12px] text-ink-2">
         <TriangleAlert :size="14" class="mt-0.5 shrink-0 text-warning" />
-        <span>缺少组件：{{ missing.map(item => componentLabel(item.name)).join("、") }}。可指定路径，或安装到系统 PATH 后重新检测。</span>
+        <span v-if="isAndroid">音频解码组件不可用：{{ missing.map(item => componentLabel(item.name)).join("、") }}。请升级系统或更换设备后重试。</span>
+        <span v-else>缺少组件：{{ missing.map(item => componentLabel(item.name)).join("、") }}。可指定路径，或安装到系统 PATH 后重新检测。</span>
       </p>
 
       <div v-for="item in components" :key="item.id" class="setting-row">
@@ -80,7 +82,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
         <span class="shrink-0 text-[11px] text-ink-3">{{ item.available ? item.source : "未找到" }}</span>
       </div>
 
-      <div class="setting-row setting-row--stack">
+      <div v-if="!isAndroid" class="setting-row setting-row--stack">
         <div class="min-w-0 flex-1">
           <label for="video-ffmpeg-path" class="block text-[12px] font-medium">ffmpeg 路径</label>
           <p class="mt-0.5 text-[11px] text-ink-3">留空自动查找</p>
@@ -94,7 +96,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
           />
         </div>
       </div>
-      <div v-if="settings.asrEngine !== 'deepseek'" class="setting-row setting-row--stack">
+      <div v-if="!isAndroid && settings.asrEngine !== 'deepseek'" class="setting-row setting-row--stack">
         <div class="min-w-0 flex-1">
           <label for="video-whisper-path" class="block text-[12px] font-medium">whisper-cli 路径</label>
           <p class="mt-0.5 text-[11px] text-ink-3">留空自动查找</p>
@@ -125,7 +127,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
         </label>
       </div>
       <div class="setting-row">
-        <p class="text-[12px] font-medium">默认生成关键画面截图</p>
+        <p class="text-[12px] font-medium">默认生成关键画面截图<span v-if="isAndroid" class="ml-1 text-ink-3">（Android 暂不支持）</span></p>
         <label class="toggle-switch" :class="{ 'is-on': settings.screenshotsEnabled }">
           <input
             id="video-screenshots-enabled"
@@ -133,6 +135,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
             class="sr-only"
             aria-label="默认生成关键画面截图"
             :checked="settings.screenshotsEnabled"
+            :disabled="isAndroid"
             @change="emit('save', { screenshotsEnabled: ($event.target as HTMLInputElement).checked })"
           />
         </label>
@@ -145,7 +148,7 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
           aria-label="视频转写引擎"
           @change="emit('save', { asrEngine: ($event.target as HTMLSelectElement).value })"
         >
-          <option value="local_whisper">本地 Whisper（离线）</option>
+          <option value="local_whisper" :disabled="isAndroid">{{ isAndroid ? "本地 Whisper（离线，Android 暂不支持）" : "本地 Whisper（离线）" }}</option>
           <option value="deepseek">DeepSeek 在线识别</option>
         </select>
       </div>

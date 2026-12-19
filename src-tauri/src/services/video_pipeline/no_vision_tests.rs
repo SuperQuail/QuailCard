@@ -76,7 +76,7 @@ async fn no_vision_skips_every_external_port() {
         client: BiliClient::new(crate::video::bilibili::http::CookieJar::default()).unwrap(),
         tools: VideoTools {
             audio: &unused,
-            frames: &unused,
+            frames: Some(&unused),
             asr: &unused,
             cloud_asr: None,
         },

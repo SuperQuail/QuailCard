@@ -4,7 +4,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { normalizeLookupCandidate } from "../../domain/dictionaryMeta";
 import {
   clampPanelPosition,
-  clampSelectionBarPosition,
   classifySelection,
   composeAskDraft,
   extractExampleSentence,
@@ -15,6 +14,9 @@ import {
 import type { AppendWordGroupResult } from "../../domain/types";
 import { synthesizeSpeech } from "../../services/stores/reviewStore";
 import { resolveError } from "../../utils/errorMessage";
+import { clampSelectionBarToViewport, visualViewportSize } from "../../utils/viewport";
+import { isAndroid } from "../../services/platform";
+import { useBackLayer } from "../../composables/useBackLayer";
 import { speakSelectedText, stopTextSpeech } from "../../services/textSpeech";
 import { speechHighlight } from "../../services/speechHighlight";
 import TextSpeechPlayer from "../TextSpeechPlayer.vue";
@@ -116,11 +118,12 @@ const barStyle = computed(() => {
 const panelStyle = computed(() => {
   const current = translation.value;
   if (!current) return {};
-  const width = Math.min(PANEL_MAX_WIDTH, Math.max(240, window.innerWidth - PANEL_MARGIN * 2));
-  const height = Math.min(PANEL_MAX_HEIGHT, Math.max(160, window.innerHeight - PANEL_MARGIN * 2));
+  const view = visualViewportSize();
+  const width = Math.min(PANEL_MAX_WIDTH, Math.max(240, view.width - PANEL_MARGIN * 2));
+  const height = Math.min(PANEL_MAX_HEIGHT, Math.max(160, view.height - PANEL_MARGIN * 2));
   const placement = clampPanelPosition(
     { x: current.x, y: current.y },
-    { width: window.innerWidth, height: window.innerHeight },
+    view,
     { width, height },
     PANEL_MARGIN,
   );
@@ -166,7 +169,7 @@ function captureSelection(): void {
   const rect = range.getBoundingClientRect();
   // 几何不可用（隐藏节点、测试环境）时不显示浮条，避免落到视口左上角。
   if (rect.width === 0 && rect.height === 0) return;
-  const placement = clampSelectionBarPosition(rect, { width: window.innerWidth, height: window.innerHeight }, {
+  const placement = clampSelectionBarToViewport(rect, {
     halfWidth: Math.min(220, window.innerWidth / 2 - 8), barHeight: window.innerWidth < 456 ? 96 : 40,
   });
   const text = domSelection.toString().trim();
@@ -234,6 +237,23 @@ function handleKeyDown(event: KeyboardEvent): void {
   }
   selection.value = null;
 }
+
+/** Android 触屏选区只触发 selectionchange，防抖后与 mouseup 走同一捕获入口。 */
+let touchSelectionTimer: number | null = null;
+function handleTouchSelectionChange(): void {
+  if (!isAndroid.value) return;
+  if (touchSelectionTimer !== null) window.clearTimeout(touchSelectionTimer);
+  touchSelectionTimer = window.setTimeout(() => { touchSelectionTimer = null; captureSelection(); }, 150);
+}
+
+/** Android 返回键：只收起本组件自己的选区与浮窗，未打开任何一层时返回 false。 */
+useBackLayer(() => {
+  if (wordLookup.value) { wordLookup.value = null; return true; }
+  if (translation.value) { closeTranslation(); return true; }
+  if (selection.value) { selection.value = null; return true; }
+  if (dragging.value) { dragging.value = false; return true; }
+  return false;
+});
 
 /** 容器滚动后浮条坐标会与文字错位，直接收起；已打开的浮窗保持不动。 */
 function handleContainerScroll(): void {
@@ -390,6 +410,7 @@ onMounted(() => {
   window.addEventListener("blur", handleBlur);
   // 捕获阶段注册：Esc 在划词层内消费，不穿透到会话面板与发送框。
   window.addEventListener("keydown", handleKeyDown, true);
+  document.addEventListener("selectionchange", handleTouchSelectionChange);
 });
 
 onBeforeUnmount(() => {
@@ -398,6 +419,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("mousedown", handleMouseDown);
   window.removeEventListener("blur", handleBlur);
   window.removeEventListener("keydown", handleKeyDown, true);
+  document.removeEventListener("selectionchange", handleTouchSelectionChange);
+  if (touchSelectionTimer !== null) { window.clearTimeout(touchSelectionTimer); touchSelectionTimer = null; }
   bindContainer(null);
   // 卸载时响应式监听已停止，主动归还滚动控制权。
   if (active.value) emit("active", false);

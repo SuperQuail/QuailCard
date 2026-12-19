@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ProviderSummary } from "../../domain/types";
 import { deleteProvider, getOpenAiLoginStatus, logoutOpenAi, startOpenAiLogin } from "../../services/stores/providerStore";
+import { setPlatform } from "../../services/platform";
 import ModelSettings from "./ModelSettings.vue";
 import ProviderForm from "./ProviderForm.vue";
 
@@ -48,6 +49,7 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  setPlatform("desktop");
 });
 
 describe("模型设置卡片", () => {
@@ -105,6 +107,25 @@ describe("模型设置卡片", () => {
     wrapper.unmount();
   });
 
+  test("Android 上登录 OpenAI 入口置灰并说明暂不支持，点击不会发起登录", async () => {
+    setPlatform("android");
+    const wrapper = mount(ModelSettings, {
+      props: {
+        providers: [provider({ id: "openai_subscription", providerType: "openai_subscription", hasCredential: false })],
+        activeProviderId: "openai_subscription",
+      },
+    });
+    await editButton(wrapper).trigger("click");
+    const form = wrapper.getComponent(ProviderForm);
+    const login = form.findAll("button").find((button) => button.text() === "登录 OpenAI")!;
+    expect(login.attributes("disabled")).toBeDefined();
+    expect(login.attributes("title")).toContain("Android 暂不支持 OpenAI 登录");
+    expect(form.text()).toContain("Android 暂不支持 OpenAI 登录");
+    await login.trigger("click");
+    await flushPromises();
+    expect(startOpenAiLogin).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
   test("已登录的 OpenAI 在编辑表单内提供注销", async () => {
     const subscription = provider({ id: "openai_subscription", providerType: "openai_subscription" });
     vi.mocked(logoutOpenAi).mockResolvedValue({ ...subscription, hasCredential: false });

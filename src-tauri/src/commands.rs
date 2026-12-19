@@ -7,10 +7,10 @@ use crate::{
     dictionary,
     error::CommandError,
     models::{
-        BootstrapData, ConnectionTestResult, DataFolderTarget, DataLocations, NoteFile,
-        NoteSummary, OpenAiLoginMode, OpenAiLoginStart, OpenAiLoginStatus, PracticeSettings,
-        ProviderInput, ProviderSummary, RenameOutcome, ReviewLimits, SaveNoteInput, StudyStats,
-        VaultStatus,
+        AppPlatform, BootstrapData, ConnectionTestResult, DataFolderTarget, DataLocations,
+        NoteFile, NoteSummary, OpenAiLoginMode, OpenAiLoginStart, OpenAiLoginStatus,
+        PracticeSettings, ProviderInput, ProviderSummary, RenameOutcome, ReviewLimits,
+        SaveNoteInput, StudyStats, VaultStatus,
     },
     paths,
     services::{
@@ -18,7 +18,7 @@ use crate::{
         SpeechService,
     },
     storage::Storage,
-    vaultfs::{documents::DocumentKind, remover_for, VaultState},
+    vaultfs::{documents::DocumentKind, effective_permanent, remover_for, VaultState},
 };
 
 // ============================================================
@@ -35,17 +35,68 @@ pub async fn open_vault(
     mcp: State<'_, crate::mcp::McpServerHandle>,
     path: String,
 ) -> Result<String, CommandError> {
+    if AppPlatform::current().is_android() {
+        // Android 只有一个应用专属 Vault，禁止前端传入任意目录。
+        return Err(CommandError::new(
+            "VAULT_ANDROID_STORAGE_ONLY",
+            "Android 仅使用应用专属 Vault 目录",
+        ));
+    }
+    activate_vault(
+        &app,
+        agent_tasks.inner(),
+        vault.inner(),
+        storage.inner(),
+        mcp.inner(),
+        PathBuf::from(path),
+        true,
+    )
+    .await
+}
+
+/// 打开/切换 Vault 的公共激活流程：加载笔记、卡片并热切换本机 MCP。
+///
+/// open_vault 与 Android 导入/默认库命令复用同一顺序，避免状态刷新出现分叉。
+pub(crate) async fn activate_vault(
+    app: &tauri::AppHandle,
+    agent_tasks: &crate::services::agent_tasks::AgentTasks,
+    vault: &VaultState,
+    storage: &Storage,
+    mcp: &crate::mcp::McpServerHandle,
+    path: PathBuf,
+    record_recent: bool,
+) -> Result<String, CommandError> {
     agent_tasks.ensure_idle()?;
-    let root = vault.set_root(PathBuf::from(path))?;
+    let root = vault.set_root(path)?;
     let files = vault.scan()?;
     storage.open_vault(&root, &files).await?;
     // 对外只暴露简化后的路径：canonicalize 产生的 `\\?\` 前缀不应进入设置或界面。
     let display = paths::simplified(&root);
-    storage.record_recent_vault(&display).await?;
+    if record_recent {
+        storage.record_recent_vault(&display).await?;
+    }
     let mcp_settings = storage.get_mcp_settings().await;
     let mcp_status = mcp.on_vault_opened(&mcp_settings).await;
-    crate::mcp_bridge::emit_status(&app, &mcp_status);
+    crate::mcp_bridge::emit_status(app, &mcp_status);
     Ok(display)
+}
+
+/// 关闭当前 Vault 的公共停用流程：停 MCP、清空内存索引与卡片缓存。
+pub(crate) async fn deactivate_vault(
+    app: &tauri::AppHandle,
+    agent_tasks: &crate::services::agent_tasks::AgentTasks,
+    vault: &VaultState,
+    storage: &Storage,
+    mcp: &crate::mcp::McpServerHandle,
+) -> Result<(), CommandError> {
+    agent_tasks.ensure_idle()?;
+    mcp.stop().await;
+    vault.clear_root()?;
+    storage.close_vault().await?;
+    let mcp_settings = storage.get_mcp_settings().await;
+    let mcp_status = mcp.status(&mcp_settings).await;
+    crate::mcp_bridge::emit_status(app, &mcp_status);
+    Ok(())
 }
 
 /// 离开当前 Vault：停止本机 MCP 服务并清空内存索引与卡片缓存。
@@ -57,14 +108,14 @@ pub async fn close_vault(
     storage: State<'_, Storage>,
     mcp: State<'_, crate::mcp::McpServerHandle>,
 ) -> Result<(), CommandError> {
-    agent_tasks.ensure_idle()?;
-    mcp.stop().await;
-    vault.clear_root()?;
-    storage.close_vault().await?;
-    let mcp_settings = storage.get_mcp_settings().await;
-    let mcp_status = mcp.status(&mcp_settings).await;
-    crate::mcp_bridge::emit_status(&app, &mcp_status);
-    Ok(())
+    deactivate_vault(
+        &app,
+        agent_tasks.inner(),
+        vault.inner(),
+        storage.inner(),
+        mcp.inner(),
+    )
+    .await
 }
 
 /// 查询历史打开的 Vault 路径。
@@ -210,6 +261,8 @@ pub async fn delete_note_file(
     path: String,
     permanent: bool,
 ) -> Result<(), CommandError> {
+    // Android 没有系统回收站，设置与调用参数都不能关闭永久删除。
+    let permanent = effective_permanent(permanent, AppPlatform::current().is_android());
     // 先删文件再改存储：文件删除失败时卡片状态保持原样，不会出现
     // "笔记还在但卡片已被拆走"的不一致。
     vault.delete_note(&path, remover_for(permanent))?;
@@ -272,6 +325,8 @@ pub async fn delete_folder(
     path: String,
     permanent: bool,
 ) -> Result<(), CommandError> {
+    // 与单篇删除共用同一生效值，Android 上文件与卡片都必须走永久删除分支。
+    let permanent = effective_permanent(permanent, AppPlatform::current().is_android());
     vault.delete_folder(&path, remover_for(permanent))?;
     if permanent {
         storage.delete_folder_paths(&path).await?;
@@ -291,6 +346,8 @@ pub async fn get_bootstrap_data(
     storage: State<'_, Storage>,
     vault: State<'_, VaultState>,
 ) -> Result<BootstrapData, CommandError> {
+    let platform = AppPlatform::current();
+    let is_android = platform.is_android();
     Ok(BootstrapData {
         notes: storage.list_notes().await?,
         providers: storage.list_providers().await?,
@@ -303,12 +360,13 @@ pub async fn get_bootstrap_data(
         recent_vaults: storage.get_recent_vaults().await?,
         ai_grading_enabled: storage.get_ai_grading_enabled().await?,
         vocab_review_mode: storage.get_vocab_review_mode().await,
-        permanent_delete: storage.get_permanent_delete().await,
+        permanent_delete: effective_permanent(storage.get_permanent_delete().await, is_android),
         update_links_on_rename: storage.get_update_links_on_rename().await,
         practice_settings: storage.get_practice_settings().await,
         review_limits: storage.get_review_limits().await,
         voice_settings: storage.get_voice_settings().await,
         mcp_settings: storage.get_mcp_settings().await,
+        platform,
     })
 }
 
@@ -348,8 +406,9 @@ pub async fn set_permanent_delete(
     storage: State<'_, Storage>,
     enabled: bool,
 ) -> Result<bool, CommandError> {
-    storage.set_permanent_delete(enabled).await?;
-    Ok(enabled)
+    let effective = effective_permanent(enabled, AppPlatform::current().is_android());
+    storage.set_permanent_delete(effective).await?;
+    Ok(effective)
 }
 
 /// 设置"改名时更新引用链接"。
@@ -455,6 +514,13 @@ pub async fn start_openai_login(
     provider_id: String,
     mode: OpenAiLoginMode,
 ) -> Result<OpenAiLoginStart, CommandError> {
+    // Android 暂不支持 OpenAI 登录，前端置灰之外后端也必须拒绝绕过调用。
+    if AppPlatform::current().is_android() {
+        return Err(CommandError::new(
+            "OPENAI_LOGIN_UNSUPPORTED",
+            "Android 暂不支持 OpenAI 登录",
+        ));
+    }
     services
         .start_openai_login(&storage, &provider_id, mode)
         .await

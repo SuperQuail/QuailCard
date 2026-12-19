@@ -10,6 +10,7 @@ use super::VaultState;
 use crate::error::CommandError;
 
 /// 回收站不可用时的统一错误码；前端据此询问是否改为永久删除。
+#[cfg(not(target_os = "android"))]
 const TRASH_UNAVAILABLE: &str = "TRASH_UNAVAILABLE";
 
 /// 删除策略：把文件或目录（含其全部内容）从 Vault 中移除。
@@ -42,8 +43,10 @@ impl Remover for PermanentRemover {
 }
 
 /// 系统回收站策略：交给操作系统托管，用户可从回收站还原。
+#[cfg(not(target_os = "android"))]
 pub(crate) struct TrashRemover;
 
+#[cfg(not(target_os = "android"))]
 impl Remover for TrashRemover {
     /// 把单个文件移入系统回收站。
     fn remove_file(&self, path: &Path) -> Result<(), CommandError> {
@@ -63,6 +66,7 @@ impl Remover for TrashRemover {
 /// 工作线程，其 COM 套间模型不受我们控制，一旦被别的组件初始化过，
 /// panic 会带崩整个命令。新建线程的 COM 必然未初始化，初始化一定成功；
 /// 即使仍然 panic 也会被 join 捕获成普通错误返回前端。
+#[cfg(not(target_os = "android"))]
 fn send_to_trash(path: &Path) -> Result<(), CommandError> {
     let target = path.to_path_buf();
     let joined = std::thread::Builder::new()
@@ -87,9 +91,18 @@ fn send_to_trash(path: &Path) -> Result<(), CommandError> {
     }
 }
 
+/// 计算实际生效的永久删除开关。
+///
+/// Android 没有可用的系统回收站，因此无论用户请求什么，都必须永久删除；
+/// 桌面保持用户设置不变。命令层用它统一决定删除策略与卡片存储分支。
+pub(crate) fn effective_permanent(requested: bool, is_android: bool) -> bool {
+    requested || is_android
+}
+
 /// 按用户设置选择删除策略。
 ///
 /// 返回静态引用：两种策略都是无状态单元结构体，无需每次分配。
+#[cfg(not(target_os = "android"))]
 pub(crate) fn remover_for(permanent: bool) -> &'static dyn Remover {
     static PERMANENT: PermanentRemover = PermanentRemover;
     static TRASH: TrashRemover = TrashRemover;
@@ -98,6 +111,13 @@ pub(crate) fn remover_for(permanent: bool) -> &'static dyn Remover {
     } else {
         &TRASH
     }
+}
+
+/// Android 没有系统回收站：忽略用户设置，始终使用永久删除策略。
+#[cfg(target_os = "android")]
+pub(crate) fn remover_for(_permanent: bool) -> &'static dyn Remover {
+    static PERMANENT: PermanentRemover = PermanentRemover;
+    &PERMANENT
 }
 
 impl VaultState {

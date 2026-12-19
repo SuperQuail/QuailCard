@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { Brain, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Languages, Layers, Search, X } from "@lucide/vue";
+import { Brain, ChevronRight, Ellipsis, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Languages, Layers, Search, X } from "@lucide/vue";
 import { computed, nextTick, ref, watch } from "vue";
-import { parentPath, remapNotePath, type NoteMoveItem, type NotePathChange } from "../domain/notePaths";
+import { parentPath, planNoteMoves, remapNotePath, type NoteMoveItem, type NotePathChange } from "../domain/notePaths";
 import { documentTitleOf, isCardDeckPath, isWordGroupPath } from "../domain/documentKind";
 import type { NoteSummary } from "../domain/types";
 import type { CreatingKind } from "./fileTree/useTreeEditing";
 import FileTreeMenu from "./fileTree/FileTreeMenu.vue";
+import FileTreeMoveDialog from "./fileTree/FileTreeMoveDialog.vue";
+import { isAndroid } from "../services/platform";
+import { useBackLayer } from "../composables/useBackLayer";
 import { buildTree, countNotes, findFolderNode, flattenRows, hasChildren, noteFolder, rowIndent, rowKey, type TreeRow } from "./fileTree/treeModel";
 import { useTreeContextMenu } from "./fileTree/useTreeContextMenu";
 import { useTreeDrag } from "./fileTree/useTreeDrag";
@@ -52,9 +55,53 @@ const rows = computed<TreeRow[]>(() => searchTerm.value
   ? matchingNotes.value.map((note) => ({ kind: "note", note, depth: 0 }))
   : flattenRows(tree.value, expanded.value));
 
-const { context, openFolderMenu, openNoteMenu, openBlankMenu, closeMenu } = useTreeContextMenu();
+const { context, openFolderMenu, openNoteMenu, openBlankMenu, openFolderMenuAt, openNoteMenuAt, closeMenu } = useTreeContextMenu();
 const { selection, selectionAnchor, selectRow, isSelected, buildDeleteItems, clearSelection } = useTreeSelection(rows);
 const { creating, createValue, renaming, renameBusy, renameError, setCreateInput, startCreating, commitCreate, cancelCreate, startRenaming, commitRename, cancelRename } = useTreeEditing();
+
+/** Android 触屏「⋯」菜单用按钮矩形定位；桌面继续走 contextmenu 的 clientX/Y。 */
+function openRowMenu(kind: "folder" | "note", path: string, event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  const x = rect ? rect.right : event.clientX;
+  const y = rect ? rect.bottom : event.clientY;
+  if (kind === "folder") openFolderMenuAt(path, x, y);
+  else openNoteMenuAt(path, x, y);
+}
+
+/** 「移动到…」的目标条目；弹窗里选目录后再调用现有 planNoteMoves。 */
+const moveRequest = ref<NoteMoveItem[] | null>(null);
+
+/** Android 返回键：先关移动弹窗，再关文件树菜单；都没打开时不消费。 */
+useBackLayer(() => {
+  if (moveRequest.value) { moveRequest.value = null; return true; }
+  if (context.value) { closeMenu(); return true; }
+  return false;
+});
+
+/** 从菜单进入移动：先记住条目，再在目录选择弹窗里挑目标目录。 */
+function beginMoving(kind: "folder" | "note", key: string): void {
+  moveRequest.value = [{ kind, path: key }];
+  closeMenu();
+}
+
+/** 选定目标目录：生成移动计划交给 App 的现有 move-entries → handleMoveEntries 用例。 */
+function applyMove(folder: string): void {
+  const items = moveRequest.value;
+  moveRequest.value = null;
+  if (!items) return;
+  const moves = planNoteMoves(items, folder);
+  if (moves.length > 0) emit("move-entries", moves);
+}
+
+/** 新建输入失焦：桌面维持原取消语义；Android 软键盘收起会触发 blur，不能丢草稿。 */
+function handleCreateBlur(): void {
+  if (!isAndroid.value) cancelCreate();
+}
+
+/** Android 的新建确认按钮：与回车共用同一提交路径。 */
+function submitCreateFromButton(): void {
+  commitCreate(submitCreate);
+}
 
 /** 切换筛选条件时清理旧选择和菜单，避免误操作已隐藏的笔记。 */
 watch(searchQuery, () => { clearSelection(); closeMenu(); });
@@ -297,16 +344,22 @@ function handleTreeKeydown(event: KeyboardEvent): void {
 
     <p v-if="renameError" role="alert" class="px-3 py-1 text-[11px] text-danger">{{ renameError }}</p>
     <div ref="treeScroll" class="soft-scrollbar min-h-0 flex-1 overflow-y-auto px-2 py-1 outline-none" tabindex="-1" @keydown="handleTreeKeydown" @click.capture="guardClick" @dragstart.prevent>
-      <input
-        v-if="creating && creating.parent === null"
-        :ref="setCreateInput"
-        v-model="createValue"
-        class="tree-input my-0.5 ml-2"
-        :placeholder="createPlaceholder(creating.kind)"
-        @keydown.enter="handleCreateEnter"
-        @keyup.esc="cancelCreate"
-        @blur="cancelCreate"
-      />
+      <div v-if="creating && creating.parent === null" class="my-0.5 ml-2 flex items-center gap-1">
+        <input
+          :ref="setCreateInput"
+          v-model="createValue"
+          class="tree-input min-w-0 flex-1"
+          :placeholder="createPlaceholder(creating.kind)"
+          @keydown.enter="handleCreateEnter"
+          @keyup.esc="cancelCreate"
+          @blur="handleCreateBlur"
+        />
+        <!-- Android 软键盘收起会 blur：改用可见按钮提交/取消，避免输入内容凭空消失。 -->
+        <template v-if="isAndroid">
+          <button type="button" class="ghost-btn shrink-0 border border-hairline" @click="submitCreateFromButton">保存</button>
+          <button type="button" class="ghost-btn shrink-0" @click="cancelCreate">取消</button>
+        </template>
+      </div>
 
       <template v-for="row in rows" :key="row.kind === 'folder' ? `f-${row.node.path}` : `n-${row.note.path}`">
         <template v-if="row.kind === 'folder'">
@@ -322,12 +375,12 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             @keyup.esc="cancelRename"
             @blur="!renameError && commitRename(submitRename)"
           />
-          <button
-            v-else
-            type="button"
-            class="tree-row relative flex w-full items-center gap-0.5 rounded-md pr-2 text-left text-[12px] font-medium transition-colors duration-75"
+          <div v-else class="relative flex items-center">
+            <button
+              type="button"
+              class="tree-row relative flex w-full items-center gap-0.5 rounded-md pr-2 text-left text-[12px] font-medium transition-colors duration-75"
             :class="[hasChildren(row.node) ? 'text-ink-2' : 'text-ink-3', 'hover:bg-bg-hover', isSelected(row) ? 'is-selected' : '', isDragging(row) ? 'is-dragging' : '', isDropTarget(row) ? 'is-drop-target' : '']"
-            :style="{ paddingLeft: rowIndent(row.depth) }"
+            :style="{ paddingLeft: rowIndent(row.depth), paddingRight: isAndroid ? '32px' : undefined }"
             :data-tree-key="row.node.path"
             :data-drop-folder="row.node.path"
             @click="onFolderRowClick(row, $event)"
@@ -341,18 +394,30 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             <Folder v-else :size="14" :stroke-width="1.6" class="shrink-0 text-ink-3" />
             <span class="truncate">{{ row.node.name }}</span>
             <span v-if="!expanded.has(row.node.path) && countNotes(row.node) > 0" class="ml-auto shrink-0 rounded-full bg-marker px-1.5 text-[9px] font-semibold text-accent-strong">{{ countNotes(row.node) }}</span>
-          </button>
-          <input
-            v-if="creating && creating.parent === row.node.path && expanded.has(row.node.path)"
-            :ref="setCreateInput"
-            v-model="createValue"
-            class="tree-input my-px"
-            :style="{ marginLeft: rowIndent(row.depth + 1) }"
-            :placeholder="createPlaceholder(creating.kind)"
-            @keydown.enter="handleCreateEnter"
-            @keyup.esc="cancelCreate"
-            @blur="cancelCreate"
-          />
+            </button>
+            <button
+              v-if="isAndroid"
+              type="button"
+              class="absolute top-1/2 right-0 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-2 hover:bg-bg-hover"
+              :aria-label="`文件夹操作：${row.node.name}`"
+              @click.stop="openRowMenu('folder', row.node.path, $event)"
+            ><Ellipsis :size="15" /></button>
+          </div>
+          <div v-if="creating && creating.parent === row.node.path && expanded.has(row.node.path)" class="my-px flex items-center gap-1" :style="{ marginLeft: rowIndent(row.depth + 1) }">
+            <input
+              :ref="setCreateInput"
+              v-model="createValue"
+              class="tree-input min-w-0 flex-1"
+              :placeholder="createPlaceholder(creating.kind)"
+              @keydown.enter="handleCreateEnter"
+              @keyup.esc="cancelCreate"
+              @blur="handleCreateBlur"
+            />
+            <template v-if="isAndroid">
+              <button type="button" class="ghost-btn shrink-0 border border-hairline" @click="submitCreateFromButton">保存</button>
+              <button type="button" class="ghost-btn shrink-0" @click="cancelCreate">取消</button>
+            </template>
+          </div>
         </template>
 
         <template v-else>
@@ -368,12 +433,12 @@ function handleTreeKeydown(event: KeyboardEvent): void {
             @keyup.esc="cancelRename"
             @blur="!renameError && commitRename(submitRename)"
           />
-          <button
-            v-else
-            type="button"
-            class="tree-row relative flex w-full items-center gap-0.5 rounded-md pr-2 text-left text-[12px] transition-colors duration-75"
+          <div v-else class="relative flex items-center">
+            <button
+              type="button"
+              class="tree-row relative flex w-full items-center gap-0.5 rounded-md pr-2 text-left text-[12px] transition-colors duration-75"
             :class="[activeNotePath === row.note.path ? 'is-active bg-bg-active font-medium text-accent-strong' : 'text-ink-2', 'hover:bg-bg-hover', isSelected(row) ? 'is-selected' : '', isDragging(row) ? 'is-dragging' : '', isDropTarget(row) ? 'is-drop-target' : '']"
-            :style="{ paddingLeft: rowIndent(row.depth) }"
+            :style="{ paddingLeft: rowIndent(row.depth), paddingRight: isAndroid ? '32px' : undefined }"
             :title="row.note.path"
             :data-search-result="Boolean(searchTerm)"
             :data-tree-key="row.note.path"
@@ -391,7 +456,15 @@ function handleTreeKeydown(event: KeyboardEvent): void {
               <span v-if="searchTerm" class="block truncate text-[10px] font-normal text-ink-3">{{ row.note.path }}</span>
             </span>
             <span v-if="row.note.cardCount > 0" class="ml-auto shrink-0 rounded-full bg-marker px-1.5 text-[9px] font-semibold text-accent-strong">{{ row.note.cardCount }}</span>
-          </button>
+            </button>
+            <button
+              v-if="isAndroid"
+              type="button"
+              class="absolute top-1/2 right-0 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-2 hover:bg-bg-hover"
+              :aria-label="`笔记操作：${row.note.title}`"
+              @click.stop="openRowMenu('note', row.note.path, $event)"
+            ><Ellipsis :size="15" /></button>
+          </div>
         </template>
       </template>
     </div>
@@ -413,9 +486,19 @@ function handleTreeKeydown(event: KeyboardEvent): void {
       @create-card-deck="(parent) => beginCreating('cardDeck', parent)"
       @import-word-list="(parent) => { closeMenu(); emit('import-word-list', parent ?? ''); }"
       @create-folder="(parent) => beginCreating('folder', parent)"
+      @move="beginMoving"
       @rename="beginRenaming"
       @remove="removeEntry"
       @close="closeMenu"
+    />
+
+    <!-- Android 触屏的移动入口：目录选择后走与拖拽相同的 move-entries → planNoteMoves 路径。 -->
+    <FileTreeMoveDialog
+      v-if="moveRequest"
+      :items="moveRequest"
+      :folders="folderNames"
+      @pick="applyMove"
+      @close="moveRequest = null"
     />
 
     <!-- 拖拽提示：浮在树底，不占布局高度，避免拖动时行位置跳动 -->

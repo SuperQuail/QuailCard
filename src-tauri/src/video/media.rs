@@ -1,10 +1,15 @@
 //! 媒体处理端口与子进程运行助手。
 
+#[cfg(target_os = "android")]
+pub(crate) mod android;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android_job;
 pub(crate) mod ffmpeg;
 #[cfg(test)]
 #[path = "media/frame_smoke_tests.rs"]
 mod frame_smoke_tests;
 mod proxy;
+mod temporary;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,6 +53,10 @@ pub(crate) trait AudioExtractor: Send + Sync {
         output: &'a Path,
         cancel: CancelHandle,
     ) -> VideoFuture<'a, ()>;
+    /// 在下载媒体之前确认这个平台实现可用；默认实现供仅用于测试的假实现沿用。
+    fn ensure_available<'a>(&'a self) -> VideoFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// 抽帧端口：按时间点取一帧为 JPEG。

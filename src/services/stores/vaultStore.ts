@@ -14,6 +14,8 @@ export const vaultConfig = ref<VaultConfig>({ attachmentFolder: "attachments" })
 export const attachmentFolderSaving = ref(false);
 export const attachmentFolderStatus = ref("");
 export const dataLocations = ref<DataLocations>({ cardsDir: null, configDir: "" });
+export const androidVaultExists = ref(false);
+export const vaultArchiveBusy = ref(false);
 
 /** 刷新数据位置信息；Vault 打开/离开后由编排层调用。 */
 export async function loadDataLocations(): Promise<void> {
@@ -37,9 +39,24 @@ export async function openVault(path: string): Promise<void> {
   clearAttachmentCache();
   attachmentFolderSaving.value = false;
   const root = await backend.openVault(path);
-  vaultPath.value = root;
-  recentVaults.value = [root, ...recentVaults.value.filter((item) => item !== root)].slice(0, 10);
+  applyOpenedVault(root);
   await loadVaultConfig();
+}
+
+/** 应用后端已经打开成功的 Vault 根；Android 固定路径不进入桌面最近列表。 */
+export function applyOpenedVault(root: string, rememberRecent = true): void {
+  clearAttachmentCache();
+  attachmentFolderSaving.value = false;
+  vaultPath.value = root;
+  if (rememberRecent) {
+    recentVaults.value = [root, ...recentVaults.value.filter((item) => item !== root)].slice(0, 10);
+  }
+}
+
+/** 刷新 Android 默认 Vault 是否存在；仅在 Android 启动页需要。 */
+export async function refreshAndroidVaultState(): Promise<void> {
+  const state = await backend.getAndroidVaultState();
+  androidVaultExists.value = state.hasVault;
 }
 
 /** 离开当前 Vault 回到选择页（笔记清理由编排层协调 noteStore 完成）。 */

@@ -2,6 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { copyText } from "../utils/clipboard";
 import { focusSourceOnClick } from "./sourceOnClick";
 import { readingMode, readingModeChanged, sourceSelectionTouches } from "./readingMode";
 
@@ -74,14 +75,15 @@ class CodeBlockWidget extends WidgetType {
       button.addEventListener("click", () => action(button));
     };
     addButton("复制", (button) => {
-      void navigator.clipboard.writeText(this.block.code).then(() => {
+      void copyText(this.block.code).then((ok) => {
+        if (!ok) { button.textContent = "复制失败，请选中复制"; return; }
         button.textContent = "已复制";
         window.setTimeout(() => {
           if (button.isConnected && button.textContent === "已复制") {
             button.textContent = "复制";
           }
         }, 1800);
-      }).catch(() => { button.textContent = "复制失败，请选中复制"; });
+      });
     });
     addButton("自动换行", (button) => {
       const wrap = pre.classList.toggle("is-wrapped");

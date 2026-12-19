@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronDown, Minimize2, Settings2, X } from "@lucide/vue";
 import type { ProviderSummary } from "../../domain/types";
 import type { AgentContextUsage } from "../../domain/agentContext";
+import { visualViewportSize } from "../../utils/viewport";
 const props = defineProps<{
   usage?: AgentContextUsage | null; provider?: ProviderSummary; busy?: boolean; canCompact: boolean;
 }>();
@@ -36,8 +37,9 @@ function tokens(value?: number | null, approximate = false): string {
 function place(): void {
   const rect = button.value?.getBoundingClientRect();
   if (!rect) return;
-  const maxLeft = window.innerWidth - (panel.value?.offsetWidth || 310) - 10;
-  const bottom = Math.max(10, Math.min(window.innerHeight - rect.top + 6, window.innerHeight - (panel.value?.offsetHeight || 330) - 10));
+  const view = visualViewportSize();
+  const maxLeft = view.width - (panel.value?.offsetWidth || 310) - 10;
+  const bottom = Math.max(10, Math.min(view.height - rect.top + 6, view.height - (panel.value?.offsetHeight || 330) - 10));
   position.value = { left: `${Math.max(10, Math.min(rect.left, maxLeft))}px`, bottom: `${bottom}px` };
 }
 /** 悬停可临时查看，点击固定后允许键盘移入详情。 */
@@ -124,7 +126,7 @@ onBeforeUnmount(() => { clearTimeout(delay); detach(); });
 <style scoped>
 .gauge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; height: 31px; padding: 0 8px; font-size: 13px; white-space: nowrap; border-radius: 10px; color: var(--qc-ink-2); font-variant-numeric: tabular-nums; }
 .gauge:hover, .gauge[aria-expanded=true] { background: var(--qc-bg-hover); color: var(--qc-ink); }
-.usage { position: fixed; z-index: 75; width: min(310px, calc(100vw - 20px)); max-height: calc(100vh - 20px); overflow-y: auto; padding: 12px 16px; border: 1px solid var(--qc-hairline); border-radius: 16px; background: var(--qc-bg-paper); box-shadow: 0 6px 28px rgb(0 0 0 / 12%); color: var(--qc-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage { position: fixed; z-index: 75; width: min(310px, calc(100vw - 20px)); max-height: calc(var(--qc-vv-height, 100dvh) - 20px); overflow-y: auto; padding: 12px 16px; border: 1px solid var(--qc-hairline); border-radius: 16px; background: var(--qc-bg-paper); box-shadow: 0 6px 28px rgb(0 0 0 / 12%); color: var(--qc-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage dl > div { display: flex; justify-content: space-between; gap: 8px; line-height: 23px; }
 .usage dd { color: var(--qc-ink); }
 .gauge svg:first-child, .value { color: var(--ring-ink); }

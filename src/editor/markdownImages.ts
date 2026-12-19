@@ -5,6 +5,7 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import { WIKILINK, wikiLinkSpan } from "../markdown/wikilink";
 import { focusSourceOnClick } from "./sourceOnClick";
 import { readingMode, readingModeChanged, sourceSelectionTouches } from "./readingMode";
+import { isAndroid } from "../services/platform";
 
 /** 可展示的本地 Markdown 图片引用。 */
 export interface MarkdownImageReference {
@@ -147,7 +148,8 @@ class MarkdownImageWidget extends WidgetType {
         });
       }
       // 只有解码成功的图片才有可复制/定位的文件；加载中与失败态预览不响应菜单。
-      if (this.dispatchContextMenu) {
+      // Android 放行浏览器原生长按菜单；自定义图片菜单的三项动作在 Android 多数不可用。
+      if (this.dispatchContextMenu && !isAndroid.value) {
         wrapper.addEventListener("contextmenu", (event) => {
           event.preventDefault();
           event.stopPropagation();

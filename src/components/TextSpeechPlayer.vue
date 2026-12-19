@@ -26,7 +26,7 @@ function changeRate(event: Event): void {
 <template>
   <Teleport to="body">
     <section v-if="speech.owner === owner && speech.status !== 'idle'"
-      class="modal-panel fixed bottom-5 left-1/2 z-50 w-[390px] max-w-[calc(100vw-24px)] -translate-x-1/2 p-3 text-xs text-ink-2 shadow-lg"
+      class="qc-speech-player modal-panel fixed bottom-5 left-1/2 z-50 w-[390px] max-w-[calc(100vw-24px)] -translate-x-1/2 p-3 text-xs text-ink-2 shadow-lg"
       aria-label="朗读播放器" @mousedown.stop @mouseup.stop>
       <div class="flex flex-wrap items-center gap-1">
         <span class="mr-auto flex items-center gap-1 tabular-nums" role="status">

@@ -1,9 +1,13 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import type { VideoProbe, VideoSettings } from "../../domain/video";
 import { formatBytes, formatDuration } from "../../domain/video";
+import { setPlatform } from "../../services/platform";
 import VideoLinkForm from "./VideoLinkForm.vue";
 import ComponentPanel from "./ComponentPanel.vue";
+
+// 平台是共享响应式状态；每个用例后恢复默认，避免 Android 禁用态串场。
+afterEach(() => setPlatform("desktop"));
 
 /** 每次创建独立解析结果，避免响应式更新污染其他用例。 */
 function probe(overrides: Partial<VideoProbe> = {}): VideoProbe {
@@ -127,6 +131,16 @@ describe("视频链接控件", () => {
     expect(wrapper.emitted("update:mode")).toEqual([["transcript"], ["note"]]);
     wrapper.unmount();
   });
+
+  test("Android 禁用截图复选框但保留原值，不改写父级选择", async () => {
+    setPlatform("android");
+    const wrapper = mount(VideoLinkForm, { props: { ...formProps(), screenshots: true } });
+    const input = wrapper.findAll("label").find(label => label.text().includes("生成关键画面截图"))!.get('input[type="checkbox"]');
+    expect(input.attributes("disabled")).toBeDefined();
+    expect((input.element as HTMLInputElement).checked).toBe(true);
+    expect(wrapper.text()).toContain("Android 暂不支持截图");
+    wrapper.unmount();
+  });
 });
 
 describe("组件与模型控件", () => {
@@ -239,6 +253,23 @@ describe("组件与模型控件", () => {
     expect(wrapper.text()).toContain("whisper-cli");
     expect(wrapper.text()).not.toContain("媒体解码与截图");
     expect(wrapper.text()).not.toContain("本地转写");
+    wrapper.unmount();
+  });
+
+  test("Android 隐藏外部路径并禁用截图与本地 Whisper，同时保留选项", () => {
+    setPlatform("android");
+    const wrapper = mount(ComponentPanel, { props: {
+      settings: settings(), models: [], downloading: "",
+      components: [{ id: "android_media_codec", name: "系统音频解码（Android MediaCodec）", available: true, path: "", source: "Android 内置" }],
+    } });
+    expect(wrapper.find("#video-ffmpeg-path").exists()).toBe(false);
+    expect(wrapper.find("#video-whisper-path").exists()).toBe(false);
+    expect(wrapper.get("#video-screenshots-enabled").attributes("disabled")).toBeDefined();
+    const local = wrapper.get('select[aria-label="视频转写引擎"] option[value="local_whisper"]');
+    expect(local.attributes("disabled")).toBeDefined();
+    expect(local.text()).toContain("本地 Whisper");
+    expect(wrapper.get('select[aria-label="视频转写引擎"] option[value="deepseek"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.text()).not.toContain("可指定路径");
     wrapper.unmount();
   });
 });

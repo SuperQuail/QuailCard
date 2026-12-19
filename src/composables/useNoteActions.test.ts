@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, test, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from "vitest";
 import { useNoteActions, type DeleteConfirmRequest } from "./useNoteActions";
+import { setPlatform } from "../services/platform";
 import { renameFolder, renameNoteFile } from "../services/stores/noteStore";
 import { deleteFolder, deleteNoteFile } from "../services/appState";
 import { permanentDelete } from "../services/stores/uiStore";
@@ -36,7 +37,9 @@ function actions(confirm: ConfirmMock = createConfirm()) {
 beforeEach(() => {
   vi.resetAllMocks();
   permanentDelete.value = false;
+  setPlatform("desktop");
 });
+afterEach(() => setPlatform("desktop"));
 
 describe("批量移动", () => {
   test("按计划顺序逐项移动并提示总数", async () => {
@@ -118,6 +121,15 @@ describe("批量删除", () => {
     expect(toast).toHaveBeenCalledWith("已永久删除 2 项");
   });
 
+  test("Android 上即使设置关闭也按永久删除确认并调用", async () => {
+    setPlatform("android");
+    const { toast, confirm, handleDeleteSelection } = actions();
+    await handleDeleteSelection([{ kind: "note", path: "甲.md" }]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]![0].title).toBe("永久删除");
+    expect(deleteNoteFile).toHaveBeenCalledWith("甲.md", true);
+    expect(toast).toHaveBeenCalledWith("已永久删除 1 项");
+  });
   test("回收站不可用时二次确认，并把当前项及后续项改为永久删除", async () => {
     vi.mocked(deleteNoteFile).mockImplementation(async (_path: string, permanent: boolean) => {
       if (!permanent) throw trashUnavailable;

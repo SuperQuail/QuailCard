@@ -55,7 +55,7 @@ const mcpTitle = computed(() => {
 
 <template>
   <!-- 底部状态栏：极简、克制的元信息 -->
-  <footer class="flex h-7 shrink-0 items-center justify-between border-t border-hairline bg-bg-side px-3 text-[10px] text-ink-3">
+  <footer class="qc-status-safe flex h-7 shrink-0 items-center justify-between border-t border-hairline bg-bg-side px-3 text-[10px] text-ink-3">
     <span class="truncate">{{ vaultName }}<span v-if="noteTitle" class="mx-1">/</span><span v-if="noteTitle" class="text-ink-2">{{ noteTitle }}</span></span>
     <span class="flex shrink-0 items-center gap-3">
       <span v-if="cursorLine > 0" class="font-mono text-ink-3" title="光标行列号">L{{ cursorLine }}:{{ cursorCol }}</span>

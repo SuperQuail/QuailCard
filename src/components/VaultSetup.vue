@@ -51,7 +51,7 @@ function submit(path?: string): void {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-bg px-6">
+  <div class="app-safe-page flex min-h-screen items-center justify-center bg-bg px-6">
     <div class="flex w-full max-w-[400px] flex-col items-center text-center">
       <span class="grid size-12 place-items-center rounded-xl bg-accent text-[20px] font-bold text-white">Q</span>
       <h1 class="mt-5 text-[22px] font-semibold tracking-tight">QuailCard</h1>

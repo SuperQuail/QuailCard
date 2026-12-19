@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, Keyboard } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import TypingSetup from "./TypingSetup.vue";
 import TypingBoard from "./TypingBoard.vue";
 import TypingStatsBar from "./TypingStatsBar.vue";
@@ -12,6 +12,8 @@ import { practiceSettings, setPracticeSettings } from "../../services/stores/typ
 import { resolveError } from "../../utils/errorMessage";
 import type { PracticeSettings } from "../../domain/types";
 import type { ConfirmRequest } from "../../composables/useConfirm";
+import { useBackLayer } from "../../composables/useBackLayer";
+import { isAndroid } from "../../services/platform";
 
 /**
  * 打字背诵工作区：准备 → 练习 → 翻页 → 结算。
@@ -92,6 +94,79 @@ function clearNoUndoTimer(): void {
   }
 }
 
+/** Android 软键盘的不可见输入框；桌面不渲染也从不聚焦。 */
+const androidInput = ref<HTMLTextAreaElement | null>(null);
+/** 输入法正在组合（拼音/联想候选）时先不消费中间文本，等 compositionend 一次提交。 */
+let androidComposing = false;
+
+/** 把一段已提交文本按桌面键盘同样的语义喂给打字会话。 */
+function feedAndroidText(text: string): void {
+  for (const char of Array.from(text)) {
+    if (char === "\n" || char === "\r") { finishWord(); continue; }
+    if (char === " ") { if (isSpaceLiteralHere()) typeKey(" "); else finishWord(); continue; }
+    typeKey(char);
+  }
+}
+
+/** 清空输入框后再喂文本，避免同一段输入被 input 与 compositionend 消费两次。 */
+function consumeAndroidInput(element: HTMLTextAreaElement, text: string): void {
+  element.value = "";
+  feedAndroidText(text);
+}
+
+/** Android 输入框 input：组合期间等 compositionend；普通硬件键盘输入立即消费。 */
+function handleAndroidInput(event: Event): void {
+  const element = event.target as HTMLTextAreaElement;
+  if (props.suspended || phase.value !== "drill") { element.value = ""; return; }
+  if (androidComposing || (event as InputEvent).isComposing) return;
+  if (element.value) consumeAndroidInput(element, element.value);
+}
+
+/** 记录输入法开始组合，期间的中间文本不提前算作答。 */
+function handleAndroidCompositionStart(): void {
+  androidComposing = true;
+}
+
+/** 输入法提交后一次性消费已提交文本。 */
+function handleAndroidCompositionEnd(event: CompositionEvent): void {
+  androidComposing = false;
+  const element = event.target as HTMLTextAreaElement;
+  consumeAndroidInput(element, event.data || element.value);
+}
+
+/** 软键盘退格没有可删除内容时也要提示「不支持回退」。 */
+function handleAndroidBeforeInput(event: InputEvent): void {
+  if (event.inputType.startsWith("delete")) {
+    event.preventDefault();
+    showNoUndoHint();
+  }
+}
+
+/** 点板面重新聚焦输入框；按钮/输入框自身不抢焦点，避免把确认弹窗顶掉。 */
+function refocusAndroidInput(event: MouseEvent): void {
+  if (!isAndroid.value || phase.value !== "drill") return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, a, input, textarea, select, [role='button']")) return;
+  androidInput.value?.focus();
+}
+
+/** 点「下一词」：先结束当前词，仍在本页时继续聚焦输入框保持软键盘。 */
+function finishFromAndroidButton(): void {
+  finishWord();
+  void nextTick(() => { if (phase.value === "drill") androidInput.value?.focus(); });
+}
+
+/** 进入练习后聚焦输入框，让 Android 弹出软键盘（桌面 isAndroid 为 false，不参与）。 */
+watch(phase, (next) => {
+  if (next !== "drill" || !isAndroid.value) return;
+  void nextTick(() => androidInput.value?.focus());
+});
+
+/** 被设置/弹窗遮挡时归还焦点，避免隐藏的输入框继续接收软键盘输入。 */
+watch(() => props.suspended, (suspended) => {
+  if (suspended) androidInput.value?.blur();
+});
+
 /** 第一次按退格时提示一次，避免用户以为键盘失灵。 */
 function showNoUndoHint(): void {
   noUndoHint.value = true;
@@ -159,6 +234,13 @@ async function requestClose(): Promise<void> {
   }
   close();
 }
+
+/** Android 返回键：与顶栏「返回」同一条路径，练习中仍会先弹放弃确认。 */
+useBackLayer(() => {
+  if (props.suspended) return false;
+  void requestClose();
+  return true;
+});
 
 /** 全局按键：只在练习与翻页阶段消费；若按钮抢走焦点，按字母键时自动失焦继续打字。 */
 function handleKeydown(event: KeyboardEvent): void {
@@ -293,7 +375,7 @@ onBeforeUnmount(() => {
           />
         </section>
 
-        <section v-else class="px-4 py-4">
+        <section v-else class="px-4 py-4" @click="refocusAndroidInput">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <TypingStatsBar
               :combo="combo"
@@ -304,6 +386,8 @@ onBeforeUnmount(() => {
               :combo-milestone="comboMilestone"
             />
             <span class="text-[10px] text-ink-3">每词 {{ practiceSettings.repeatsPerWord }} 遍 · 每页 {{ practiceSettings.wordsPerPage }} 词</span>
+            <!-- 软键盘可能没有 Enter 键：用可见按钮结束当前词并保持输入焦点。 -->
+            <button v-if="isAndroid" type="button" class="ghost-btn shrink-0 border border-hairline" @click="finishFromAndroidButton">下一词</button>
           </div>
           <TypingBoard
             v-if="activePage"
@@ -316,6 +400,24 @@ onBeforeUnmount(() => {
           />
           <p v-if="noUndoHint" class="mt-3 text-center text-[11px] text-ink-3">打字背诵不支持回退，打错继续往前打就行</p>
           <p v-if="errorMessage" class="mt-3 text-center text-[11px] text-danger">{{ errorMessage }}</p>
+          <!-- Android 软键盘输入源：不可见但可聚焦，input/compositionend 的文本喂给 typeKey。 -->
+          <textarea
+            v-if="isAndroid"
+            ref="androidInput"
+            aria-label="打字输入"
+            class="pointer-events-none absolute top-0 left-0 h-px w-px opacity-0"
+            rows="1"
+            tabindex="-1"
+            autocapitalize="none"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="done"
+            @input="handleAndroidInput"
+            @beforeinput="handleAndroidBeforeInput"
+            @compositionstart="handleAndroidCompositionStart"
+            @compositionend="handleAndroidCompositionEnd"
+          />
         </section>
       </div>
     </div>

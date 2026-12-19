@@ -121,6 +121,11 @@ impl AgentVideo for VideoAdapter {
     /// 只读任务与视频，不写笔记正文；图片走按需远端取帧，不整轨下载。
     fn shot<'a>(&'a self, task_id: &'a str, at: f64) -> AgentFuture<'a, Value> {
         Box::pin(async move {
+            // Android 没有 ffmpeg 抽帧能力；先拒绝，避免误报缺少组件或做无效网络请求。
+            if !crate::video::platform::supports_screenshots(crate::models::AppPlatform::current())
+            {
+                return Err(crate::video::platform::screenshots_unavailable());
+            }
             if !at.is_finite() || !(0.0..=86_400.0).contains(&at) {
                 return Err(CommandError::validation("截图时间点无效"));
             }

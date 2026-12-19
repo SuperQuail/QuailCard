@@ -1,4 +1,5 @@
 //! 以实际子进程输出探测组件，路径与构建清单不能证明 GPU 可用。
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

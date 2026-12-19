@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 use tauri::Manager;
 
+#[cfg(not(target_os = "android"))]
+use crate::video::media::ffmpeg::Ffmpeg;
 use crate::{
     agent_bridge,
     error::CommandError,
@@ -33,7 +35,7 @@ use crate::{
             media,
         },
         components::{self, Component},
-        media::ffmpeg::Ffmpeg,
+        media::{AudioExtractor, FrameExtractor},
         models::{VideoSettings, VideoStartInput, VideoTaskStatus},
         url::{self, VideoInput, VideoRef},
     },
@@ -153,6 +155,26 @@ pub(crate) fn component_path(
     .unwrap_or_default()
 }
 
+/// 按平台构造音频/抽帧实现：Android 使用系统 MediaCodec，桌面沿用 Ffmpeg。
+fn media_tools(
+    app: &tauri::AppHandle,
+    settings: &VideoSettings,
+) -> (Box<dyn AudioExtractor>, Option<Box<dyn FrameExtractor>>) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = settings;
+        let bridge = app.state::<crate::video::media::android::AndroidAudioBridge>();
+        (Box::new(bridge.extractor()), None)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = component_path(app, settings, Component::Ffmpeg);
+        let audio = Ffmpeg::new(path.clone());
+        let frames = Ffmpeg::new(path);
+        (Box::new(audio), Some(Box::new(frames)))
+    }
+}
+
 /// 已登记的任务装配结果；所有字段拥有所有权，便于移入异步任务。
 pub(crate) struct Prepared {
     execution: execution::Execution,
@@ -170,7 +192,10 @@ pub(crate) struct Prepared {
     pub(crate) budget: crate::services::video_budget::VideoBudget,
     /// 供应商图片能力：决定截图是否交给模型复查。
     pub(crate) supports_vision: bool,
-    pub(crate) ffmpeg_path: PathBuf,
+    /// 平台工厂注入的音频实现：桌面是 Ffmpeg，Android 是 Kotlin MediaCodec 桥。
+    pub(crate) audio: Box<dyn AudioExtractor>,
+    /// Android 没有抽帧实现，类型层面的缺失让截图入口不能误用空路径。
+    pub(crate) frames: Option<Box<dyn FrameExtractor>>,
     pub(crate) whisper_path: PathBuf,
     /// 在线转写器；仅当视频设置选择 DeepSeek 引擎时装配，凭据错误延迟到转写时报出。
     pub(crate) cloud_asr: Option<DeepSeekCloudAsr>,
@@ -228,8 +253,11 @@ pub(crate) async fn prepare(
     let data = data_dir(app)?;
     let resources = resource_dir(app);
     let manifest = manifest_dir();
-    let ffmpeg_path = component_path(app, &settings, Component::Ffmpeg);
+    let (audio, frames) = media_tools(app, &settings);
+    #[cfg(not(target_os = "android"))]
     let whisper_path = component_path(app, &settings, Component::Whisper);
+    #[cfg(target_os = "android")]
+    let whisper_path = PathBuf::new();
     // 仅在线引擎需要 DeepSeek 凭据；解析失败不阻止有字幕的视频，转写时才报出。
     let cloud_asr = if settings.asr_enabled && settings.asr_engine == "deepseek" {
         Some(DeepSeekCloudAsr::resolve(&storage, &services).await)
@@ -261,7 +289,8 @@ pub(crate) async fn prepare(
         model_label,
         supports_vision,
         budget: app.state::<AppServices>().video_budget.clone(),
-        ffmpeg_path,
+        audio,
+        frames,
         whisper_path,
         cloud_asr,
         vault,
@@ -286,30 +315,35 @@ pub(crate) async fn execute(prepared: Prepared) -> Result<VideoTaskStatus, Comma
         model,
         model_label,
         supports_vision,
-        ffmpeg_path,
+        audio,
+        frames,
         whisper_path,
         cloud_asr,
         vault,
         input,
         note,
     } = prepared;
-    let ffmpeg = Ffmpeg::new(ffmpeg_path);
     let whisper = WhisperCli::new(whisper_path);
     let notes = VaultNotes { vault };
     let tools = VideoTools {
-        audio: &ffmpeg,
-        frames: &ffmpeg,
+        audio: audio.as_ref(),
+        frames: frames.as_deref(),
         asr: &whisper,
         cloud_asr: cloud_asr.as_ref().map(|engine| engine as &dyn CloudAsr),
     };
+    let platform = crate::models::AppPlatform::current();
     let pipeline_input = PipelineInput {
         video,
         pages: input.pages.clone(),
         quality: input.quality,
-        // 字幕模式不配图：截图只在笔记模式有意义。
-        screenshots: input.screenshots.unwrap_or(settings.screenshots_enabled)
-            && note
-            && input.mode == crate::video::models::VideoOutputMode::Note,
+        // 平台能力、输出模式与显式/默认选择在此统一取交集；Android 始终为 false。
+        screenshots: crate::video::platform::effective_screenshots(
+            platform,
+            input.screenshots,
+            settings.screenshots_enabled,
+            note,
+            input.mode,
+        ),
         note,
         mode: input.mode,
         force_transcribe: input.force_transcribe,

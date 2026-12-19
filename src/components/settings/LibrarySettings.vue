@@ -2,7 +2,9 @@
 import { Database, FolderOpen, FolderTree, Save } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { DataLocations, VaultStatus } from "../../domain/types";
+import { isAndroid } from "../../services/platform";
 import SettingsSection from "./SettingsSection.vue";
+import VaultArchiveSettings from "./VaultArchiveSettings.vue";
 import VaultSecuritySettings from "./VaultSecuritySettings.vue";
 
 /** 笔记库设置：Vault 位置、文件行为、数据目录与密码保护，只管这一份笔记库本身。 */
@@ -17,6 +19,8 @@ const props = defineProps<{
   attachmentFolderSaving: boolean;
   attachmentFolderStatus: string;
   dataLocations: DataLocations;
+  /** Android 归档导入/导出进行中，禁用入口避免并发。 */
+  vaultArchiveBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -26,6 +30,8 @@ const emit = defineEmits<{
   "save-attachment-folder": [attachmentFolder: string];
   "reveal-data-folder": [target: "cards" | "config"];
   "set-vault-password": [password: string, done: (error?: string) => void];
+  "import-vault-archive": [];
+  "export-vault-archive": [];
 }>();
 
 const attachmentFolderDraft = ref(props.attachmentFolder);
@@ -34,6 +40,14 @@ const attachmentFolderDraft = ref(props.attachmentFolder);
 watch(() => props.attachmentFolder, (value) => {
   attachmentFolderDraft.value = value;
 });
+
+/** 切换永久删除：Android 没有回收站，始终永久删除，不发送切换事件。 */
+function togglePermanentDelete(): void {
+  if (isAndroid.value) {
+    return;
+  }
+  emit("update-permanent-delete", !props.permanentDelete);
+}
 
 /** 卡片数据目录的短展示名（vault 名 + .quailcard）。 */
 const cardsDirLabel = computed(() => {
@@ -48,12 +62,12 @@ const cardsDirLabel = computed(() => {
   <SettingsSection title="Vault">
     <div class="setting-row">
       <div class="min-w-0">
-        <p class="text-[12px] font-medium">Vault 文件夹</p>
+        <p class="text-[12px] font-medium">{{ isAndroid ? "应用专属 Vault" : "Vault 文件夹" }}</p>
         <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3">
-          <FolderOpen :size="12" class="shrink-0" />{{ vaultPath || "未选择" }}
+          <FolderOpen :size="12" class="shrink-0" />{{ isAndroid ? (vaultPath ? "仅使用应用专属存储" : "未选择") : (vaultPath || "未选择") }}
         </p>
       </div>
-      <button type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('change-vault')">更换…</button>
+      <button v-if="!isAndroid" type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('change-vault')">更换…</button>
     </div>
     <div class="setting-row setting-row--stack">
       <div class="min-w-0 flex-1">
@@ -69,6 +83,13 @@ const cardsDirLabel = computed(() => {
     </div>
   </SettingsSection>
 
+  <VaultArchiveSettings
+    v-if="isAndroid"
+    :busy="vaultArchiveBusy"
+    @import-vault-archive="emit('import-vault-archive')"
+    @export-vault-archive="emit('export-vault-archive')"
+  />
+
   <SettingsSection title="文件行为">
     <div class="setting-row">
       <div>
@@ -79,8 +100,21 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row">
       <div>
         <p class="text-[12px] font-medium">永久删除</p>
+        <p v-if="isAndroid" class="mt-0.5 text-[11px] text-ink-3">
+          Android 没有系统回收站，删除将始终为永久删除，无法恢复。
+        </p>
       </div>
-      <button type="button" role="switch" :aria-checked="permanentDelete" class="toggle-switch" :class="{ 'is-on': permanentDelete }" :aria-label="permanentDelete ? '关闭永久删除' : '开启永久删除'" @click="emit('update-permanent-delete', !permanentDelete)"></button>
+      <button
+        type="button"
+        role="switch"
+        :aria-checked="isAndroid || permanentDelete"
+        class="toggle-switch"
+        :class="{ 'is-on': isAndroid || permanentDelete }"
+        :disabled="isAndroid"
+        :aria-label="isAndroid ? 'Android 没有系统回收站，删除一律永久生效' : permanentDelete ? '关闭永久删除' : '开启永久删除'"
+        :title="isAndroid ? 'Android 没有系统回收站，删除一律永久生效' : undefined"
+        @click="togglePermanentDelete"
+      ></button>
     </div>
   </SettingsSection>
 
@@ -88,20 +122,20 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row">
       <div class="min-w-0">
         <p class="text-[12px] font-medium">卡片数据</p>
-        <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3" :title="dataLocations.cardsDir ?? undefined">
-          <FolderTree :size="12" class="shrink-0" />{{ dataLocations.cardsDir ?? cardsDirLabel }}
+        <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3" :title="isAndroid ? undefined : (dataLocations.cardsDir ?? undefined)">
+          <FolderTree :size="12" class="shrink-0" />{{ isAndroid ? "应用专属存储" : (dataLocations.cardsDir ?? cardsDirLabel) }}
         </p>
       </div>
-      <button v-if="dataLocations.cardsDir" type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('reveal-data-folder', 'cards')">打开…</button>
+      <button v-if="!isAndroid && dataLocations.cardsDir" type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('reveal-data-folder', 'cards')">打开…</button>
     </div>
     <div class="setting-row">
       <div class="min-w-0">
         <p class="text-[12px] font-medium">应用配置</p>
-        <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3" :title="dataLocations.configDir">
-          <Database :size="12" class="shrink-0" />{{ dataLocations.configDir || "—" }}
+        <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3" :title="isAndroid ? undefined : dataLocations.configDir">
+          <Database :size="12" class="shrink-0" />{{ isAndroid ? "应用专属存储（不随 ZIP 导出）" : (dataLocations.configDir || "—") }}
         </p>
       </div>
-      <button v-if="dataLocations.configDir" type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('reveal-data-folder', 'config')">打开…</button>
+      <button v-if="!isAndroid && dataLocations.configDir" type="button" class="ghost-btn shrink-0 border border-hairline" @click="emit('reveal-data-folder', 'config')">打开…</button>
     </div>
   </SettingsSection>
 

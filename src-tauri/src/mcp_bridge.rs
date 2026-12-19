@@ -55,6 +55,7 @@ pub(crate) fn emit_vault_changed(app: &tauri::AppHandle, kind: &'static str, pat
 }
 
 /// 将受控文本写入系统剪贴板（用于一键复制客户端配置，不让 Token 经过前端 DTO）。
+#[cfg(not(target_os = "android"))]
 pub(crate) async fn copy_text_to_clipboard(text: Zeroizing<String>) -> Result<(), CommandError> {
     tokio::task::spawn_blocking(move || {
         let mut clipboard = arboard::Clipboard::new().map_err(|error| {
@@ -68,6 +69,15 @@ pub(crate) async fn copy_text_to_clipboard(text: Zeroizing<String>) -> Result<()
     })
     .await
     .map_err(|_| CommandError::new("CLIPBOARD_ERROR", "复制配置任务异常中断"))?
+}
+
+/// Android 暂未接入文本剪贴板：返回安全错误码，保持复制配置命令可降级。
+#[cfg(target_os = "android")]
+pub(crate) async fn copy_text_to_clipboard(_text: Zeroizing<String>) -> Result<(), CommandError> {
+    Err(CommandError::new(
+        "CLIPBOARD_ERROR",
+        "Android 暂不支持复制文本到系统剪贴板",
+    ))
 }
 
 /// 依托 Tauri AppHandle 实现的 `McpHost` 组合根。

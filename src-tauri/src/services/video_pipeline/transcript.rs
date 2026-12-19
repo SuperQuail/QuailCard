@@ -89,13 +89,8 @@ pub(super) async fn collect_transcript(
                 "该视频没有可用字幕；可在设置中启用转写后重试",
             ));
         }
-        // 在线识别只依赖 ffmpeg 导出音频；本地 Whisper 还需要语音组件与已下载模型。
-        let _ffmpeg = resolve_component(
-            deps,
-            Component::Ffmpeg,
-            &deps.settings.ffmpeg_path,
-            "媒体组件（ffmpeg）",
-        )?;
+        // 音频能力由注入的 AudioExtractor 负责：桌面 ffmpeg，Android MediaCodec。
+        deps.tools.audio.ensure_available().await?;
         let engine = if deps.settings.asr_engine == "deepseek" {
             Engine::Cloud(deps.tools.cloud_asr.ok_or_else(|| {
                 CommandError::new(
@@ -275,7 +270,13 @@ fn cache_key(video: &VideoRef, aid: u64, settings: &VideoSettings) -> String {
 fn cache_source_valid(source: &str, settings: &VideoSettings) -> bool {
     match source {
         "bilibili_ai" | "bilibili_cc" => true,
-        "whisper" => settings.asr_enabled && settings.asr_engine == "local_whisper",
+        "whisper" => {
+            settings.asr_enabled
+                && settings.asr_engine == "local_whisper"
+                && crate::video::platform::supports_local_whisper(
+                    crate::models::AppPlatform::current(),
+                )
+        }
         "deepseek" => settings.asr_enabled && settings.asr_engine == "deepseek",
         _ => false,
     }
@@ -283,6 +284,12 @@ fn cache_source_valid(source: &str, settings: &VideoSettings) -> bool {
 
 /// 解析并校验本地语音组件与模型，缺失时给出可操作的提示。
 fn prepare_whisper(deps: &PipelineDeps<'_>) -> Result<PathBuf, CommandError> {
+    if !crate::video::platform::supports_local_whisper(crate::models::AppPlatform::current()) {
+        return Err(CommandError::new(
+            "VIDEO_ASR_UNAVAILABLE",
+            "Android 暂不支持本地 Whisper，请切换为 DeepSeek 在线识别",
+        ));
+    }
     resolve_component(
         deps,
         Component::Whisper,

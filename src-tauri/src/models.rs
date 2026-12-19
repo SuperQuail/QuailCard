@@ -385,6 +385,32 @@ pub struct BootstrapData {
     pub voice_settings: VoiceSettings,
     /// 本机 MCP 服务配置。
     pub mcp_settings: McpSettings,
+    /// 运行平台：android 或 desktop；由编译目标决定。
+    pub platform: AppPlatform,
+}
+
+/// 运行平台标识：由编译目标决定，前端据此关闭 Android 暂不支持的能力。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppPlatform {
+    Android,
+    Desktop,
+}
+
+impl AppPlatform {
+    /// 按编译目标识别当前平台：Android 产物为 Android，其余桌面目标为 Desktop。
+    pub fn current() -> Self {
+        if cfg!(target_os = "android") {
+            Self::Android
+        } else {
+            Self::Desktop
+        }
+    }
+
+    /// 是否为 Android：删除策略与桌面专属入口统一按此收敛。
+    pub fn is_android(self) -> bool {
+        matches!(self, Self::Android)
+    }
 }
 
 /// 本机 MCP 服务配置；持久化于 settings.toml，缺字段时安全取默认值。
@@ -768,4 +794,33 @@ pub struct InterviewFollowUpResult {
     pub feedback: String,
     pub is_solid: Option<bool>,
     pub suggested_answer: String,
+}
+
+/// Android 应用专属 Vault 是否已经存在。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidVaultState {
+    pub has_vault: bool,
+}
+
+/// 选中并校验过的导入归档预览；token 是一次性确认凭证，不是文件路径。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultImportPreview {
+    pub token: String,
+    pub source_name: String,
+    pub entry_count: u64,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub has_quailcard: bool,
+    pub legacy_layout: bool,
+}
+
+/// Android Vault 导出 zip 的结果摘要。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultExportResult {
+    pub file_name: String,
+    pub bytes: u64,
+    pub entries: u64,
 }

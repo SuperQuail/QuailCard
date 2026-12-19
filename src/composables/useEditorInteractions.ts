@@ -8,7 +8,9 @@ import type {
 } from "../components/editor/EditorContextMenu.vue";
 import type { ImageLightboxItem } from "../components/editor/ImageLightbox.vue";
 import { normalizeLookupCandidate } from "../domain/dictionaryMeta";
-import { clampImageMenuPosition } from "../domain/imageMenu";
+import { isAndroid } from "../services/platform";
+import { copyText } from "../utils/clipboard";
+import { clampImageMenuToViewport } from "../utils/viewport";
 import { applyMarkdownFormat, insertMarkdownBlock } from "../editor/markdownCommands";
 import { formatImageInsertion } from "../editor/imageTransfer";
 import {
@@ -61,6 +63,8 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
   function openContextMenu(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
     if (target?.closest(".qc-image-preview.is-loaded")) return;
+    // Android 长按的浏览器原生选区菜单不可替代；桌面仍保留自定义菜单。
+    if (isAndroid.value) return;
     event.preventDefault();
     const text = readCurrentSelectionText();
     const trimmed = text.trim();
@@ -69,12 +73,7 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
     menuLookupExample = trimmed.slice(0, 240);
     menuPoint = { x: event.clientX, y: event.clientY };
 
-    const pos = clampImageMenuPosition(
-      event.clientX,
-      event.clientY,
-      { width: window.innerWidth, height: window.innerHeight },
-      EDITOR_MENU_SIZE,
-    );
+    const pos = clampImageMenuToViewport(event.clientX, event.clientY, EDITOR_MENU_SIZE);
     contextMenu.value = {
       x: pos.x,
       y: pos.y,
@@ -118,9 +117,9 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
     closeContextMenu();
     if (!text) return;
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyText(text))) throw new Error("copy failed");
     } catch {
-      options.onToast("复制失败，请使用 Ctrl+C");
+      options.onToast("复制失败，请重试");
     }
   }
 
@@ -131,7 +130,7 @@ export function useEditorInteractions(options: EditorInteractionsOptions) {
     closeContextMenu();
     if (!view || view.state.readOnly || !text) return;
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyText(text))) throw new Error("copy failed");
       const { from, to } = view.state.selection.main;
       if (from !== to) {
         view.dispatch({ changes: { from, to, insert: "" }, scrollIntoView: true });

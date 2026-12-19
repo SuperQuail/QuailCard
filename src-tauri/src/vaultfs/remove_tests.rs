@@ -5,7 +5,9 @@ use std::sync::Mutex;
 
 use uuid::Uuid;
 
-use super::{remover_for, PermanentRemover, Remover, TrashRemover};
+#[cfg(not(target_os = "android"))]
+use super::TrashRemover;
+use super::{effective_permanent, remover_for, PermanentRemover, Remover};
 use crate::error::CommandError;
 use crate::vaultfs::VaultState;
 
@@ -182,12 +184,25 @@ fn permanent_remover_removes_file_and_directory() {
 }
 
 #[test]
-/// 设置开关映射到不同策略实例：开启永久删除不会走到回收站。
+/// 永久删除开关的生效值：显式要求或运行在 Android 上都得到永久删除。
+fn effective_permanent_forces_android_deletion() {
+    assert!(!effective_permanent(false, false));
+    assert!(effective_permanent(true, false));
+    assert!(effective_permanent(false, true));
+    assert!(effective_permanent(true, true));
+}
+
+#[test]
+/// 桌面下设置开关映射到不同策略实例；Android 下两种输入都只能落到永久删除。
 fn maps_setting_to_distinct_strategies() {
     let permanent = remover_for(true) as *const dyn Remover;
-    let trashed = remover_for(false) as *const dyn Remover;
+    let without_permanent = remover_for(false) as *const dyn Remover;
 
-    assert!(!std::ptr::eq(permanent, trashed));
+    if cfg!(target_os = "android") {
+        assert!(std::ptr::eq(permanent, without_permanent));
+    } else {
+        assert!(!std::ptr::eq(permanent, without_permanent));
+    }
     assert!(std::ptr::eq(
         permanent,
         remover_for(true) as *const dyn Remover
@@ -196,6 +211,7 @@ fn maps_setting_to_distinct_strategies() {
 
 #[test]
 #[ignore = "会向本机回收站写入真实文件，仅在验证平台回收站实现时手动运行"]
+#[cfg(not(target_os = "android"))]
 /// 真实回收站冒烟：证明当前平台的回收站实现可用且文件确实离开原位置。
 ///
 /// 默认忽略：CI 未必有回收站（容器、无桌面会话），运行还会在开发机留下
@@ -211,6 +227,7 @@ fn trashes_real_file() {
 }
 
 #[test]
+#[cfg(not(target_os = "android"))]
 /// 回收站不可用时统一返回 TRASH_UNAVAILABLE，前端据此提示改为永久删除。
 fn maps_trash_failure_to_unavailable() {
     let missing = std::env::temp_dir().join(format!("quailcard-缺-{}.md", Uuid::now_v7()));

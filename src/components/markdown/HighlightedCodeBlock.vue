@@ -2,6 +2,7 @@
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { computed, ref, watch } from "vue";
+import { copyText } from "../../utils/clipboard";
 
 /**
  * 轻量只读代码块渲染器（复习卡片与 Agent 对话共用）：
@@ -65,7 +66,7 @@ watch(() => [props.code, props.language], () => { void updateHighlight(); }, { i
 /** 复制纯代码正文，1.8 秒后自动恢复文案。 */
 async function copyCode(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(props.code);
+    if (!(await copyText(props.code))) throw new Error("copy failed");
     copied.value = true;
     window.setTimeout(() => { copied.value = false; }, 1800);
   } catch {

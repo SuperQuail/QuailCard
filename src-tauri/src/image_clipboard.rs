@@ -2,8 +2,12 @@
 //!
 //! 只负责解码与剪贴板写入，不解析 Vault 路径，便于单独验证解码边界。
 
-use std::{borrow::Cow, io::Cursor};
+use std::io::Cursor;
 
+#[cfg(not(target_os = "android"))]
+use std::borrow::Cow;
+
+#[cfg(not(target_os = "android"))]
 use arboard::{Clipboard, ImageData};
 use image::{ImageReader, Limits};
 
@@ -44,6 +48,7 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<DecodedImage, CommandError> {
 }
 
 /// 把解码结果写入系统剪贴板；剪贴板被其他程序占用时提示稍后重试。
+#[cfg(not(target_os = "android"))]
 pub fn copy_to_clipboard(image: DecodedImage) -> Result<(), CommandError> {
     let mut clipboard = Clipboard::new().map_err(clipboard_error)?;
     clipboard
@@ -53,6 +58,22 @@ pub fn copy_to_clipboard(image: DecodedImage) -> Result<(), CommandError> {
             bytes: Cow::Owned(image.rgba),
         })
         .map_err(clipboard_error)
+}
+
+/// Android 暂未接入图片剪贴板：返回安全错误码，不 panic、不调用桌面专属实现。
+#[cfg(target_os = "android")]
+pub fn copy_to_clipboard(image: DecodedImage) -> Result<(), CommandError> {
+    // 只记录尺寸后丢弃像素，不把任何剪贴板内容写入日志。
+    eprintln!(
+        "CLIPBOARD_ERROR(detail): Android 暂不支持图片剪贴板（{}x{}，{} 字节）",
+        image.width,
+        image.height,
+        image.rgba.len()
+    );
+    Err(CommandError::new(
+        "CLIPBOARD_ERROR",
+        "Android 暂不支持复制图片到系统剪贴板",
+    ))
 }
 
 /// 解码上限：单边与总分配都受限，畸形图片无法撑爆内存。
@@ -81,6 +102,7 @@ fn decode_failed() -> CommandError {
 }
 
 /// 剪贴板失败同样只记录细节，避免把系统错误原文抛给用户。
+#[cfg(not(target_os = "android"))]
 fn clipboard_error(error: arboard::Error) -> CommandError {
     eprintln!("CLIPBOARD_ERROR(detail): {error}");
     CommandError::new("CLIPBOARD_ERROR", "无法写入系统剪贴板，请稍后重试")

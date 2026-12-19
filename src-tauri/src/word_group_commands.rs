@@ -12,6 +12,7 @@ use crate::{
     models::{AppendWordGroupEntryInput, AppendWordGroupResult, NoteFile, WordListImportResult},
     services::{word_group, wordlist_import},
     storage::Storage,
+    user_file_access,
     vaultfs::VaultState,
 };
 
@@ -54,10 +55,16 @@ pub async fn import_word_list(
     let Some(file_path) = chosen else {
         return Ok(None);
     };
-    let path = file_path.into_path().map_err(|error| {
-        eprintln!("IMPORT_WORDLIST_PATH_ERROR(detail): {error}");
-        CommandError::validation("所选词表文件路径无效")
-    })?;
+    // Android 返回 content:// FilePath；用显示名派生标题/扩展名，读取统一经 app.fs。
+    let display_name = {
+        let name = user_file_access::selected_file_name(&app, &file_path);
+        if name.trim().is_empty() {
+            "import.txt".to_string()
+        } else {
+            name
+        }
+    };
+    let path = std::path::Path::new(&display_name);
     let base_title = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -68,20 +75,14 @@ pub async fn import_word_list(
         .and_then(|ext| ext.to_str())
         .unwrap_or("txt")
         .to_string();
+    let app_for_read = app.clone();
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let meta = std::fs::metadata(&path).map_err(|error| {
-            eprintln!("IMPORT_WORDLIST_META_ERROR(detail): {error}");
-            CommandError::new("IMPORT_ERROR", "无法读取所选词表文件")
-        })?;
-        if meta.len() as usize > wordlist_import::MAX_WORDLIST_BYTES {
-            return Err(CommandError::validation(
-                "词表文件超过 4 MiB 上限，请拆分后导入",
-            ));
-        }
-        std::fs::read(&path).map_err(|error| {
-            eprintln!("IMPORT_WORDLIST_READ_ERROR(detail): {error}");
-            CommandError::new("IMPORT_ERROR", "读取词表文件失败")
-        })
+        user_file_access::read_file_limited(
+            &app_for_read,
+            &file_path,
+            wordlist_import::MAX_WORDLIST_BYTES as u64,
+            "词表文件超过 4 MiB 上限，请拆分后导入",
+        )
     })
     .await
     .map_err(|error| {

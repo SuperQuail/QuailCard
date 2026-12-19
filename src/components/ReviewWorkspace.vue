@@ -12,6 +12,7 @@ import ReviewCardHost from "./review/ReviewCardHost.vue";
 import ReviewContextDrawer from "./review/ReviewContextDrawer.vue";
 import ReviewLauncher from "./review/ReviewLauncher.vue";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
+import { useBackLayer } from "../composables/useBackLayer";
 
 /** 工作区滚动容器：浮层滚动条必须与它同级，因此根部多一层定位壳。 */
 const reviewScroll = ref<HTMLElement | null>(null);
@@ -180,6 +181,26 @@ function handleKeydown(event: KeyboardEvent): void {
     editingOpen.value = true;
   }
 }
+
+/** Android 返回键：复用 Esc 的逐层关闭顺序（改卡弹窗 → 原文抽屉 → 失焦 → 关闭复习）。 */
+useBackLayer(() => {
+  if (props.suspended) return false;
+  if (editingOpen.value) {
+    if (!savingEdit.value) editingOpen.value = false;
+    return true;
+  }
+  if (contextOpen.value) {
+    contextOpen.value = false;
+    return true;
+  }
+  const target = document.activeElement as HTMLElement | null;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    target.blur();
+    return true;
+  }
+  emit("close");
+  return true;
+});
 
 onMounted(() => {
   if (props.launcher) {

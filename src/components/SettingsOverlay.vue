@@ -47,6 +47,8 @@ const props = defineProps<{
   attachmentFolderSaving: boolean;
   attachmentFolderStatus: string;
   dataLocations: DataLocations;
+  /** Android 归档导入/导出进行中。 */
+  vaultArchiveBusy?: boolean;
   /** 外部指定进入设置时要定位的锚点：MCP 小节或工具页（含直达某个工具）。 */
   initialSection?: "mcp" | "tools" | "tools:bilibili" | null;
 }>();
@@ -72,6 +74,8 @@ const emit = defineEmits<{
   "update-links-on-rename": [enabled: boolean];
   "save-attachment-folder": [attachmentFolder: string];
   "reveal-data-folder": [target: DataFolderTarget];
+  "import-vault-archive": [];
+  "export-vault-archive": [];
 }>();
 
 type TabId = "appearance" | "agent" | "library" | "model" | "study";
@@ -107,7 +111,7 @@ watch(() => props.initialSection, scrollToInitialSection);
 </script>
 
 <template>
-  <div class="fixed inset-0 z-70 flex flex-col bg-bg">
+  <div class="qc-safe-inset qc-vv-height fixed inset-0 z-70 flex flex-col bg-bg">
     <header class="flex h-11 shrink-0 items-center justify-between border-b border-hairline pr-2 pl-5">
       <h1 class="text-[13px] font-semibold">设置</h1>
       <button type="button" class="icon-btn" title="关闭设置" @click="emit('close')">
@@ -153,12 +157,15 @@ watch(() => props.initialSection, scrollToInitialSection);
               :attachment-folder-saving="attachmentFolderSaving"
               :attachment-folder-status="attachmentFolderStatus"
               :data-locations="dataLocations"
+              :vault-archive-busy="vaultArchiveBusy"
               @change-vault="emit('change-vault')"
               @update-permanent-delete="emit('update-permanent-delete', $event)"
               @update-links-on-rename="emit('update-links-on-rename', $event)"
               @save-attachment-folder="emit('save-attachment-folder', $event)"
               @reveal-data-folder="emit('reveal-data-folder', $event)"
               @set-vault-password="(password, done) => emit('set-vault-password', password, done)"
+              @import-vault-archive="emit('import-vault-archive')"
+              @export-vault-archive="emit('export-vault-archive')"
             />
           </div>
           <div v-show="tab === 'study'">

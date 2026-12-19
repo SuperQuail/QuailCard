@@ -58,7 +58,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 <template>
   <Teleport to="body">
     <div
-      class="fixed inset-0 z-90 flex flex-col bg-black/75 backdrop-blur-xs"
+      class="qc-safe-inset fixed inset-0 z-90 flex flex-col bg-black/75 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="查看图片"

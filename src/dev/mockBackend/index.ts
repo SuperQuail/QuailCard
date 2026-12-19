@@ -76,6 +76,7 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
         reviewLimits: { ...reviewLimits },
         voiceSettings: { ...voiceSettings },
         mcpSettings: { ...mcpSettings },
+        platform: "desktop",
       };
       return data as T;
     }
@@ -101,6 +102,20 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       return [...recentVaults] as T;
     case "get_vault_path":
       return vaultPath as T;
+    // Android 归档相关命令在浏览器演示环境没有原生文件系统：返回空状态/取消，保证接口形状一致。
+    case "get_android_vault_state":
+      return { hasVault: false } as T;
+    case "create_android_vault":
+    case "open_android_vault":
+      setVaultPath("android-vault");
+      return "android-vault" as T;
+    case "prepare_android_vault_import":
+    case "export_android_vault_zip":
+      return null as T;
+    case "confirm_android_vault_import":
+      return "android-vault" as T;
+    case "cancel_android_vault_import":
+      return undefined as T;
     case "get_vault_config":
       return attachmentsDomain.getVaultConfig() as T;
     case "set_attachment_folder":

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "resources/ecdict.db": "ecdict.db",
+      "resources/ffmpeg/": null,
+      "resources/whisper/": null,
+      "resources/licenses/": null,
+      "resources/licenses/ECDICT-LICENSE.txt": "licenses/ECDICT-LICENSE.txt"
+    }
+  }
+}

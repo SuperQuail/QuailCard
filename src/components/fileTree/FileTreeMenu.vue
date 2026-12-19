@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FilePlus2, FileUp, FolderPlus, Languages, Layers, Pencil, Trash2 } from "@lucide/vue";
+import { FilePlus2, FileUp, FolderInput, FolderPlus, Languages, Layers, Pencil, Trash2 } from "@lucide/vue";
 import type { ContextTarget } from "./useTreeContextMenu";
 
 /**
@@ -14,6 +14,7 @@ const emit = defineEmits<{
   "create-card-deck": [parent: string | null];
   "import-word-list": [parent: string | null];
   "create-folder": [parent: string | null];
+  move: [kind: "folder" | "note", key: string];
   rename: [kind: "folder" | "note", key: string];
   remove: [kind: "folder" | "note", key: string];
   close: [];
@@ -42,6 +43,9 @@ const MENU_ITEM = "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-
         <button type="button" :class="[MENU_ITEM, 'text-ink-2']" @click="emit('create-folder', context.key)">
           <FolderPlus :size="13" />新建文件夹
         </button>
+        <button type="button" :class="[MENU_ITEM, 'text-ink-2']" @click="emit('move', 'folder', context.key)">
+          <FolderInput :size="13" />移动到…
+        </button>
         <button type="button" :class="[MENU_ITEM, 'text-ink-2']" @click="emit('rename', 'folder', context.key)">
           <Pencil :size="13" />重命名
         </button>
@@ -67,6 +71,9 @@ const MENU_ITEM = "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-
         </button>
       </template>
       <template v-else>
+        <button type="button" :class="[MENU_ITEM, 'text-ink-2']" @click="emit('move', 'note', context.key)">
+          <FolderInput :size="13" />移动到…
+        </button>
         <button type="button" :class="[MENU_ITEM, 'text-ink-2']" @click="emit('rename', 'note', context.key)">
           <Pencil :size="13" />重命名
         </button>

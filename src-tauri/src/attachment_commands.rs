@@ -8,7 +8,10 @@ use crate::{
         AttachmentImage, ImportNoteAttachmentInput, ImportedAttachment, ReadNoteAttachmentInput,
         VaultConfig,
     },
-    vaultfs::{attachment_file_hints, read_attachment_bytes, write_replacing, VaultState},
+    user_file_access,
+    vaultfs::{
+        attachment_file_hints, read_attachment_bytes, write_replacing, VaultState, MAX_IMAGE_BYTES,
+    },
 };
 
 /// 返回当前 Vault 的独立附件配置。
@@ -60,16 +63,29 @@ pub async fn pick_and_import_note_image(
     let Some(file_path) = chosen else {
         return Ok(None);
     };
-    let source = file_path.into_path().map_err(|error| {
-        eprintln!("PICK_IMAGE_PATH_ERROR(detail): {error}");
-        CommandError::validation("所选图片路径无效")
-    })?;
-    let bytes = read_attachment_bytes(&source)?;
-    let file_name = source
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "image.png".to_string());
+    // Android 返回 content:// FilePath；统一走 app.fs().open，不尝试 into_path。
+    let file_name = {
+        let name = user_file_access::selected_file_name(&app, &file_path);
+        if name.trim().is_empty() {
+            "image.png".to_string()
+        } else {
+            name
+        }
+    };
+    let app_for_read = app.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        user_file_access::read_file_limited(
+            &app_for_read,
+            &file_path,
+            MAX_IMAGE_BYTES as u64,
+            "图片不能超过 10 MiB",
+        )
+    })
+    .await
+    .map_err(|error| {
+        eprintln!("PICK_IMAGE_TASK_ERROR(detail): {error}");
+        CommandError::new("FILE_ERROR", "读取所选图片失败")
+    })??;
     let imported = vault.import_note_attachment_bytes(&note_path, &file_name, &bytes)?;
     Ok(Some(imported))
 }
@@ -136,12 +152,32 @@ pub async fn save_note_attachment_as(
     let Some(file_path) = chosen else {
         return Ok(None);
     };
-    let target = file_path.into_path().map_err(|error| {
-        eprintln!("SAVE_ATTACHMENT_PATH_ERROR(detail): {error}");
-        CommandError::validation("另存位置无效")
-    })?;
-    write_replacing(&target, &bytes)?;
-    Ok(Some(target.to_string_lossy().into_owned()))
+    let preferred_name = user_file_access::selected_file_name(&app, &file_path);
+    let display = match file_path {
+        // 桌面本地路径保持既有的“同目录临时文件 + rename”原子替换契约。
+        tauri_plugin_fs::FilePath::Path(target) => {
+            write_replacing(&target, &bytes)?;
+            target.to_string_lossy().into_owned()
+        }
+        url => {
+            // Android content URI 没有 rename 语义，直接以 wt 模式写入用户选中的文档。
+            let app_for_write = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                user_file_access::write_bytes(&app_for_write, &url, &bytes)
+            })
+            .await
+            .map_err(|error| {
+                eprintln!("SAVE_ATTACHMENT_TASK_ERROR(detail): {error}");
+                CommandError::new("SAVE_ERROR", "保存图片失败")
+            })??;
+            if preferred_name.trim().is_empty() {
+                "已保存".to_string()
+            } else {
+                preferred_name
+            }
+        }
+    };
+    Ok(Some(display))
 }
 
 /// 在系统文件管理器中定位并选中笔记引用的图片。
