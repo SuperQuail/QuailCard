@@ -1,5 +1,56 @@
 # Changelog
 
+<!-- qegg:release 0.9.0 -->
+## v0.9.0 - 2026-12-19
+
+### Features
+
+- [`f6bb534`](https://github.com/SuperQuail/QuailCard/commit/f6bb534fd916fe6877047a4836d1256cdbb27212): 学习助手在输入框上方统一显示草稿采纳、移入回收站和永久删除的确认栏。可以逐张勾选，暂不采纳后随时回到原消息重新选择，删除前可查看实际影响的数量和题目。
+- [`f6bb534`](https://github.com/SuperQuail/QuailCard/commit/f6bb534fd916fe6877047a4836d1256cdbb27212): 可在 Agent 对话中按资料、卡片、薄弱项、错题或新卡组卷，也可随机抽题和仅练习。复习队列跳过暂停、归档和回收的卡片，学习热力图保留已有记录。
+- [`f6bb534`](https://github.com/SuperQuail/QuailCard/commit/f6bb534fd916fe6877047a4836d1256cdbb27212): 学习助手可按章节或行范围生成问答、填空、单词和混合卡片，支持指定数量、难度和补充要求。重新生成时可查看差异并选择新增草稿，旧卡和复习历史会保留。
+- [`77380eb`](https://github.com/SuperQuail/QuailCard/commit/77380ebbc4bd5feb428c4ac1b1b38d8b7feeb467): 学习进度按知识库自动保存，新会话可接着上次的主题继续。缩小引用范围后，后续对话、摘要和笔记只使用当前范围内的资料。
+- [`ad74141`](https://github.com/SuperQuail/QuailCard/commit/ad7414181c95286b0d1f34f319c9c9c9e717dd6e): 在发送框输入 @ 即可搜索并引用笔记、单词组或目录。切换会话时保留引用草稿，发送前会核对目录中的最新文件。
+- [`59e47d1`](https://github.com/SuperQuail/QuailCard/commit/59e47d1ac48c23ad611bfef06229d8529dd5608a): 学习 Agent 的消息操作栏新增快捷重新生成按钮和更多菜单，支持复制为 Markdown、复制为纯文本、引用这条消息、从任意消息创建新分支以及确认后删除单条消息。重新生成直接显示在行内操作栏中，保留原用户提问与附件；引用消息在发送框顶部展示预览并在发送后于气泡回显可点击回跳，删除消息保留已生成的笔记与卡片并自动维护授权边界和上下文状态。
+- [`8c893ff`](https://github.com/SuperQuail/QuailCard/commit/8c893ffee21b91b87db6796414457032616adfd7): 选中 Agent 回复里的单词或段落即可查词、朗读、收词或翻译。翻译结果在选区旁显示，不会另发一条聊天消息。
+- [`e2374a8`](https://github.com/SuperQuail/QuailCard/commit/e2374a872c5b4e7746b729e1d1e95604323a4176): 学习助手支持划选中文、英文和多段混合文本朗读，英文单词保留真人发音、查词和收词。笔记与学习助手共用悬浮播放器，可跟读原文、切段、调速和重试，每批最多朗读 6,000 字，余文可手动续读。
+- [`69761c7`](https://github.com/SuperQuail/QuailCard/commit/69761c74648601b87eee94b76aa92589fa0ab485): 学习笔记支持长会话自动分批整理，聊天窗口已满也能使用。整理期间可以继续聊天，查看进度和脱敏的请求详情，失败后重试。再次整理时保留手动编辑的正文，保存后仍可撤销。
+- [`ef006d3`](https://github.com/SuperQuail/QuailCard/commit/ef006d35f5a393d5579bbafa50d2ffaa5f27a739): 在输入框左下角查看用量、压缩上下文，或一键把本次学习整理成 Markdown 笔记。右上角的「记忆」支持查看和纠正学习记录、管理长期偏好。
+- [`4faf71f`](https://github.com/SuperQuail/QuailCard/commit/4faf71f796459a6e2615efb418261c3f24c740d8): 展开工具调用可查看脱敏参数、执行结果和首次后续请求携带的数据，支持搜索、复制和对比上次参数。失败时自动展开，标明压缩、未发送和历史缺失。GPT 接口保留工具的可选参数，校验失败时给出修正提示并拦截重复的无效调用。
+- [`7587636`](https://github.com/SuperQuail/QuailCard/commit/758763672db8ed54a666e07c45b9fe9ab6fe55d6): 学习 Agent 调用视频工具时若缺少 B 站登录或语音转写配置，会弹出引导窗口并可直接前往「设置 → 工具 → 视频转笔记」完成登录或补全配置，不再只返回一行错误。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 支持在原笔记和独立卡组中预览、批量增改、合并、拆分、移动及撤销卡片。卡片面板可暂停、归档和恢复回收站中的卡片，内置助手与 MCP 可按全文、来源和正式作答历史查询个人题库。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): `search_cards` 新增可选的同考点检索，默认仍按完整关键词搜索。助手或 MCP 调用方补充别名和同义问法，本地按字词重合度排序并返回命中依据，默认只查可复习卡片。检索不调用向量模型或额外联网，是否同考点由调用方结合原文判断，不自动合并。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 支持按笔记行范围关联卡片来源，查询时优先按现有块标记定位原文、标记过期来源，并列出尚未关联有效卡片的 Markdown 章节。移动卡片后保留原文快照，仅在有权读取原笔记时显示。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 助手和 MCP 查询卡片时可精简重复字段，分别选择来源定位和原文摘录。支持生成时标注原题、改写、拓展或未判定，也能在原笔记批量补标并撤销，保留原选区和复习记录。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 助手和 MCP 可按卡片、笔记、文件夹或日期查询正式复习次数、遗忘、作答耗时和调度指标。具体作答默认隐藏，题面变化会阻止旧答案被误记到新版卡片。
+- [`526e880`](https://github.com/SuperQuail/QuailCard/commit/526e880cd47c22475446baa2ffffd9e977da25d6): 设置页不再在每行之间画发丝线，只在每个小节标题下保留一条，整页横线数量由行数降为小节数；鼠标悬停时用圆角底色标出当前行。外观页的界面主题、正文字号、阅读行宽与正文字体由下拉框改为分段选择，选项一眼可见、点一下生效。
+- [`526e880`](https://github.com/SuperQuail/QuailCard/commit/526e880cd47c22475446baa2ffffd9e977da25d6): 设置按内容重新分为外观、Agent、笔记库、模型、学习五类：原「通用」拆成笔记库与学习，密码保护并入笔记库，视频转笔记归入 Agent 的工具小节；通用页不再展示「最近打开」列表。
+- [`526e880`](https://github.com/SuperQuail/QuailCard/commit/526e880cd47c22475446baa2ffffd9e977da25d6): Agent 页里的工具与「视频转笔记」配置页改用设置页的分组行样式：组件状态、转写与截图、笔记与下载分成三个小节，复选框改为开关，返回栏与标题并排；长文本字段撑满内容列，其余控件统一宽度，组件名与模型说明去掉括号长文案。
+- [`7587636`](https://github.com/SuperQuail/QuailCard/commit/758763672db8ed54a666e07c45b9fe9ab6fe55d6): 设置新增「工具」分类与「视频转笔记」配置页，集中管理 B 站登录、转写引擎、语音模型下载与组件路径，独立「视频转笔记」页面入口暂时隐藏。无字幕时默认转写引擎改为 DeepSeek 在线识别；登录态与头像本地缓存不再每次进入重复请求，设置页冗余的副标题与说明文案一并精简。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 内置助手和 MCP 更新独立卡组、单词组时可按卡片 ID 改写题干或单词，保留复习历史。未提交的页默认保留，也可归档或经明确确认后移入回收站。
+- [`17b2412`](https://github.com/SuperQuail/QuailCard/commit/17b24129f896a832469bc268ed76c56f1c08ed63): 视频转笔记在无字幕转写时新增 DeepSeek 在线识别选项，可在设置中切换本地 Whisper 与 DeepSeek。在线识别把导出音频按 120 秒分片上传并还原时间轴，复用「设置 → 通用」的语音识别供应商；缓存按引擎区分，切换引擎不会复用旧转写。
+
+### Bug Fixes
+
+- [`4faf71f`](https://github.com/SuperQuail/QuailCard/commit/4faf71f796459a6e2615efb418261c3f24c740d8): 学习 Agent 完成目标后会在对话中给出最终总结。普通回复和实时输出会收起内部收据及成串的标识符，明确要求列出 ID 时仍会显示。
+- [`4faf71f`](https://github.com/SuperQuail/QuailCard/commit/4faf71f796459a6e2615efb418261c3f24c740d8): 学习助手可关联连续提问、简短作答、复述和纠正，无需选中笔记。同一轮的不同知识点分开记录，重复内容自动去重。停止学习、切换主题或资料后不再沿用上一段问答，记录失败时会提示可修正的字段或缺少的依据。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 从习题或面试问答列表生成卡片时，默认沿用能识别的原题，保留条件、子问和选项。选区漏掉题干、漏选项或跨越多题时，助手会收到修正范围的提示。
+- [`c41bb60`](https://github.com/SuperQuail/QuailCard/commit/c41bb60424ad4170f327912b2d9b27535d160661): 修复学习 Agent、复习卡片和笔记预览中多行公式被拆成标题和正文的问题，独占一行的等号现在能正常显示。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 修复打开、重扫知识库或保存独立卡组与单词组时，旧文档快照可能误删刚移入的卡片及复习历史、覆盖最新搜索内容的问题。
+- [`25874f2`](https://github.com/SuperQuail/QuailCard/commit/25874f2404b2f6cc0541d54cdfcb677e88596ebe): 撤销单词组或独立卡组的缺页归档、删除操作时，按页面恢复原有的正常、暂停或归档状态，并保留最新学习记录。
+- [`c1f1773`](https://github.com/SuperQuail/QuailCard/commit/c1f17734ba1a99ab9d12ae7dc2686b6daf2c58c6): 语音识别失败时在后端日志记录服务端错误原因、请求标识和录音参数，便于定位偶发的识别失败；界面提示保持不变。
+- [`5ae4782`](https://github.com/SuperQuail/QuailCard/commit/5ae47826124956d1007d5b8c29d7c8c3c948e70d): 单词发音移除持续返回 403 的 Edge TTS 备用音源，仅保留有道真人录音；有道不可用时回退浏览器语音，中文与整句不再合成朗读。
+
+### Performance
+
+- [`a93d722`](https://github.com/SuperQuail/QuailCard/commit/a93d7222d71776b6e60d2e2b32c013dd9f2cdd10): 学习 Agent 将固定提示与动态资料分开，便于支持缓存的服务复用提示。统计输入用量时会区分缓存命中和写入，避免重复计算。
+
+### Style
+
+- [`4faf71f`](https://github.com/SuperQuail/QuailCard/commit/4faf71f796459a6e2615efb418261c3f24c740d8): 聊天和子任务中的工具调用默认只显示一行摘要，连续成功的同名调用可合并查看、逐次切换，失败时自动展开。参数、结果和发给 AI 的内容分别展示相关提示，搜索按需打开，原文、对比、摘要字段与全屏收进更多菜单。
+
+**Full Changelog**: https://github.com/SuperQuail/QuailCard/compare/app-v0.8.0...app-v0.9.0
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.8.0 -->
 ## v0.8.0 - 2026-12-12
 
