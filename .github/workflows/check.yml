@@ -1,13 +1,15 @@
 name: check
 
-# 日常检查工作流：普通 push（任意分支）与 PR 时运行静态检查与测试。
-# 只做快速验证（fmt / clippy / 前后端测试），不做多平台打包；发布走 publish.yml。
+# 日常检查工作流：PR 与手动触发时运行静态检查与测试。
+# 合并到主分支后由 qegg-release.yml 负责发布准备，不在这里重复运行完整测试。
+# 只做快速验证（fmt / clippy / 前后端测试），不做多平台打包。
 on:
-  push:
-    branches-ignore:
-      - release # release 分支由 publish.yml 负责五平台打包，避免重复构建。
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
