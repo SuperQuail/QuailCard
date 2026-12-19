@@ -45,8 +45,10 @@ fn wav_summary(bytes: &[u8]) -> Result<String, &'static str> {
     let duration_ms = (frames * 1000).div_ceil(rate);
     let over_120s = frames > 120 * rate;
     let peak = pcm
-        .chunks_exact(2)
-        .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| i16::from_le_bytes(*s).unsigned_abs())
         .max()
         .ok_or("empty")?;
     // 全段峰值低于满量程的 1%（约 -40 dBFS）只提示音量偏低，不做语音判定。
