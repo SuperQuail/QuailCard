@@ -20,10 +20,13 @@ version_scope = "package"
 dir = ".changes"
 scope = ["src", "src-tauri/src"]
 
+# 完整测试由 PR 的 check 工作流负责；这里只保留快检查，避免每次合并重复跑一遍全套测试。
 [verify]
-commands = ["pnpm typecheck", "pnpm test", "cargo test --manifest-path src-tauri/Cargo.toml"]
+commands = ["pnpm typecheck"]
 timeout = "30m"
 fail_fast = true
+# 不在本地 pre-commit 时重复执行 verify；发布准备阶段仍会执行上面的 commands。
+hook = false
 
 [release.workflow]
 runner = "ubuntu-22.04"
