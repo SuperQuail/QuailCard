@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "68ea433715d6d18e6ded9b56000096fe": {
+      "key": "68ea433715d6d18e6ded9b56000096fe",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/QuailCard",
+        "tags": [
+          "app-v0.9.0"
+        ],
+        "version": "0.9.0",
+        "mode": "pr",
+        "fingerprint": "sha256:0414a59b320d8dbf696c34d1450c6606d162888714e43c840735217a8bcc12a2",
+        "source_commit": "a0a52d2557465f2ee8ea167e92d700962be1e9bc"
+      },
+      "run_id": "20261219T132452-742",
+      "created_at": "2026-12-19T13:24:53.364364598Z",
+      "updated_at": "2026-12-19T13:57:41.146160814Z",
+      "round": {
+        "release_enabled": true
+      },
+      "packages": {
+        "quailcard": {
+          "key": {
+            "repo": "github.com/SuperQuail/QuailCard",
+            "package": "quailcard",
+            "version": "0.9.0",
+            "target": "crates"
+          },
+          "resolver": "rust",
+          "path": "src-tauri",
+          "outcome": "skipped",
+          "reason": "publish_false",
+          "run_id": "20261219T135715-5985",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "2026-12-19T13:57:21.364380362Z"
+        }
+      },
+      "steps": {
+        "assets": {
+          "status": "done",
+          "at": "2026-12-19T13:57:20.332717319Z"
+        },
+        "github-release": {
+          "status": "done",
+          "at": "2026-12-19T13:57:38.65312379Z"
+        },
+        "publish": {
+          "status": "done",
+          "at": "2026-12-19T13:57:22.504038335Z"
+        },
+        "push": {
+          "status": "done",
+          "at": "2026-12-19T13:57:26.040523021Z"
+        },
+        "sync": {
+          "status": "done",
+          "at": "2026-12-19T13:57:41.146160223Z"
+        },
+        "tag": {
+          "status": "done",
+          "at": "2026-12-19T13:57:23.767723203Z"
+        }
+      }
+    },
+    "b20270225bc87bd481df42e0e9ce1145": {
+      "key": "b20270225bc87bd481df42e0e9ce1145",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/QuailCard",
+        "tags": [
+          "app-v0.9.0"
+        ],
+        "version": "0.9.0",
+        "mode": "pr",
+        "fingerprint": "sha256:1462558b1629e7cecdd970bc79c763b436df320088ef304882dd7ddb15ff5cb8"
+      },
+      "run_id": "20261219T090657-8599",
+      "created_at": "2026-12-19T09:06:58.372030708Z",
+      "updated_at": "2026-12-19T09:06:58.372035677Z",
+      "round": {
+        "release_enabled": false
+      },
+      "packages": {
+        "quailcard": {
+          "key": {
+            "repo": "github.com/SuperQuail/QuailCard",
+            "package": "quailcard",
+            "version": "0.9.0",
+            "target": "crates"
+          },
+          "resolver": "rust",
+          "path": "src-tauri",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        }
+      }
+    },
+    "ba3132d4b4a17e6d9e0d460d0d13d26d": {
+      "key": "ba3132d4b4a17e6d9e0d460d0d13d26d",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/QuailCard",
+        "tags": [
+          "app-v0.9.0"
+        ],
+        "version": "0.9.0",
+        "mode": "pr",
+        "fingerprint": "sha256:49b73c1a9d468745560afdc30b490a40b5f3bf798496208e7106abc440ce4f38"
+      },
+      "run_id": "20261219T061458-5673",
+      "created_at": "2026-12-19T06:14:58.436368246Z",
+      "updated_at": "2026-12-19T06:14:58.436380394Z",
+      "round": {
+        "release_enabled": false
+      },
+      "packages": {
+        "quailcard": {
+          "key": {
+            "repo": "github.com/SuperQuail/QuailCard",
+            "package": "quailcard",
+            "version": "0.9.0",
+            "target": "crates"
+          },
+          "resolver": "rust",
+          "path": "src-tauri",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        }
+      }
+    },
+    "d438a8f2d4037ddc043ea60a35d2065a": {
+      "key": "d438a8f2d4037ddc043ea60a35d2065a",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/QuailCard",
+        "tags": [
+          "app-v0.9.0"
+        ],
+        "version": "0.9.0",
+        "mode": "pr",
+        "fingerprint": "sha256:ea4418e9164540b3bf570a27bf21fb0b3f9edf2e2bb0620ba9e5494f76cb9791"
+      },
+      "run_id": "20261219T072839-9939",
+      "created_at": "2026-12-19T07:28:40.581599215Z",
+      "updated_at": "2026-12-19T07:28:40.581604495Z",
+      "round": {
+        "release_enabled": false
+      },
+      "packages": {
+        "quailcard": {
+          "key": {
+            "repo": "github.com/SuperQuail/QuailCard",
+            "package": "quailcard",
+            "version": "0.9.0",
+            "target": "crates"
+          },
+          "resolver": "rust",
+          "path": "src-tauri",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        }
+      }
+    }
+  }
+}
