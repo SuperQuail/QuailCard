@@ -116,7 +116,7 @@ pub struct VideoSettings {
     pub note_folder: String,
     /// 语音模型档位 id。
     pub asr_model: String,
-    /// 无字幕时的转写引擎：local_whisper（本地离线）或 deepseek（在线识别）。
+    /// 无字幕时的转写引擎：deepseek（在线识别，默认）或 local_whisper（本地离线）。
     pub asr_engine: String,
     /// 无字幕时是否允许转写。
     pub asr_enabled: bool,
@@ -143,12 +143,12 @@ pub struct VideoSettings {
 }
 
 impl Default for VideoSettings {
-    /// 面向中文学习场景的默认值：small 模型、480P、12 张截图、保留 7 天。
+    /// 面向中文学习场景的默认值：DeepSeek 在线转写、small 模型、480P、12 张截图、保留 7 天。
     fn default() -> Self {
         Self {
             note_folder: "视频笔记".to_string(),
             asr_model: "small".to_string(),
-            asr_engine: "local_whisper".to_string(),
+            asr_engine: "deepseek".to_string(),
             asr_enabled: true,
             screenshots_enabled: true,
             max_shots: 12,

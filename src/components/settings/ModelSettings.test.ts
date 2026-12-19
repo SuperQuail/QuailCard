@@ -180,7 +180,6 @@ describe("模型设置卡片", () => {
     const baseUrlInput = form.findAll("label")[1]!.get<HTMLInputElement>("input");
     expect(baseUrlInput.element.value).toBe("https://api.deepseek.com");
     expect(baseUrlInput.element.disabled).toBe(true);
-    expect(form.text()).toContain("内置官方地址，不可修改");
     // 切换协议时自动锁定对应协议的官方地址
     await form.get("select").setValue("Anthropic Messages");
     expect(baseUrlInput.element.value).toBe("https://api.deepseek.com/anthropic");

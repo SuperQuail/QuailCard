@@ -205,7 +205,6 @@ describe("组件与模型控件", () => {
     await select.setValue("deepseek");
     expect(wrapper.emitted("save")).toEqual([[{ asrEngine: "deepseek" }]]);
     await wrapper.setProps({ settings: { ...settings(), asrEngine: "deepseek" } });
-    expect(wrapper.text()).toContain("设置 → 通用");
     expect(wrapper.text()).not.toContain("语音模型（首次使用需下载");
     expect(wrapper.find('input[placeholder*="whisper-cli"]').exists()).toBe(false);
     wrapper.unmount();

@@ -155,9 +155,6 @@ function saveNumber(key: keyof VideoSettings, event: Event, minimum: number): vo
           <option value="local_whisper">本地 Whisper（离线）</option>
           <option value="deepseek">DeepSeek 在线识别</option>
         </select>
-        <span v-if="settings.asrEngine === 'deepseek'" class="block text-[12px] text-ink-3">
-          使用「设置 → 通用」绑定的语音识别供应商，未绑定时自动匹配 DeepSeek 供应商。
-        </span>
       </label>
     </div>
 

@@ -93,7 +93,7 @@ export interface VideoModelStatus {
 export interface VideoSettings {
   noteFolder: string;
   asrModel: string;
-  /** 无字幕时的转写引擎：local_whisper（本地离线）或 deepseek（在线识别）。 */
+  /** 无字幕时的转写引擎：deepseek（在线识别，默认）或 local_whisper（本地离线）。 */
   asrEngine: string;
   asrEnabled: boolean;
   screenshotsEnabled: boolean;

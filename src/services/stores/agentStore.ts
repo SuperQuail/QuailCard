@@ -13,6 +13,7 @@ import { loadActiveCards, reloadActiveCards } from "./cardStore";
 import { refreshStats } from "./reviewStore";
 import { createAgentChildren } from "./agentChildren";
 import { createAgentChildDetail } from "./agentChildDetail";
+import { videoGuidanceFor, type VideoGuidance } from "../../domain/videoGuidance";
 
 /** Agent 独立域状态，组件只接收展示所需的切片。 */
 export const agentState = reactive({
@@ -21,6 +22,7 @@ export const agentState = reactive({
   sessions: [] as AgentSession[], session: null as AgentSession | null, run: null as AgentRun | null,
   memory: "", change: null as AgentChange | null, sending: false,
   answeringCardOperation: null as string | null,
+  videoGuidance: null as VideoGuidance | null,
   images: [] as AgentImage[], readingImages: false,
   children: [] as AgentChildInfo[], childrenError: "",
   childDetail: null as AgentChildDetailState | null,
@@ -336,6 +338,34 @@ async function sendAgentInput(content: string, expectedSessionId?: string): Prom
   } finally { if (epoch === generation) { agentState.sending = false; polling = null; starting = null; } }
 }
 
+/** 同一会话同一错误码只引导一次，避免每一步重复弹出。 */
+const shownVideoGuidance = new Set<string>();
+
+/** 关闭当前引导弹窗；不影响后续其它错误码或其它会话的引导。 */
+export function dismissVideoGuidance(): void { agentState.videoGuidance = null; }
+
+/** 从公开工具行里寻找需要引导的视频错误；只读 errorCode，不解析自然语言。 */
+function inspectVideoGuidance(session: AgentSession | null): void {
+  if (!session || !agentState.open || agentState.videoGuidance) return;
+  for (const message of session.messages) {
+    if (message.kind !== "tool_calls") continue;
+    const rows = message.data?.rows;
+    if (!Array.isArray(rows)) continue;
+    for (const item of rows) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      if (row.state !== "error" || typeof row.errorCode !== "string") continue;
+      const guidance = videoGuidanceFor(row.errorCode);
+      if (!guidance) continue;
+      const key = `${session.id}:${guidance.code}`;
+      if (shownVideoGuidance.has(key)) continue;
+      shownVideoGuidance.add(key);
+      agentState.videoGuidance = guidance;
+      return;
+    }
+  }
+}
+
 /** 每轮只读取版本化观察；正文版本不变时保留历史对象，流式状态仍实时推进。 */
 async function poll(epoch: number): Promise<void> {
   let failures = 0, revision: string | null = null;
@@ -355,6 +385,7 @@ async function poll(epoch: number): Promise<void> {
         throw new Error("运行观察与当前会话不匹配，请重试。");
       }
       if (observation.session) agentState.session = observation.session;
+      inspectVideoGuidance(agentState.session);
       writes = observation.writes;
       revision = observation.revision; failures = 0;
     } catch (error) {

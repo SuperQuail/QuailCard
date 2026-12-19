@@ -34,6 +34,10 @@ const SAFE_ERRORS: &[(&str, &str)] = &[
         "未获得可用字幕，请检查视频或尝试语音转录",
     ),
     (
+        "VIDEO_NO_SUBTITLE",
+        "视频没有可用字幕，请在设置 → 工具中启用转写",
+    ),
+    (
         "VIDEO_COMPONENT_MISSING",
         "缺少媒体组件，请在设置中检查安装或路径",
     ),
@@ -54,6 +58,17 @@ const SAFE_ERRORS: &[(&str, &str)] = &[
         "VIDEO_ASR_GPU_FAILED",
         "Whisper GPU 转录失败，请尝试 CPU 模式",
     ),
+    (
+        "VIDEO_ASR_UNAVAILABLE",
+        "在线语音识别未就绪，请在设置 → 工具中重新配置",
+    ),
+    (
+        "ASR_PROVIDER_NOT_CONFIGURED",
+        "未找到可用的 DeepSeek 语音识别配置",
+    ),
+    ("ASR_PROVIDER_NOT_FOUND", "绑定的语音识别供应商已不存在"),
+    ("PROVIDER_CREDENTIAL_MISSING", "模型供应商缺少 API Key"),
+    ("ASR_AUTH_FAILED", "语音识别鉴权失败，请检查 API Key"),
     ("VIDEO_NETWORK_ERROR", "媒体网络请求失败，请检查网络后重试"),
     ("VIDEO_COMPONENT_FAILED", "媒体组件运行失败，请检查组件安装"),
     ("VIDEO_HTTP_ERROR", "视频网络请求失败，请检查网络后重试"),

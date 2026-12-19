@@ -136,7 +136,6 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <label for="attachment-folder" class="text-[12px] font-medium">图片附件文件夹</label>
-        <p class="mt-0.5 text-[11px] text-ink-3">相对当前 Vault 路径</p>
         <div class="mt-2 flex items-center gap-2">
           <input id="attachment-folder" v-model="attachmentFolderDraft" class="field-input" placeholder="attachments" @keydown.enter="emit('save-attachment-folder', attachmentFolderDraft)" />
           <button type="button" class="primary-btn shrink-0" :disabled="attachmentFolderSaving || !attachmentFolderDraft.trim()" @click="emit('save-attachment-folder', attachmentFolderDraft)">
@@ -153,7 +152,6 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row">
       <div>
         <p class="text-[12px] font-medium">永久删除</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">跳过回收站，删除后无法恢复</p>
       </div>
       <button type="button" role="switch" :aria-checked="permanentDelete" class="toggle-switch" :class="{ 'is-on': permanentDelete }" :aria-label="permanentDelete ? '关闭永久删除' : '开启永久删除'" @click="emit('update-permanent-delete', !permanentDelete)"></button>
     </div>
@@ -179,7 +177,6 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row">
       <div class="min-w-0">
         <p class="text-[12px] font-medium">应用配置</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">供应商、加密凭据与全局设置所在目录</p>
         <p class="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-3" :title="dataLocations.configDir">
           <Database :size="12" class="shrink-0" />{{ dataLocations.configDir || "—" }}
         </p>
@@ -197,7 +194,6 @@ const cardsDirLabel = computed(() => {
     <div class="setting-row items-start">
       <div class="min-w-0 flex-1">
         <p class="text-[12px] font-medium">每日复习上限</p>
-        <p class="mt-0.5 text-[11px] text-ink-3">设为 0 表示不限制</p>
         <div class="mt-2.5 flex flex-wrap items-end gap-3">
           <label class="block">
             <span class="mb-1 block text-[11px] text-ink-3">每日新卡上限</span>

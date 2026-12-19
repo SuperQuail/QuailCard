@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bot, Brain, Keyboard, Moon, PanelLeftClose, PanelLeftOpen, PenLine, Play, Search, Settings, Sun } from "@lucide/vue";
+import { Bot, Brain, Keyboard, Moon, PanelLeftClose, PanelLeftOpen, PenLine, Search, Settings, Sun } from "@lucide/vue";
 
 defineProps<{
   treeOpen: boolean;
@@ -7,7 +7,6 @@ defineProps<{
   dark: boolean;
   agentOpen?: boolean;
   reviewOpen?: boolean;
-  videoOpen?: boolean;
   typingOpen?: boolean;
 }>();
 
@@ -20,7 +19,6 @@ const emit = defineEmits<{
   "toggle-theme": [];
   "open-settings": [];
   "open-agent": [];
-  "open-video": [];
 }>();
 </script>
 
@@ -45,10 +43,7 @@ const emit = defineEmits<{
       <Bot :size="18" :stroke-width="1.8" />
     </button>
 
-    <button type="button" class="icon-btn" :class="{ active: videoOpen }" title="视频转笔记" aria-label="打开视频转笔记" :aria-pressed="videoOpen" @click="emit('open-video')">
-      <Play :size="17" :stroke-width="1.8" />
-    </button>
-
+    <!-- 视频转笔记改为 Agent 内的引导，丝带不再保留独立入口。 -->
     <button type="button" class="icon-btn" :class="{ active: typingOpen }" title="打字背诵" aria-label="打开打字背诵" :aria-pressed="typingOpen" @click="emit('open-typing')">
       <Keyboard :size="17" :stroke-width="1.8" />
     </button>

@@ -64,6 +64,17 @@ describe("ConfirmDialog 渲染与无障碍", () => {
     const confirm = wrapper.findAll("button").find((button) => button.text() === "永久删除")!;
     expect(confirm.classes()).not.toContain("danger-btn");
   });
+
+  test("取消按钮默认文案为「取消」，传入 cancelLabel 时改用自定义措辞", async () => {
+    const fallback = mountDialog();
+    expect(fallback.findAll("button").map((button) => button.text())[0]).toBe("取消");
+
+    const custom = mountDialog({ cancelLabel: "稍后再说" });
+    expect(custom.findAll("button").map((button) => button.text())).toEqual(["稍后再说", "永久删除"]);
+    await custom.findAll("button")[0].trigger("click");
+    expect(custom.emitted("cancel")).toHaveLength(1);
+    expect(custom.emitted("confirm")).toBeUndefined();
+  });
 });
 
 /** 在真实焦点元素上派发回车：事件冒泡到 window，目标即键盘用户当前按着的元素。 */

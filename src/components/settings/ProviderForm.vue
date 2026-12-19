@@ -199,7 +199,6 @@ async function test(): Promise<void> {
         :disabled="Boolean(lockedBaseUrl)"
       />
     </label>
-    <p v-if="lockedBaseUrl" class="-mt-2 text-[10px] text-ink-3">内置官方地址，不可修改</p>
     <label class="flex flex-col gap-1 text-[11px] text-ink-2">
       API 协议
       <select v-model="protocol" class="field-input">

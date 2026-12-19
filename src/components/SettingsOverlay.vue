@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { KeyRound, Monitor, Palette, Server, X } from "@lucide/vue";
+import { KeyRound, Monitor, Palette, Server, Wrench, X } from "@lucide/vue";
 import { nextTick, onMounted, ref, watch } from "vue";
 import AppearanceSettings from "./settings/AppearanceSettings.vue";
 import GeneralSettings from "./settings/GeneralSettings.vue";
 import ModelSettings from "./settings/ModelSettings.vue";
+import ToolsSettings from "./settings/ToolsSettings.vue";
 import VaultSecuritySettings from "./settings/VaultSecuritySettings.vue";
 import type {
   DataFolderTarget,
@@ -24,7 +25,7 @@ import VirtualScrollbar from "./VirtualScrollbar.vue";
 
 const settingsScroll = ref<HTMLElement | null>(null);
 
-/** 设置覆盖层：只负责 tab 导航与四个设置面板的装配，业务全部在子组件与 store。 */
+/** 设置覆盖层：只负责 tab 导航与五个设置面板的装配，业务全部在子组件与 store。 */
 const props = defineProps<{
   theme: ThemeId;
   fontSize: FontSizeId;
@@ -47,7 +48,8 @@ const props = defineProps<{
   attachmentFolderSaving: boolean;
   attachmentFolderStatus: string;
   dataLocations: DataLocations;
-  initialSection?: "mcp" | null;
+  /** 外部指定进入设置时要定位的锚点：MCP 小节或工具页（含直达某个工具）。 */
+  initialSection?: "mcp" | "tools" | "tools:bilibili" | null;
 }>();
 
 const emit = defineEmits<{
@@ -74,18 +76,23 @@ const emit = defineEmits<{
   "reveal-data-folder": [target: DataFolderTarget];
 }>();
 
-type TabId = "general" | "appearance" | "model" | "vault";
+type TabId = "general" | "appearance" | "model" | "tools" | "vault";
 const tab = ref<TabId>("general");
 
 const tabs: Array<{ id: TabId; label: string; icon: typeof Monitor }> = [
   { id: "general", label: "通用", icon: Monitor },
   { id: "appearance", label: "外观", icon: Palette },
   { id: "model", label: "模型", icon: Server },
+  { id: "tools", label: "工具", icon: Wrench },
   { id: "vault", label: "安全", icon: KeyRound },
 ];
 
-/** 外部指定目标锚点（如点击底栏 MCP 状态）时切到对应页签并滚动定位。 */
+/** 外部指定目标锚点（如点击底栏 MCP 状态、视频入口）时切到对应页签并滚动定位。 */
 function scrollToInitialSection(): void {
+  if (props.initialSection === "tools" || props.initialSection === "tools:bilibili") {
+    tab.value = "tools";
+    return;
+  }
   if (props.initialSection !== "mcp") return;
   tab.value = "general";
   void nextTick(() => {
@@ -173,6 +180,9 @@ watch(() => props.initialSection, scrollToInitialSection);
               :active-provider-id="activeProviderId"
               @set-active-provider="emit('set-active-provider', $event)"
             />
+          </div>
+          <div v-show="tab === 'tools'">
+            <ToolsSettings :open-tool="initialSection === 'tools:bilibili' ? 'bilibili' : null" />
           </div>
           <div v-show="tab === 'vault'">
             <VaultSecuritySettings

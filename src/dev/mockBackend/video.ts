@@ -16,7 +16,7 @@ import type {
 const settings: VideoSettings = {
   noteFolder: "视频笔记",
   asrModel: "small",
-  asrEngine: "local_whisper",
+  asrEngine: "deepseek",
   asrEnabled: true,
   screenshotsEnabled: true,
   maxShots: 12,

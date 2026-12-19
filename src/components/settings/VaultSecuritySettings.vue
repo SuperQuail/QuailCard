@@ -55,7 +55,6 @@ function applyVaultPassword(): void {
             {{ vaultStatus?.protectionMode === "password" ? "已启用" : "未启用" }}
           </span>
         </p>
-        <p class="mt-0.5 text-[11px] leading-5 text-ink-3">凭据以加密形式保存在本地；重启后需密码解锁，密码不保存。</p>
       </div>
       <button type="button" class="ghost-btn shrink-0 border border-hairline" @click="passwordFormOpen = !passwordFormOpen">
         {{ passwordFormOpen ? "收起" : "设置密码" }}

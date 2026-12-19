@@ -38,6 +38,16 @@ fn has_detail(row: &Value, label: &str, value: &str) -> bool {
     })
 }
 
+/// 视频转录失败收据的公开投影；夹具正文始终含敏感样本以验证外泄边界。
+fn failed_transcript(code: &'static str) -> Value {
+    let error = crate::error::CommandError::new(code, SECRET);
+    let public = rows(
+        json!([{"id":"a","name":"video_transcript"}]),
+        json!([receipt("a", json!({"ok":false,"error":error}))]),
+    );
+    public[0].clone()
+}
+
 /// ffmpeg 实际 VIDEO_FRAME_FAILED 错误可读，但任意原始错误与输入自由文本不可见。
 #[test]
 fn actual_frame_failure_has_safe_explanation_and_inputs() {
@@ -140,6 +150,48 @@ fn unknown_errors_and_hidden_nested_fields_are_redacted() {
         assert_eq!(public[0]["summary"], "工具执行失败，未提供可安全显示的原因");
         assert!(public[0].get("errorCode").is_none());
         assert!(public[0].get("details").is_none());
+    }
+}
+
+/// 语音与转写配置类错误码必须给出可读引导，失败正文与凭据永不透出。
+#[test]
+fn video_asr_configuration_errors_are_explainable() {
+    for (code, summary) in [
+        (
+            "VIDEO_NO_SUBTITLE",
+            "视频没有可用字幕，请在设置 → 工具中启用转写",
+        ),
+        (
+            "VIDEO_ASR_UNAVAILABLE",
+            "在线语音识别未就绪，请在设置 → 工具中重新配置",
+        ),
+        (
+            "ASR_PROVIDER_NOT_CONFIGURED",
+            "未找到可用的 DeepSeek 语音识别配置",
+        ),
+        ("ASR_PROVIDER_NOT_FOUND", "绑定的语音识别供应商已不存在"),
+        ("PROVIDER_CREDENTIAL_MISSING", "模型供应商缺少 API Key"),
+        ("ASR_AUTH_FAILED", "语音识别鉴权失败，请检查 API Key"),
+    ] {
+        let row = failed_transcript(code);
+        assert_eq!(row["state"], "error");
+        assert_eq!(row["errorCode"], code);
+        assert_eq!(row["summary"], summary);
+        assert!(row.get("details").is_none());
+    }
+}
+
+/// 已上线的登录类视频错误码不能被新增条目挤掉，仍须给出登录引导。
+#[test]
+fn existing_video_login_errors_keep_their_explanations() {
+    for (code, summary) in [
+        ("VIDEO_LOGIN_REQUIRED", "视频需要登录，请先完成登录"),
+        ("VIDEO_CREDENTIAL_INVALID", "视频登录凭据无效，请重新登录"),
+    ] {
+        let row = failed_transcript(code);
+        assert_eq!(row["state"], "error");
+        assert_eq!(row["errorCode"], code);
+        assert_eq!(row["summary"], summary);
     }
 }
 

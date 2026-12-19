@@ -25,6 +25,47 @@ export const videoState = reactive({
   history: [] as VideoTaskHistory[], historyError: "",
   avatar: "",
 });
+/** 视频工具登录态的本地缓存键：记住最近一次已登录的昵称与头像，避免每次进入页面都重新请求。 */
+const LOGIN_CACHE_KEY = "quailcard.videoLogin";
+
+/** 本地缓存的登录摘要；只信任格式合法的已登录快照。 */
+interface CachedVideoLogin { name: string; avatar: string; }
+
+/** 读取本地登录缓存；不存在或格式不合法时返回 null。 */
+function readLoginCache(): CachedVideoLogin | null {
+  try {
+    const raw = localStorage.getItem(LOGIN_CACHE_KEY);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object") return null;
+    const record = value as Record<string, unknown>;
+    if (record.loggedIn !== true || typeof record.name !== "string" || typeof record.avatar !== "string") return null;
+    if (record.avatar && !record.avatar.startsWith("data:image/")) return null;
+    return { name: record.name.slice(0, 120), avatar: record.avatar };
+  } catch { return null; }
+}
+
+// 模块加载时先用上次缓存的登录态与头像占位，进入工具页不必等一次网络往返。
+const cachedLogin = readLoginCache();
+if (cachedLogin) {
+  videoState.login = { state: "idle", message: "", image: "", loggedIn: true, name: cachedLogin.name };
+  videoState.avatar = cachedLogin.avatar;
+}
+
+/** 登录态或头像变化时同步本地缓存；退出登录立即清除，下次启动重新读取。 */
+watch(
+  () => [videoState.login?.loggedIn ?? false, videoState.login?.name ?? "", videoState.avatar] as const,
+  ([loggedIn, name, avatar]) => {
+    // 尚未获得任何登录结果时保持原缓存，避免初始化阶段误清。
+    if (!videoState.login) return;
+    try {
+      if (loggedIn) localStorage.setItem(LOGIN_CACHE_KEY, JSON.stringify({ loggedIn: true, name, avatar }));
+      else localStorage.removeItem(LOGIN_CACHE_KEY);
+    } catch { /* 缓存不可用时只退化为内存状态，不影响登录本身。 */ }
+  },
+  { flush: "sync" },
+);
+
 let probeGeneration = 0;
 const resources = createVideoResources(videoState);
 /** 生成只补索引和侧栏，不选择笔记或覆盖编辑器草稿；跨 Vault 完成直接忽略。 */
@@ -59,6 +100,31 @@ export async function openVideoWorkspace(): Promise<void> {
   }
   catch (error) { videoState.error = resolveError(error); }
   finally { videoState.loading = false; }
+}
+
+/** 本进程内工具页数据是否已读取完成；登录态与头像另有本地缓存兜底。 */
+let toolStateLoaded = false;
+let toolStatePromise: Promise<void> | null = null;
+
+/**
+ * 设置页工具配置：加载设置、组件模型与登录态，不改变旧工作区开关，也不拉历史。
+ * 同一进程内只真正请求一次；登录状态与头像命中缓存后不重复刷新，后续进入页面直接复用。
+ */
+export function loadVideoToolState(): Promise<void> {
+  if (toolStateLoaded) return Promise.resolve();
+  if (toolStatePromise) return toolStatePromise;
+  toolStatePromise = (async () => {
+    videoState.loading = true;
+    videoState.error = "";
+    try {
+      await Promise.all([resources.load(), loginController.checkStatus()]);
+      // 头像优先复用本地缓存，只有缓存缺失时才向后端补取一次。
+      if (videoState.login?.loggedIn && !videoState.avatar) await loadAvatar();
+      toolStateLoaded = true;
+    } catch (error) { videoState.error = resolveError(error); }
+    finally { videoState.loading = false; toolStatePromise = null; }
+  })();
+  return toolStatePromise;
 }
 
 /** 关闭仅影响展示，后台任务继续收敛到终态。 */

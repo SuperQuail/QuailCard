@@ -21,7 +21,7 @@ import ConfirmDialog from "./components/ConfirmDialog.vue";
 import VaultSetup from "./components/VaultSetup.vue";
 import AgentWorkspace from "./components/agent/AgentWorkspace.vue";
 import AgentDiff from "./components/agent/AgentDiff.vue";
-import VideoWorkspace from "./components/video/VideoWorkspace.vue";
+import AgentVideoGuidance from "./components/agent/AgentVideoGuidance.vue";
 import { useAgentFlow } from "./composables/useAgentFlow";
 import { deriveFolderNames } from "./components/fileTree/treeModel";
 import { useAiSplitFlow } from "./composables/useAiSplitFlow";
@@ -44,7 +44,8 @@ import { tagsOf } from "./domain/tags";
 import type { AppendWordGroupResult, McpClientConfigTarget, McpSettings, McpStatus, McpVaultChangedEvent, ReviewLimits, VoiceSettings } from "./domain/types";
 import { resolveError } from "./utils/errorMessage";
 import { activeProviderId, providers, setActiveProvider } from "./services/stores/providerStore";
-import { closeVideoWorkspace, openVideoWorkspace, videoState } from "./services/stores/videoStore";
+import { openLogin } from "./services/stores/videoStore";
+import { dismissVideoGuidance } from "./services/stores/agentStore";
 import { aiGradingEnabled, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
 import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, errorMessage as uiErrorMessage, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setTheme, setUpdateLinksOnRename, sidePanelTab, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
 import { attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
@@ -59,7 +60,9 @@ const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const captureOpen = ref(false);
 const settingsOpen = ref(false);
-const settingsSection = ref<"mcp" | null>(null);
+/** 设置分区：除 MCP 外新增工具页（含视频转笔记的登录与转写配置），供 openSettings 统一收敛。 */
+type SettingsSection = "mcp" | "tools" | "tools:bilibili";
+const settingsSection = ref<SettingsSection | null>(null);
 const vaultSetupError = ref("");
 
 /** 全局错误广播：初始化完成后转交 Toast 展示并消费，避免错误静默丢失。 */
@@ -187,7 +190,6 @@ async function startTypingCurrent(): Promise<void> {
 function closeWorkspaces(): void {
   agentState.open = false;
   reviewSession.value.open = false;
-  videoState.open = false;
   typingSession.value.open = false;
 }
 
@@ -205,19 +207,8 @@ function toggleTypingWorkspace(): void {
   startTypingAll();
 }
 
-/** 打开或切换视频转笔记工作区。 */
-async function openVideo(): Promise<void> {
-  if (videoState.open) {
-    closeVideoWorkspace();
-    return;
-  }
-  agentState.open = false;
-  reviewSession.value.open = false;
-  typingSession.value.open = false;
-  await openVideoWorkspace();
-}
 /** 工作区互斥展示；隐藏复习时保留已挂载的会话和作答草稿。 */
-watch(() => reviewSession.value.open, (open) => { if (open) { agentState.open = false; videoState.open = false; typingSession.value.open = false; } }, { flush: "sync" });
+watch(() => reviewSession.value.open, (open) => { if (open) { agentState.open = false; typingSession.value.open = false; } }, { flush: "sync" });
 /** 仅在进入窄屏时收起遮住对话的文件抽屉，仍允许用户随后手动展开。 */
 const narrowAgentWindow = window.matchMedia?.("(max-width: 767px)");
 function closeAgentTreeOnNarrow(): void {
@@ -228,12 +219,10 @@ onBeforeUnmount(() => narrowAgentWindow?.removeEventListener?.("change", closeAg
 watch(() => agentState.open, (open) => {
   if (!open) return;
   reviewSession.value.open = false;
-  videoState.open = false;
   typingSession.value.open = false;
   closeAgentTreeOnNarrow();
 }, { flush: "sync" });
-watch(() => videoState.open, (open) => { if (open) { agentState.open = false; reviewSession.value.open = false; typingSession.value.open = false; } }, { flush: "sync" });
-watch(() => typingSession.value.open, (open) => { if (open) { agentState.open = false; reviewSession.value.open = false; videoState.open = false; } }, { flush: "sync" });
+watch(() => typingSession.value.open, (open) => { if (open) { agentState.open = false; reviewSession.value.open = false; } }, { flush: "sync" });
 /** 确认框状态：壳层只做 Promise 接线，业务策略仍在各用例层。 */
 const { request: confirmRequest, ask: askConfirm, settle: settleConfirm } = useConfirm();
 const { handleSelectNote, handleQuickCapture, handleDeleteSelection, handleMoveEntries } = useNoteActions({
@@ -311,9 +300,17 @@ async function runSettingAction(action: () => Promise<unknown>): Promise<void> {
 }
 
 /** 打开设置覆盖层并可选定位到特定小节。 */
-function openSettings(section: "mcp" | null = null): void {
+function openSettings(section: SettingsSection | null = null): void {
   settingsSection.value = section;
   settingsOpen.value = true;
+}
+
+/** Agent 视频工具缺少登录或转写配置时的确认动作：跳到设置工具页，登录类引导顺带发起扫码登录。 */
+function handleVideoGuidanceConfirm(): void {
+  const guidance = agentState.videoGuidance;
+  dismissVideoGuidance();
+  openSettings("tools:bilibili");
+  if (guidance?.kind === "login") void openLogin();
 }
 
 /** 更换 Vault：先收起设置层再切库，避免选完新库后设置遮罩残留。 */
@@ -514,14 +511,6 @@ function closeTopOverlay(): void {
     agentState.change = null;
     return;
   }
-  if (videoState.open && !videoState.loginOpen) {
-    const active = document.activeElement;
-    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
-      active.blur();
-      return;
-    }
-    closeVideoWorkspace();
-  }
 }
 
 /** 全局快捷键仅在已进入主工作台时生效；Alt+B 仅在无遮挡的笔记工作区切换右栏。 */
@@ -542,7 +531,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     closeTopOverlay();
     return;
   }
-  if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "b" && !agentState.open && !reviewSession.value.open && !videoState.open && !typingSession.value.open
+  if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "b" && !agentState.open && !reviewSession.value.open && !typingSession.value.open
     && !settingsOpen.value && !paletteOpen.value && !captureOpen.value && !cardEditor.value.open && !aiSplit.value.open && !agentState.change) {
     event.preventDefault();
     panelOpen.value = !panelOpen.value;
@@ -627,10 +616,8 @@ watch(() => theme.value, applyTheme);
       <Ribbon
         :agent-open="agentState.open"
         :review-open="reviewSession.open"
-        :video-open="videoState.open"
         :typing-open="typingSession.open"
         @open-agent="toggleAgentWorkspace"
-        @open-video="openVideo"
         :tree-open="treeOpen"
         :due-count="studyStats.dueCount"
         :dark="theme === 'dark'"
@@ -686,7 +673,7 @@ watch(() => theme.value, applyTheme);
         :suspended="settingsOpen || paletteOpen || captureOpen || reviewSession.open || typingSession.open || aiSplit.open || Boolean(agentState.change)"
         @send="agent.send" @regenerate="agent.regenerate" @stop="agent.stop" @new-session="agent.select()" @session="agent.select" @delete-session="agent.deleteSession"
         @clear-quote="agent.clearQuote" @quote="agent.quoteMessage" @branch="agent.branchSession" @delete-message="agent.deleteMessage"
-        @close="agentState.open = false" @settings="settingsOpen = true"
+        @close="agentState.open = false" @settings="openSettings()"
         @draft="agentState.draft = $event" @scope="agentState.selectedPaths = $event"
         :answering-card-operation="agentState.answeringCardOperation" @resolve-card-confirmation="agent.resolveCardConfirmation"
         @action="agent.action" @memory="agent.saveMemory" @adopt="agent.adopt" @dismiss-drafts="agent.dismissDrafts" />
@@ -707,8 +694,7 @@ watch(() => theme.value, applyTheme);
         :suspended="!typingSession.open || settingsOpen || paletteOpen || captureOpen || aiSplit.open || cardEditor.open || Boolean(agentState.change) || Boolean(confirmRequest)"
         @close="closeTypingSession"
       />
-      <VideoWorkspace v-if="videoState.open" @close="closeVideoWorkspace" @open-note="(path: string) => void handleSelectNote(path)" />
-      <main v-if="!agentState.open && !reviewSession.open && !videoState.open && !typingSession.open" class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg-paper">
+      <main v-if="!agentState.open && !reviewSession.open && !typingSession.open" class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg-paper">
         <WordGroupEditor
           v-if="activeNote && activeDocumentKind === 'wordGroup'"
           :note-path="activeNote.path"
@@ -776,7 +762,7 @@ watch(() => theme.value, applyTheme);
         class="shrink-0 overflow-hidden border-l border-hairline bg-bg-side transition-[width] duration-200 max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-40 max-lg:shadow-xl"
         id="note-card-panel"
         :inert="!panelOpen"
-        v-show="!agentState.open && !reviewSession.open && !videoState.open && !typingSession.open"
+        v-show="!agentState.open && !reviewSession.open && !typingSession.open"
         :class="panelOpen ? 'w-[300px]' : 'w-0 border-l-0'"
       >
         <div class="h-full w-[300px]">
@@ -801,7 +787,7 @@ watch(() => theme.value, applyTheme);
         </div>
       </aside>
       <!-- 中窄窗口右栏改为抽屉，避免两侧栏同时挤压正文。 -->
-      <div v-if="panelOpen && !agentState.open && !reviewSession.open && !videoState.open && !typingSession.open" class="fixed inset-0 z-30 bg-ink/30 lg:hidden" @click="panelOpen = false" />
+      <div v-if="panelOpen && !agentState.open && !reviewSession.open && !typingSession.open" class="fixed inset-0 z-30 bg-ink/30 lg:hidden" @click="panelOpen = false" />
     </div>
 
     <StatusBar
@@ -887,6 +873,8 @@ watch(() => theme.value, applyTheme);
 
     <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"
       :confirm-label="confirmRequest.confirmLabel" @confirm="settleConfirm(true)" @cancel="settleConfirm(false)" />
+    <!-- Agent 调用视频转笔记但缺少登录或转写配置时的引导弹窗；无引导内容时组件自身不渲染。 -->
+    <AgentVideoGuidance :guidance="agentState.videoGuidance" @dismiss="dismissVideoGuidance" @confirm="handleVideoGuidanceConfirm" />
 
     <AiSplitDialog
       v-if="aiSplit.open"
