@@ -101,6 +101,9 @@ fn changes_moves_and_deletion_invalidate_content() {
     fs::write(&path, "old").unwrap();
     let old = files.read("a.md").unwrap();
     let time = fs::metadata(&path).unwrap().modified().unwrap();
+    // Unix 的 ctime 来自粗粒度时钟，覆盖前先跨过一个节拍才能体现为新版本。
+    #[cfg(unix)]
+    std::thread::sleep(std::time::Duration::from_millis(20));
     fs::write(&path, "new").unwrap();
     File::options()
         .write(true)
