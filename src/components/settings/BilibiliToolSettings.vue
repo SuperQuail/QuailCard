@@ -7,23 +7,20 @@ import {
 } from "../../services/stores/videoStore";
 import BilibiliLoginDialog from "../video/BilibiliLoginDialog.vue";
 import ComponentPanel from "../video/ComponentPanel.vue";
+import SettingsSection from "./SettingsSection.vue";
 
 /** 进入工具配置页就补读设置、组件模型与登录态，不依赖旧视频工作区是否打开。 */
 onMounted(() => { void loadVideoToolState(); });
 </script>
 
 <template>
-  <h2 class="text-[16px] font-semibold">视频转笔记</h2>
-
   <p v-if="videoState.error" role="alert" class="mt-4 rounded-xl border border-hairline bg-bg-side px-3 py-2 text-[12px] text-danger">
     {{ videoState.error }}
   </p>
 
-  <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">B 站账号</p>
-
-    <div v-if="videoState.login?.loggedIn" class="setting-row items-start">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
+  <SettingsSection title="B 站账号">
+    <div v-if="videoState.login?.loggedIn" class="setting-row">
+      <div class="flex min-w-0 items-center gap-2">
         <img v-if="videoState.avatar" :src="videoState.avatar" alt="" class="size-8 shrink-0 rounded-full object-cover" />
         <span v-else class="grid size-8 shrink-0 place-items-center rounded-full bg-bg-side">
           <UserRound :size="16" :stroke-width="1.8" />
@@ -40,7 +37,7 @@ onMounted(() => { void loadVideoToolState(); });
       </button>
     </div>
 
-    <div v-else class="setting-row items-start">
+    <div v-else class="setting-row">
       <p class="min-w-0 flex-1 text-[12px] font-medium">未登录</p>
       <button
         type="button"
@@ -52,10 +49,10 @@ onMounted(() => { void loadVideoToolState(); });
       </button>
     </div>
 
-    <p v-if="videoState.loading" class="mt-2 text-[11px] text-ink-3">正在读取配置…</p>
-  </section>
+    <p v-if="videoState.loading" class="setting-row text-[11px] text-ink-3">正在读取配置…</p>
+  </SettingsSection>
 
-  <div class="mt-6">
+  <div class="mt-2">
     <ComponentPanel
       v-if="videoState.settings"
       :settings="videoState.settings"
@@ -68,7 +65,7 @@ onMounted(() => { void loadVideoToolState(); });
       @cancel-download="cancelModel"
       @refresh="refreshComponents"
     />
-    <p v-else-if="!videoState.loading" class="text-[12px] text-ink-3">正在读取视频设置…</p>
+    <p v-else-if="!videoState.loading" class="mt-6 text-[12px] text-ink-3">正在读取视频设置…</p>
   </div>
 
   <BilibiliLoginDialog

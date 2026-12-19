@@ -308,19 +308,104 @@ kbd.kbd {
 }
 
 /* ============================================================
- * 设置视图：Obsidian 式设置行（左描述右控件，行间发丝线）。
+ * 设置视图：Obsidian 式设置行（左描述右控件）。
+ * 横线只留一条：小节标题下的发丝线是分组锚点，行与行之间不画线，
+ * 整页横线数量等于小节数量而不是行数。
  * ============================================================ */
 .setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--qc-hairline);
+  /* 左右各外扩 8px，让悬停底色是一块圆角条而不是贴边的方带。 */
+  margin: 0 -8px;
+  padding: 13px 8px;
+  border-radius: 8px;
+  transition: background-color 120ms;
 }
 
-.setting-row:last-of-type {
+/* 悬停底色替代行间发丝线：既标出「一行」的边界，又不增加横线。 */
+.setting-row:hover {
+  background: var(--qc-bg-hover);
+}
+
+/* 左侧是标题加说明、右侧是控件的堆叠行：控件对齐第一行文字，而不是垂直居中。 */
+.setting-row--stack {
+  align-items: flex-start;
+}
+
+/* 不是可操作行的分组容器（缺件提示、语音模型整组）：缩进与 setting-row 对齐，但不吃悬停底色。 */
+.setting-block {
+  margin: 0 -8px;
+  padding: 13px 8px;
+}
+
+/* 小节标题自带一条发丝线，标题本身就是分组的起点；右侧可挂小节级动作。 */
+.setting-section {
+  margin-top: 28px;
+}
+
+.setting-section-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--qc-hairline);
+}
+
+.setting-section-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--qc-ink-3);
+}
+
+/* 动作按钮比标题文字高，下沉一点让发丝线仍贴着标题。 */
+.setting-section-head > :not(.setting-section-title) {
+  margin-bottom: -6px;
+}
+
+/* 设置行内的定宽控件。
+ * .field-input 的 width: 100% 写在普通样式里，会盖过 w-* 工具类，所以宽度只能在这里定。 */
+.setting-field {
+  width: 240px;
+  font-size: 12px;
+}
+
+.setting-field-sm {
+  width: 112px;
+}
+
+/* 长文本字段（路径、目录、镜像）独占一行并撑满内容列，让左右边界都对齐小节发丝线。 */
+.setting-field-wide {
+  display: block;
+  width: 100%;
+}
+
+/* 数字字段与定宽控件同宽，单位贴在框内右侧，避免每行框宽 + 单位宽各不相同。 */
+.setting-number {
+  position: relative;
+  width: 240px;
+  flex-shrink: 0;
+}
+
+.setting-number .field-input {
+  width: 100%;
+  padding-right: 36px;
+  font-size: 12px;
+}
+
+.setting-number-unit {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-size: 11px;
+  color: var(--qc-ink-3);
 }
 
 /* 开关：iOS 式滑动 toggle，点击整体切换。 */
@@ -358,24 +443,51 @@ kbd.kbd {
   transform: translateX(16px);
 }
 
-/* 设置行下拉框：与 field-input 同族但定宽右对齐。 */
-.setting-select {
-  width: 110px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--qc-hairline);
-  background: var(--qc-bg-paper);
-  font-size: 12px;
-  color: var(--qc-ink-2);
-  flex-shrink: 0;
-  transition: border-color 120ms, box-shadow 120ms;
+/* 包住原生复选框的开关：键盘焦点落在隐藏的复选框上，这里补一圈可见焦点环。 */
+.toggle-switch:has(input:focus-visible) {
+  outline: 2px solid var(--qc-accent);
+  outline-offset: 2px;
 }
 
-.setting-select:focus {
-  outline: none;
-  border-color: var(--qc-accent);
-  box-shadow: 0 0 0 2px var(--qc-bg-active);
+/* 设置分段选择：选项少而固定时替代下拉框，选中项用纸面底色浮起。 */
+.setting-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--qc-bg-hover);
+}
+
+.setting-segmented-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--qc-ink-3);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms, color 120ms;
+}
+
+.setting-segmented-item:hover {
+  color: var(--qc-ink-2);
+}
+
+/* 用 :has 读原生单选框状态，键盘方向键与读屏行为仍由浏览器保证。 */
+.setting-segmented-item:has(input:checked) {
+  background: var(--qc-bg-paper);
+  color: var(--qc-ink);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.setting-segmented-item:has(input:focus-visible) {
+  outline: 2px solid var(--qc-accent);
+  outline-offset: 1px;
 }
 
 /* ============================================================

@@ -201,11 +201,12 @@ describe("组件与模型控件", () => {
     } });
     const select = wrapper.get('select[aria-label="视频转写引擎"]');
     expect((select.element as HTMLSelectElement).value).toBe("local_whisper");
-    expect(wrapper.text()).toContain("语音模型（首次使用需下载");
+    expect(wrapper.text()).toContain("语音模型");
+    expect(wrapper.text()).toContain("首次使用需下载");
     await select.setValue("deepseek");
     expect(wrapper.emitted("save")).toEqual([[{ asrEngine: "deepseek" }]]);
     await wrapper.setProps({ settings: { ...settings(), asrEngine: "deepseek" } });
-    expect(wrapper.text()).not.toContain("语音模型（首次使用需下载");
+    expect(wrapper.text()).not.toContain("语音模型");
     expect(wrapper.find('input[placeholder*="whisper-cli"]').exists()).toBe(false);
     wrapper.unmount();
   });
@@ -223,6 +224,21 @@ describe("组件与模型控件", () => {
     expect(ready.findAll("button").map(button => button.text())).toEqual(["已选择"]);
     const missing = rows.find(row => row.text().startsWith("base"))!;
     expect(missing.findAll("button").map(button => button.text())).toEqual(["下载"]);
+    wrapper.unmount();
+  });
+
+  test("组件列表只显示程序名，括号说明不进标题", () => {
+    const wrapper = mount(ComponentPanel, { props: {
+      settings: settings(), models: [], downloading: "",
+      components: [
+        { id: "ffmpeg", name: "ffmpeg（媒体解码与截图）", available: true, path: "C:/app/ffmpeg.exe", source: "已定位" },
+        { id: "whisper", name: "whisper-cli（本地转写）", available: false, path: "", source: "未找到", detail: "未找到 whisper-cli" },
+      ],
+    } });
+    expect(wrapper.text()).toContain("ffmpeg");
+    expect(wrapper.text()).toContain("whisper-cli");
+    expect(wrapper.text()).not.toContain("媒体解码与截图");
+    expect(wrapper.text()).not.toContain("本地转写");
     wrapper.unmount();
   });
 });

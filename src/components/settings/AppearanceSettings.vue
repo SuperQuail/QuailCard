@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { EditorFontFamilyId, EditorLineWidthId, FontSizeId, ThemeId } from "../../domain/types";
+import SettingSegmented from "./SettingSegmented.vue";
+import SettingsSection from "./SettingsSection.vue";
 
 withDefaults(defineProps<{
   theme: ThemeId;
@@ -18,49 +20,52 @@ const emit = defineEmits<{
   "update-editor-font-family": [family: EditorFontFamilyId];
 }>();
 
-const fontSizeOptions: Array<{ id: FontSizeId; label: string }> = [
+/* 选项都是少量固定值，用分段选择而不是下拉框：一眼看全、点一下生效。 */
+const themeOptions: Array<{ id: string; label: string }> = [
+  { id: "light", label: "浅色" },
+  { id: "dark", label: "深色" },
+];
+
+const fontSizeOptions: Array<{ id: string; label: string }> = [
   { id: "compact", label: "紧凑" },
   { id: "standard", label: "标准" },
   { id: "comfortable", label: "舒适" },
   { id: "large", label: "大" },
+];
+
+const lineWidthOptions: Array<{ id: string; label: string }> = [
+  { id: "comfortable", label: "护眼窄栏" },
+  { id: "wide", label: "宽屏自适应" },
+];
+
+const fontFamilyOptions: Array<{ id: string; label: string }> = [
+  { id: "serif", label: "衬线体" },
+  { id: "sans", label: "无衬线" },
 ];
 </script>
 
 <template>
   <h2 class="text-[16px] font-semibold">外观</h2>
 
-  <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">主题</p>
+  <SettingsSection title="主题">
     <div class="setting-row">
       <p class="text-[12px] font-medium">界面主题</p>
-      <select class="setting-select" :value="theme" @change="emit('update-theme', ($event.target as HTMLSelectElement).value as ThemeId)">
-        <option value="light">浅色</option>
-        <option value="dark">深色</option>
-      </select>
+      <SettingSegmented name="theme" label="界面主题" :model-value="theme" :options="themeOptions" @update:model-value="emit('update-theme', $event as ThemeId)" />
     </div>
-  </section>
+  </SettingsSection>
 
-  <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">正文排版</p>
+  <SettingsSection title="正文排版">
     <div class="setting-row">
       <p class="text-[12px] font-medium">正文字号</p>
-      <select class="setting-select" :value="fontSize" @change="emit('update-font-size', ($event.target as HTMLSelectElement).value as FontSizeId)">
-        <option v-for="option in fontSizeOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
-      </select>
+      <SettingSegmented name="font-size" label="正文字号" :model-value="fontSize" :options="fontSizeOptions" @update:model-value="emit('update-font-size', $event as FontSizeId)" />
     </div>
     <div class="setting-row">
       <p class="text-[12px] font-medium">阅读行宽</p>
-      <select class="setting-select" aria-label="阅读行宽" :value="editorLineWidth" @change="emit('update-editor-line-width', ($event.target as HTMLSelectElement).value as EditorLineWidthId)">
-        <option value="comfortable">护眼窄栏</option>
-        <option value="wide">宽屏自适应</option>
-      </select>
+      <SettingSegmented name="line-width" label="阅读行宽" :model-value="editorLineWidth" :options="lineWidthOptions" @update:model-value="emit('update-editor-line-width', $event as EditorLineWidthId)" />
     </div>
     <div class="setting-row">
       <p class="text-[12px] font-medium">正文字体</p>
-      <select class="setting-select" aria-label="正文字体" :value="editorFontFamily" @change="emit('update-editor-font-family', ($event.target as HTMLSelectElement).value as EditorFontFamilyId)">
-        <option value="serif">衬线体</option>
-        <option value="sans">无衬线</option>
-      </select>
+      <SettingSegmented name="font-family" label="正文字体" :model-value="editorFontFamily" :options="fontFamilyOptions" @update:model-value="emit('update-editor-font-family', $event as EditorFontFamilyId)" />
     </div>
-  </section>
+  </SettingsSection>
 </template>

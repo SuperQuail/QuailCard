@@ -60,7 +60,7 @@ const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const captureOpen = ref(false);
 const settingsOpen = ref(false);
-/** 设置分区：除 MCP 外新增工具页（含视频转笔记的登录与转写配置），供 openSettings 统一收敛。 */
+/** 设置分区：MCP 归入 Agent 页，工具页含视频转笔记的登录与转写配置，供 openSettings 统一收敛。 */
 type SettingsSection = "mcp" | "tools" | "tools:bilibili";
 const settingsSection = ref<SettingsSection | null>(null);
 const vaultSetupError = ref("");
@@ -451,12 +451,6 @@ async function handleWordCollected(result: AppendWordGroupResult): Promise<void>
   showToast(result.duplicate ? `该单词已在「${result.title}」中` : `已加入单词组「${result.title}」`);
 }
 
-/** 从设置中打开最近 Vault：复用开库流程并收起设置层。 */
-async function openRecentVault(path: string): Promise<void> {
-  settingsOpen.value = false;
-  await openVault(path);
-}
-
 /** 在系统文件管理器中打开数据目录，失败时以 toast 提示。 */
 async function handleRevealDataFolder(target: "cards" | "config"): Promise<void> {
   try {
@@ -831,7 +825,6 @@ watch(() => theme.value, applyTheme);
       :editor-line-width="editorLineWidth"
       :editor-font-family="editorFontFamily"
       :vault-path="vaultPath ?? ''"
-      :recent-vaults="recentVaults"
       :providers="providers"
       :active-provider-id="activeProviderId"
       :vault-status="vaultStatus"
@@ -854,7 +847,6 @@ watch(() => theme.value, applyTheme);
       @update-editor-line-width="(width) => void runSettingAction(() => setEditorLineWidth(width))"
       @update-editor-font-family="(family) => void runSettingAction(() => setEditorFontFamily(family))"
       @change-vault="void handleChangeVault()"
-      @open-recent-vault="(path) => void openRecentVault(path)"
       @set-active-provider="(id) => void runSettingAction(() => setActiveProvider(id))"
       @set-vault-password="(password, done) => void handleSetVaultPassword(password, done)"
       @update-ai-grading="(enabled) => void runSettingAction(() => setAiGradingEnabled(enabled))"

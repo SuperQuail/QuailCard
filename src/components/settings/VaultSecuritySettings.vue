@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import type { VaultStatus } from "../../domain/types";
+import SettingsSection from "./SettingsSection.vue";
 
 /** 安全设置：保险库密码保护。表单校验本地完成，启用动作与状态由父层上抛。 */
 defineProps<{
@@ -44,9 +45,7 @@ function applyVaultPassword(): void {
 </script>
 
 <template>
-  <h2 class="text-[16px] font-semibold">安全</h2>
-  <section class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">凭据</p>
+  <SettingsSection title="安全">
     <div class="setting-row">
       <div class="min-w-0">
         <p class="flex items-center gap-2 text-[12px] font-medium">
@@ -60,11 +59,13 @@ function applyVaultPassword(): void {
         {{ passwordFormOpen ? "收起" : "设置密码" }}
       </button>
     </div>
-    <div v-if="passwordFormOpen" class="flex max-w-[300px] flex-col gap-2 pt-3">
-      <input v-model="vaultPassword" type="password" class="field-input" placeholder="至少 8 位" />
-      <input v-model="vaultPasswordConfirm" type="password" class="field-input" placeholder="再输入一次" @keyup.enter="applyVaultPassword" />
-      <button type="button" class="primary-btn self-start" :disabled="saving || vaultPassword.length < 8 || vaultPassword !== vaultPasswordConfirm" @click="applyVaultPassword">{{ saving ? "保存中…" : "启用密码保护" }}</button>
-      <p v-if="passwordMessage" class="text-[11px] text-danger">{{ passwordMessage }}</p>
+    <div v-if="passwordFormOpen" class="setting-row setting-row--stack">
+      <div class="flex w-full max-w-[300px] flex-col gap-2">
+        <input v-model="vaultPassword" type="password" class="field-input" placeholder="至少 8 位" />
+        <input v-model="vaultPasswordConfirm" type="password" class="field-input" placeholder="再输入一次" @keyup.enter="applyVaultPassword" />
+        <button type="button" class="primary-btn self-start" :disabled="saving || vaultPassword.length < 8 || vaultPassword !== vaultPasswordConfirm" @click="applyVaultPassword">{{ saving ? "保存中…" : "启用密码保护" }}</button>
+        <p v-if="passwordMessage" class="text-[11px] text-danger">{{ passwordMessage }}</p>
+      </div>
     </div>
-  </section>
+  </SettingsSection>
 </template>

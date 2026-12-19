@@ -66,7 +66,8 @@ describe("视频转笔记工具配置页", () => {
     const wrapper = mount(BilibiliToolSettings);
     try {
       expect(loadVideoToolState).toHaveBeenCalledTimes(1);
-      expect(wrapper.get("h2").text()).toBe("视频转笔记");
+      // 页面标题由工具页的返回栏提供，这里只渲染小节内容。
+      expect(wrapper.find("h2").exists()).toBe(false);
       expect(wrapper.get('[role="alert"]').text()).toContain("无法读取视频设置");
       // 读取中保留提示行，加载结束由加载态自行收起。
       expect(wrapper.text()).toContain("正在读取配置…");

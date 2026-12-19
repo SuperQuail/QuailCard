@@ -8,7 +8,6 @@ const baseProps = {
   theme: "light" as const,
   fontSize: "standard" as const,
   vaultPath: "D:/Vault",
-  recentVaults: [],
   providers: [],
   activeProviderId: "",
   vaultStatus: null,
@@ -21,22 +20,20 @@ const baseProps = {
   dataLocations: { cardsDir: null, configDir: "C:/Users/demo/AppData/Roaming/QuailCard" },
 };
 
-/** 工具面板桩：把收到的 openTool 回写到 data 属性，用于验证覆盖层的透传结果。 */
-const toolsStub = {
+/** Agent 面板桩：把收到的 openTool 回写到 data 属性，用于验证覆盖层的透传结果。 */
+const agentStub = {
   props: ["openTool"],
-  template: `<div data-testid="tools-stub" :data-open-tool="openTool ?? ''"></div>`,
+  template: `<div data-testid="agent-stub" :data-open-tool="openTool ?? ''"></div>`,
 };
 
-/**
- * 各设置面板一律桩化：它们各自的表单、后端调用与滚动条逻辑不在覆盖层测试范围内。
- */
+/** 各设置面板一律桩化：它们各自的表单、后端调用与滚动条逻辑不在覆盖层测试范围内。 */
 const stubs = {
-  GeneralSettings: true,
   AppearanceSettings: true,
+  LibrarySettings: true,
+  StudySettings: true,
   ModelSettings: true,
-  VaultSecuritySettings: true,
+  AgentSettings: agentStub,
   VirtualScrollbar: true,
-  ToolsSettings: toolsStub,
 };
 
 /** jsdom 未实现 scrollIntoView；先装占位方法，避免可选链命中真实锚点时抛「不是函数」。 */
@@ -55,49 +52,47 @@ function tabButton(wrapper: ReturnType<typeof mountOverlay>, label: string) {
 }
 
 describe("设置覆盖层分类导航", () => {
-  test("类别按钮含工具页签，点击后显示工具面板", async () => {
+  test("一级分类为外观、Agent、笔记库、模型、学习，默认展示外观", async () => {
     const wrapper = mountOverlay();
     expect(wrapper.findAll("nav button").map((button) => button.text())).toEqual([
-      "通用",
       "外观",
+      "Agent",
+      "笔记库",
       "模型",
-      "工具",
-      "安全",
+      "学习",
     ]);
+    expect(tabButton(wrapper, "外观").classes()).toContain("text-accent-strong");
 
-    const toolsTab = tabButton(wrapper, "工具");
-    // 未点击前工具面板由 v-show 隐藏；jsdom 的 computed style 会缓存，这里直接检查内联 display。
-    const toolsPanel = wrapper.get('[data-testid="tools-stub"]').element.parentElement as HTMLElement;
-    expect(toolsPanel.style.display).toBe("none");
+    const agentPanel = wrapper.get('[data-testid="agent-stub"]').element.parentElement as HTMLElement;
+    expect(agentPanel.style.display).toBe("none");
 
-    await toolsTab.trigger("click");
+    await tabButton(wrapper, "Agent").trigger("click");
     await nextTick();
-    expect(toolsPanel.style.display).toBe("");
-    expect(toolsTab.classes()).toContain("text-accent-strong");
-    expect(wrapper.get('[data-testid="tools-stub"]').isVisible()).toBe(true);
-    // 未指定 initialSection 时停留在工具列表，不要求直达某个工具。
-    expect(wrapper.get('[data-testid="tools-stub"]').attributes("data-open-tool")).toBe("");
+    expect(agentPanel.style.display).toBe("");
+    expect(tabButton(wrapper, "Agent").classes()).toContain("text-accent-strong");
+    expect(wrapper.get('[data-testid="agent-stub"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="agent-stub"]').attributes("data-open-tool")).toBe("");
     wrapper.unmount();
   });
 
-  test("initialSection 为 tools:bilibili 时切到工具页并透传 openTool", async () => {
+  test("initialSection 为 tools:bilibili 时切到 Agent 页并透传 openTool", async () => {
     const wrapper = mountOverlay("tools:bilibili");
     await nextTick();
 
-    expect(tabButton(wrapper, "工具").classes()).toContain("text-accent-strong");
-    const stub = wrapper.get('[data-testid="tools-stub"]');
+    expect(tabButton(wrapper, "Agent").classes()).toContain("text-accent-strong");
+    const stub = wrapper.get('[data-testid="agent-stub"]');
     expect(stub.isVisible()).toBe(true);
     expect(stub.attributes("data-open-tool")).toBe("bilibili");
     wrapper.unmount();
   });
 
-  test("initialSection 为 mcp 时仍切到通用页，工具面板保持隐藏", async () => {
+  test("initialSection 为 mcp 时切到 Agent 页，工具入口保持列表态", async () => {
     const wrapper = mountOverlay("mcp");
     await nextTick();
 
-    expect(tabButton(wrapper, "通用").classes()).toContain("text-accent-strong");
-    expect(wrapper.get('[data-testid="tools-stub"]').isVisible()).toBe(false);
-    expect(wrapper.get('[data-testid="tools-stub"]').attributes("data-open-tool")).toBe("");
+    expect(tabButton(wrapper, "Agent").classes()).toContain("text-accent-strong");
+    expect(wrapper.get('[data-testid="agent-stub"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="agent-stub"]').attributes("data-open-tool")).toBe("");
     wrapper.unmount();
   });
 });

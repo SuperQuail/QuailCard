@@ -2,6 +2,7 @@
 import { Copy, Play, RefreshCw, Save, Square, Terminal } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { McpClientConfigTarget, McpSettings, McpStatus } from "../../domain/types";
+import SettingsSection from "./SettingsSection.vue";
 
 const props = withDefaults(defineProps<{
   settings?: McpSettings;
@@ -58,10 +59,8 @@ function savePort(): void {
 </script>
 
 <template>
-  <section id="mcp-settings-section" class="mt-6">
-    <p class="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">MCP 服务</p>
-
-    <div class="setting-row items-start">
+  <SettingsSection id="mcp-settings-section" title="MCP 服务">
+    <div class="setting-row setting-row--stack">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
           <span
@@ -111,7 +110,7 @@ function savePort(): void {
       ></button>
     </div>
 
-    <div class="setting-row items-start">
+    <div class="setting-row setting-row--stack">
       <div class="min-w-0 flex-1">
         <label for="mcp-port-input" class="text-[12px] font-medium">本机监听端口</label>
         <div class="mt-2 flex items-center gap-2">
@@ -166,7 +165,7 @@ function savePort(): void {
       </div>
     </div>
 
-    <div class="setting-row items-start">
+    <div class="setting-row setting-row--stack">
       <div class="min-w-0 flex-1">
         <p class="text-[12px] font-medium">快速复制客户端配置</p>
         <div class="mt-2.5 flex flex-wrap gap-2">
@@ -182,5 +181,5 @@ function savePort(): void {
         </div>
       </div>
     </div>
-  </section>
+  </SettingsSection>
 </template>

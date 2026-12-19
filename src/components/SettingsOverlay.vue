@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { KeyRound, Monitor, Palette, Server, Wrench, X } from "@lucide/vue";
+import { BookOpen, Bot, GraduationCap, Palette, Server, X } from "@lucide/vue";
 import { nextTick, onMounted, ref, watch } from "vue";
+import AgentSettings from "./settings/AgentSettings.vue";
 import AppearanceSettings from "./settings/AppearanceSettings.vue";
-import GeneralSettings from "./settings/GeneralSettings.vue";
+import LibrarySettings from "./settings/LibrarySettings.vue";
 import ModelSettings from "./settings/ModelSettings.vue";
-import ToolsSettings from "./settings/ToolsSettings.vue";
-import VaultSecuritySettings from "./settings/VaultSecuritySettings.vue";
+import StudySettings from "./settings/StudySettings.vue";
 import type {
   DataFolderTarget,
   DataLocations,
@@ -32,7 +32,6 @@ const props = defineProps<{
   editorLineWidth?: EditorLineWidthId;
   editorFontFamily?: EditorFontFamilyId;
   vaultPath: string;
-  recentVaults: string[];
   providers: ProviderSummary[];
   activeProviderId: string;
   vaultStatus: VaultStatus | null;
@@ -59,7 +58,6 @@ const emit = defineEmits<{
   "update-editor-line-width": [width: EditorLineWidthId];
   "update-editor-font-family": [family: EditorFontFamilyId];
   "change-vault": [];
-  "open-recent-vault": [path: string];
   "set-active-provider": [providerId: string];
   "set-vault-password": [password: string, done: (error?: string) => void];
   "update-ai-grading": [enabled: boolean];
@@ -76,28 +74,32 @@ const emit = defineEmits<{
   "reveal-data-folder": [target: DataFolderTarget];
 }>();
 
-type TabId = "general" | "appearance" | "model" | "tools" | "vault";
-const tab = ref<TabId>("general");
+type TabId = "appearance" | "agent" | "library" | "model" | "study";
+const tab = ref<TabId>("appearance");
 
-const tabs: Array<{ id: TabId; label: string; icon: typeof Monitor }> = [
-  { id: "general", label: "通用", icon: Monitor },
+const tabs: Array<{ id: TabId; label: string; icon: typeof Palette }> = [
   { id: "appearance", label: "外观", icon: Palette },
+  { id: "agent", label: "Agent", icon: Bot },
+  { id: "library", label: "笔记库", icon: BookOpen },
   { id: "model", label: "模型", icon: Server },
-  { id: "tools", label: "工具", icon: Wrench },
-  { id: "vault", label: "安全", icon: KeyRound },
+  { id: "study", label: "学习", icon: GraduationCap },
 ];
 
-/** 外部指定目标锚点（如点击底栏 MCP 状态、视频入口）时切到对应页签并滚动定位。 */
+/** 外部指定目标锚点（如点击底栏 MCP 状态、视频入口）时切到 Agent 页并滚动到对应小节。 */
 function scrollToInitialSection(): void {
-  if (props.initialSection === "tools" || props.initialSection === "tools:bilibili") {
-    tab.value = "tools";
+  if (props.initialSection === "mcp") {
+    tab.value = "agent";
+    void nextTick(() => {
+      document.getElementById("mcp-settings-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     return;
   }
-  if (props.initialSection !== "mcp") return;
-  tab.value = "general";
-  void nextTick(() => {
-    document.getElementById("mcp-settings-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+  if (props.initialSection === "tools" || props.initialSection === "tools:bilibili") {
+    tab.value = "agent";
+    void nextTick(() => {
+      document.getElementById("tools-settings-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
 }
 
 onMounted(scrollToInitialSection);
@@ -129,39 +131,6 @@ watch(() => props.initialSection, scrollToInitialSection);
 
       <div ref="settingsScroll" class="soft-scrollbar min-w-0 flex-1 overflow-y-auto">
         <div class="mx-auto w-full max-w-[640px] px-8 pt-6 pb-16">
-          <div v-show="tab === 'general'">
-            <GeneralSettings
-              :vault-path="vaultPath"
-              :recent-vaults="recentVaults"
-              :ai-grading-enabled="aiGradingEnabled"
-              :review-limits="reviewLimits"
-              :voice-settings="voiceSettings"
-              :mcp-settings="mcpSettings"
-              :mcp-status="mcpStatus"
-              :mcp-busy="mcpBusy"
-              :providers="providers"
-              :permanent-delete="permanentDelete"
-              :update-links-on-rename="updateLinksOnRename"
-              :attachment-folder="attachmentFolder"
-              :attachment-folder-saving="attachmentFolderSaving"
-              :attachment-folder-status="attachmentFolderStatus"
-              :data-locations="dataLocations"
-              @change-vault="emit('change-vault')"
-              @open-recent-vault="emit('open-recent-vault', $event)"
-              @update-ai-grading="emit('update-ai-grading', $event)"
-              @save-review-limits="emit('save-review-limits', $event)"
-              @save-voice-settings="emit('save-voice-settings', $event)"
-              @save-mcp-settings="emit('save-mcp-settings', $event)"
-              @start-mcp="emit('start-mcp')"
-              @stop-mcp="emit('stop-mcp')"
-              @regenerate-mcp-token="emit('regenerate-mcp-token')"
-              @copy-mcp-config="emit('copy-mcp-config', $event)"
-              @update-permanent-delete="emit('update-permanent-delete', $event)"
-              @update-links-on-rename="emit('update-links-on-rename', $event)"
-              @save-attachment-folder="emit('save-attachment-folder', $event)"
-              @reveal-data-folder="emit('reveal-data-folder', $event)"
-            />
-          </div>
           <div v-show="tab === 'appearance'">
             <AppearanceSettings
               :theme="theme"
@@ -174,6 +143,35 @@ watch(() => props.initialSection, scrollToInitialSection);
               @update-editor-font-family="emit('update-editor-font-family', $event)"
             />
           </div>
+          <div v-show="tab === 'library'">
+            <LibrarySettings
+              :vault-path="vaultPath"
+              :vault-status="vaultStatus"
+              :permanent-delete="permanentDelete"
+              :update-links-on-rename="updateLinksOnRename"
+              :attachment-folder="attachmentFolder"
+              :attachment-folder-saving="attachmentFolderSaving"
+              :attachment-folder-status="attachmentFolderStatus"
+              :data-locations="dataLocations"
+              @change-vault="emit('change-vault')"
+              @update-permanent-delete="emit('update-permanent-delete', $event)"
+              @update-links-on-rename="emit('update-links-on-rename', $event)"
+              @save-attachment-folder="emit('save-attachment-folder', $event)"
+              @reveal-data-folder="emit('reveal-data-folder', $event)"
+              @set-vault-password="(password, done) => emit('set-vault-password', password, done)"
+            />
+          </div>
+          <div v-show="tab === 'study'">
+            <StudySettings
+              :ai-grading-enabled="aiGradingEnabled"
+              :review-limits="reviewLimits"
+              :voice-settings="voiceSettings"
+              :providers="providers"
+              @update-ai-grading="emit('update-ai-grading', $event)"
+              @save-review-limits="emit('save-review-limits', $event)"
+              @save-voice-settings="emit('save-voice-settings', $event)"
+            />
+          </div>
           <div v-show="tab === 'model'">
             <ModelSettings
               :providers="providers"
@@ -181,13 +179,17 @@ watch(() => props.initialSection, scrollToInitialSection);
               @set-active-provider="emit('set-active-provider', $event)"
             />
           </div>
-          <div v-show="tab === 'tools'">
-            <ToolsSettings :open-tool="initialSection === 'tools:bilibili' ? 'bilibili' : null" />
-          </div>
-          <div v-show="tab === 'vault'">
-            <VaultSecuritySettings
-              :vault-status="vaultStatus"
-              @set-vault-password="(password, done) => emit('set-vault-password', password, done)"
+          <div v-show="tab === 'agent'">
+            <AgentSettings
+              :mcp-settings="mcpSettings"
+              :mcp-status="mcpStatus"
+              :mcp-busy="mcpBusy"
+              :open-tool="initialSection === 'tools:bilibili' ? 'bilibili' : null"
+              @save-mcp-settings="emit('save-mcp-settings', $event)"
+              @start-mcp="emit('start-mcp')"
+              @stop-mcp="emit('stop-mcp')"
+              @regenerate-mcp-token="emit('regenerate-mcp-token')"
+              @copy-mcp-config="emit('copy-mcp-config', $event)"
             />
           </div>
         </div>

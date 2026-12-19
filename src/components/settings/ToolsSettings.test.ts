@@ -36,7 +36,7 @@ describe("工具设置列表", () => {
     expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(false);
 
     await wrapper.get('[aria-label="配置视频转笔记"]').trigger("click");
-    expect(wrapper.text()).toContain("工具 / 视频转笔记");
+    expect(wrapper.get("h2").text()).toBe("视频转笔记");
     expect(wrapper.find('[aria-label="返回工具"]').exists()).toBe(true);
     expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(true);
     expect(wrapper.text()).not.toContain("未登录");
@@ -52,7 +52,7 @@ describe("工具设置列表", () => {
     setLoggedIn(false);
     const wrapper = mount(ToolsSettings, { props: { openTool: "bilibili" }, global: { stubs } });
     expect(wrapper.find('[aria-label="返回工具"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("工具 / 视频转笔记");
+    expect(wrapper.get("h2").text()).toBe("视频转笔记");
     expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(true);
     wrapper.unmount();
   });

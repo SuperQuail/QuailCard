@@ -1,12 +1,11 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, test } from "vitest";
-import GeneralSettings from "./GeneralSettings.vue";
+import LibrarySettings from "./LibrarySettings.vue";
 
-/** 通用设置的必需 props：测试只关心文件删除开关。 */
+/** 笔记库设置的必需 props：测试只关心分组与文件行为开关。 */
 const baseProps = {
   vaultPath: "D:/Vault",
-  recentVaults: [],
-  aiGradingEnabled: false,
+  vaultStatus: null,
   permanentDelete: false,
   updateLinksOnRename: true,
   attachmentFolder: "attachments",
@@ -15,10 +14,24 @@ const baseProps = {
   dataLocations: { cardsDir: null, configDir: "C:/Users/demo/AppData/Roaming/QuailCard" },
 };
 
-describe("通用设置：文件小节", () => {
+describe("笔记库设置", () => {
+  test("按 Vault、文件行为、存储位置、安全分组", () => {
+    const wrapper = mount(LibrarySettings, { props: baseProps });
+    expect(wrapper.get("h2").text()).toBe("笔记库");
+    expect(wrapper.findAll(".setting-section-title").map((title) => title.text())).toEqual([
+      "Vault",
+      "文件行为",
+      "存储位置",
+      "安全",
+    ]);
+    expect(wrapper.text()).toContain("密码保护");
+    expect(wrapper.text()).not.toContain("复习");
+    expect(wrapper.text()).not.toContain("语音模拟面试");
+    wrapper.unmount();
+  });
+
   test("展示永久删除开关", () => {
-    const wrapper = mount(GeneralSettings, { props: baseProps });
-    expect(wrapper.text()).toContain("文件");
+    const wrapper = mount(LibrarySettings, { props: baseProps });
     expect(wrapper.text()).toContain("永久删除");
     const toggle = wrapper.get('[aria-label="开启永久删除"]');
     expect(toggle.attributes("role")).toBe("switch");
@@ -27,14 +40,14 @@ describe("通用设置：文件小节", () => {
   });
 
   test("点击开关上抛开启事件", async () => {
-    const wrapper = mount(GeneralSettings, { props: baseProps });
+    const wrapper = mount(LibrarySettings, { props: baseProps });
     await wrapper.get('[aria-label="开启永久删除"]').trigger("click");
     expect(wrapper.emitted("update-permanent-delete")).toEqual([[true]]);
     wrapper.unmount();
   });
 
   test("已开启时开关高亮，点击上抛关闭事件", async () => {
-    const wrapper = mount(GeneralSettings, { props: { ...baseProps, permanentDelete: true } });
+    const wrapper = mount(LibrarySettings, { props: { ...baseProps, permanentDelete: true } });
     const toggle = wrapper.get('[aria-label="关闭永久删除"]');
     expect(toggle.attributes("aria-checked")).toBe("true");
     expect(toggle.classes()).toContain("is-on");
@@ -44,13 +57,21 @@ describe("通用设置：文件小节", () => {
   });
 
   test("改名联动开关默认开启，点击上抛关闭事件", async () => {
-    const wrapper = mount(GeneralSettings, { props: baseProps });
+    const wrapper = mount(LibrarySettings, { props: baseProps });
     expect(wrapper.text()).toContain("改名时更新引用链接");
     const toggle = wrapper.get('[aria-label="关闭改名时更新引用链接"]');
     expect(toggle.attributes("role")).toBe("switch");
     expect(toggle.attributes("aria-checked")).toBe("true");
     await toggle.trigger("click");
     expect(wrapper.emitted("update-links-on-rename")).toEqual([[false]]);
+    wrapper.unmount();
+  });
+
+  test("不再展示最近打开列表，也不再渲染 MCP 小节", () => {
+    const wrapper = mount(LibrarySettings, { props: baseProps });
+    expect(wrapper.text()).not.toContain("最近打开");
+    expect(wrapper.text()).not.toContain("MCP");
+    expect(wrapper.find("#mcp-settings-section").exists()).toBe(false);
     wrapper.unmount();
   });
 });
