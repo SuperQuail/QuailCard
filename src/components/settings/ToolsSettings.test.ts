@@ -15,9 +15,6 @@ vi.mock("../../services/stores/videoStore", async () => {
   };
 });
 
-/** B 站配置页内部会调用后端 store，这里用桩隔离，只验证列表与配置页之间的切换。 */
-const stubs = { BilibiliToolSettings: true };
-
 /** 写入登录态：未登录时整个 login 置空，模拟后端尚未返回状态。 */
 function setLoggedIn(loggedIn: boolean): void {
   videoState.login = loggedIn
@@ -25,41 +22,23 @@ function setLoggedIn(loggedIn: boolean): void {
     : null;
 }
 
-describe("工具设置列表", () => {
-  test("默认展示视频转笔记条目与未登录状态，可进入配置页并返回列表", async () => {
+describe("Agent 的工具入口", () => {
+  test("展示视频转笔记与未登录状态，点击配置只上抛 open-tool", async () => {
     setLoggedIn(false);
     vi.mocked(loadVideoToolState).mockClear();
-    const wrapper = mount(ToolsSettings, { global: { stubs } });
+    const wrapper = mount(ToolsSettings);
     expect(loadVideoToolState).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("视频转笔记");
     expect(wrapper.text()).toContain("未登录");
-    expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(false);
 
     await wrapper.get('[aria-label="配置视频转笔记"]').trigger("click");
-    expect(wrapper.get("h2").text()).toBe("视频转笔记");
-    expect(wrapper.find('[aria-label="返回工具"]').exists()).toBe(true);
-    expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(true);
-    expect(wrapper.text()).not.toContain("未登录");
-
-    await wrapper.get('[aria-label="返回工具"]').trigger("click");
-    expect(wrapper.text()).toContain("未登录");
-    expect(wrapper.find('[aria-label="返回工具"]').exists()).toBe(false);
-    expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(false);
-    wrapper.unmount();
-  });
-
-  test("外部指定 openTool 为 bilibili 时直接进入配置页", () => {
-    setLoggedIn(false);
-    const wrapper = mount(ToolsSettings, { props: { openTool: "bilibili" }, global: { stubs } });
-    expect(wrapper.find('[aria-label="返回工具"]').exists()).toBe(true);
-    expect(wrapper.get("h2").text()).toBe("视频转笔记");
-    expect(wrapper.find("bilibili-tool-settings-stub").exists()).toBe(true);
+    expect(wrapper.emitted("open-tool")).toEqual([["bilibili"]]);
     wrapper.unmount();
   });
 
   test("已登录时列表徽标显示已登录", () => {
     setLoggedIn(true);
-    const wrapper = mount(ToolsSettings, { global: { stubs } });
+    const wrapper = mount(ToolsSettings);
     expect(wrapper.text()).toContain("已登录");
     expect(wrapper.text()).not.toContain("未登录");
     wrapper.unmount();

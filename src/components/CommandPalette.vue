@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Brain, FilePlus2, FileText, Keyboard, Layers, PenLine, Search, Settings, Sparkles, SunMoon } from "@lucide/vue";
+import { Brain, FileArchive, FilePlus2, FileText, Keyboard, Layers, PenLine, Search, Settings, Sparkles, SunMoon } from "@lucide/vue";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useAppState } from "../services/appState";
 import type { NoteSummary } from "../domain/types";
@@ -40,6 +40,7 @@ const actions: Array<{ id: string; label: string; hint: string }> = [
   { id: "toggle-theme", label: "切换深色 / 浅色模式", hint: "" },
   { id: "toggle-panel", label: "显示 / 隐藏卡片面板", hint: "" },
   { id: "settings", label: "打开设置", hint: "" },
+  { id: "export-vault-zip", label: "导出当前笔记库为 ZIP", hint: "" },
 ];
 
 const query = ref("");
@@ -71,6 +72,9 @@ function resolveActionIcon(actionId?: string) {
   }
   if (actionId === "settings") {
     return Settings;
+  }
+  if (actionId === "export-vault-zip") {
+    return FileArchive;
   }
   return Sparkles;
 }

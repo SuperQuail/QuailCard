@@ -4,20 +4,17 @@ import McpSettingsSection from "./McpSettingsSection.vue";
 import ToolsSettings from "./ToolsSettings.vue";
 
 /**
- * Agent 设置：本机 MCP 服务、工具（视频转笔记）与后续接入的第三方 MCP 都归这一页。
- * 契约：只做装配，MCP 表单与工具配置由子组件持有，动作原样上抛。
+ * Agent 设置：本机 MCP 服务、工具入口与后续接入的第三方 MCP 都归这一页。
+ * 契约：只做装配，MCP 表单与工具列表由子组件持有，动作原样上抛。
  */
 withDefaults(defineProps<{
   mcpSettings?: McpSettings;
   mcpStatus?: McpStatus;
   mcpBusy?: boolean;
-  /** 外部指定要直达的工具；null 表示停留在工具列表。 */
-  openTool?: "bilibili" | null;
 }>(), {
   mcpSettings: () => ({ autoStart: true, port: 27182, requireAuth: true }),
   mcpStatus: () => ({ running: false, endpoint: null, boundVault: null, authEnabled: true, error: null }),
   mcpBusy: false,
-  openTool: null,
 });
 
 const emit = defineEmits<{
@@ -26,6 +23,8 @@ const emit = defineEmits<{
   "stop-mcp": [];
   "regenerate-mcp-token": [];
   "copy-mcp-config": [target: McpClientConfigTarget];
+  /** 工具的具体配置不在 Agent 正文里展开，由设置覆盖层打开独立子页。 */
+  "open-tool": [toolId: "bilibili"];
 }>();
 </script>
 
@@ -44,6 +43,6 @@ const emit = defineEmits<{
   />
 
   <div id="tools-settings-section">
-    <ToolsSettings :open-tool="openTool" />
+    <ToolsSettings @open-tool="emit('open-tool', $event)" />
   </div>
 </template>

@@ -67,9 +67,11 @@ const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const captureOpen = ref(false);
 const settingsOpen = ref(false);
-/** 设置分区：MCP 归入 Agent 页，工具页含视频转笔记的登录与转写配置，供 openSettings 统一收敛。 */
+/** 设置分区：MCP 与工具入口归入 Agent 页，工具的具体配置再打开独立子页；供 openSettings 统一收敛。 */
 type SettingsSection = "mcp" | "tools" | "tools:bilibili";
 const settingsSection = ref<SettingsSection | null>(null);
+/** 设置覆盖层实例：窄屏类别详情里消费返回键，先退回分类列表。 */
+const settingsOverlayRef = ref<InstanceType<typeof SettingsOverlay> | null>(null);
 const vaultSetupError = ref("");
 
 /** 全局错误广播：初始化完成后转交 Toast 展示并消费，避免错误静默丢失。 */
@@ -510,6 +512,9 @@ function runCommand(actionId: string): void {
     panelOpen.value = !panelOpen.value;
   } else if (actionId === "settings") {
     settingsOpen.value = true;
+  } else if (actionId === "export-vault-zip") {
+    // 复用设置页的 Vault ZIP 导出：先落盘草稿，再交给系统保存对话框选目标。
+    void exportVaultArchive();
   }
 }
 
@@ -533,6 +538,7 @@ function closeTopOverlay(): boolean {
     return true;
   }
   if (settingsOpen.value) {
+    if (settingsOverlayRef.value?.handleSettingsBack()) return true;
     settingsOpen.value = false;
     settingsSection.value = null;
     return true;
@@ -904,6 +910,7 @@ watch(() => theme.value, applyTheme);
 
     <SettingsOverlay
       v-if="settingsOpen"
+      ref="settingsOverlayRef"
       :theme="theme"
       :font-size="fontSize"
       :editor-line-width="editorLineWidth"
