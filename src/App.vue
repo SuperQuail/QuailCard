@@ -512,6 +512,9 @@ function runCommand(actionId: string): void {
     panelOpen.value = !panelOpen.value;
   } else if (actionId === "settings") {
     settingsOpen.value = true;
+  } else if (actionId === "export-vault-zip") {
+    // 复用设置页的 Vault ZIP 导出：先落盘草稿，再交给系统保存对话框选目标。
+    void exportVaultArchive();
   }
 }
 
