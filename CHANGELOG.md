@@ -1,5 +1,13 @@
 # Changelog
 
+<!-- qegg:release 0.10.1 -->
+## v0.10.1 - 2026-12-20
+
+### Bug Fixes
+
+- [`a1f8b9c`](https://github.com/SuperQuail/QuailCard/commit/a1f8b9c61e09e5859e1f5e75497d150d4714ea92): 修复 macOS 发布构建中跨平台可用空间计算导致的编译失败。
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.10.0 -->
 ## v0.10.0 - 2026-12-20
 
