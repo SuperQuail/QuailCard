@@ -498,6 +498,32 @@ kbd.kbd {
   color: var(--qc-ink-3);
 }
 
+/* 手机上设置正文独占整宽：标题在上、控件换行撑满，避免 240px 定宽把右侧截掉。 */
+@media (max-width: 767px) {
+  .setting-row {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  .setting-row > .setting-field,
+  .setting-row > .setting-number {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .setting-row > .setting-segmented {
+    flex: 1 1 100%;
+  }
+
+  .setting-segmented-item {
+    flex: 1;
+  }
+
+  .setting-section {
+    margin-top: 22px;
+  }
+}
+
 /* 开关：iOS 式滑动 toggle，点击整体切换。 */
 .toggle-switch {
   position: relative;
