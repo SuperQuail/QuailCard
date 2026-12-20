@@ -20,7 +20,12 @@ pub(crate) fn available_bytes(path: &Path) -> std::io::Result<u64> {
             return Err(std::io::Error::last_os_error());
         }
         let stats = unsafe { stats.assume_init() };
-        Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+        // statvfs 的块计数字段宽度随平台变化（macOS/iOS 为 32 位，Linux/Android 为 64 位）。
+        // 用 Into 的提升代替 as：既适配所有平台，也不会触发 Android clippy 的 unnecessary_cast。
+        fn blocks_to_u64<T: Into<u64>>(value: T) -> u64 {
+            value.into()
+        }
+        Ok(blocks_to_u64(stats.f_bavail).saturating_mul(blocks_to_u64(stats.f_frsize)))
     }
     #[cfg(not(unix))]
     {
