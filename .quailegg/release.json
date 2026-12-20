@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "version": "0.10.1",
+  "created_at": "2026-12-20T07:40:18.412135904Z",
+  "mode": "pr",
+  "fingerprint": "sha256:e690d2733a6660e1feb531433a3dab7f4ed0f6e44456123d49d84a82f7616270",
+  "repo": {
+    "host": "github.com",
+    "owner": "SuperQuail",
+    "name": "QuailCard",
+    "url": "https://github.com/SuperQuail/QuailCard"
+  },
+  "verified": {
+    "commands": [
+      "pnpm typecheck"
+    ],
+    "skipped": false,
+    "at": "2026-12-20T07:40:18.41213623Z"
+  },
+  "packages": [
+    {
+      "name": "quailcard",
+      "path": "src-tauri",
+      "resolver": "rust",
+      "current": "0.10.0",
+      "next": "0.10.1",
+      "bump": "patch",
+      "tag": "app-v0.10.1",
+      "publish": false
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.10.1",
+      "tag": "app-v0.10.1",
+      "packages": [
+        "quailcard"
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "file": ".changes/macos-build-fix.md",
+      "type": "fix",
+      "scope": "vault",
+      "bump": "patch",
+      "packages": [
+        "quailcard"
+      ],
+      "body": "修复 macOS 发布构建中跨平台可用空间计算导致的编译失败。",
+      "commit": "a1f8b9c61e09e5859e1f5e75497d150d4714ea92",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/a1f8b9c61e09e5859e1f5e75497d150d4714ea92",
+      "author": "Wsrsq"
+    }
+  ],
+  "qegg": {
+    "version": "0.15.0"
+  }
+}
