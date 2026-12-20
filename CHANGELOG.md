@@ -1,5 +1,20 @@
 # Changelog
 
+<!-- qegg:release 0.10.2 -->
+## v0.10.2 - 2026-12-20
+
+### Features
+
+- [`11c62ee`](https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51): 命令面板新增「导出当前笔记库为 ZIP」，复用 Vault ZIP 导出流程，可直接选择保存位置并导出全库（含卡片与复习历史）。 ([#10](https://github.com/SuperQuail/QuailCard/pull/10) by @Wsrsq)
+
+### Bug Fixes
+
+- [`11c62ee`](https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51): 手机端设置改为先选分类再进详情：分类列表独占整屏，详情页可返回；设置行在窄屏改为上下排列，控件不再被截断。 ([#10](https://github.com/SuperQuail/QuailCard/pull/10) by @Wsrsq)
+- [`11c62ee`](https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51): Agent 页保留工具入口；点开视频转笔记的具体配置时改为独立子页，不再把配置叠在 MCP 设置下方，返回后回到 Agent。 ([#10](https://github.com/SuperQuail/QuailCard/pull/10) by @Wsrsq)
+
+**Full Changelog**: https://github.com/SuperQuail/QuailCard/compare/app-v0.10.1...app-v0.10.2
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.10.1 -->
 ## v0.10.1 - 2026-12-20
 

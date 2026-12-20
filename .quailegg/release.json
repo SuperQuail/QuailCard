@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "version": "0.10.1",
-  "created_at": "2026-12-20T07:40:18.412135904Z",
+  "version": "0.10.2",
+  "created_at": "2026-12-20T11:06:05.32735877Z",
   "mode": "pr",
-  "fingerprint": "sha256:e690d2733a6660e1feb531433a3dab7f4ed0f6e44456123d49d84a82f7616270",
+  "fingerprint": "sha256:297a02d2d81c6d526cbdfd6f21e8e8e3ca4c46c8bb94a568923c3eddf5781f3a",
   "repo": {
     "host": "github.com",
     "owner": "SuperQuail",
@@ -15,24 +15,25 @@
       "pnpm typecheck"
     ],
     "skipped": false,
-    "at": "2026-12-20T07:40:18.41213623Z"
+    "at": "2026-12-20T11:06:05.327359161Z"
   },
   "packages": [
     {
       "name": "quailcard",
       "path": "src-tauri",
       "resolver": "rust",
-      "current": "0.10.0",
-      "next": "0.10.1",
+      "current": "0.10.1",
+      "next": "0.10.2",
       "bump": "patch",
-      "tag": "app-v0.10.1",
+      "tag": "app-v0.10.2",
       "publish": false
     }
   ],
   "releases": [
     {
-      "version": "0.10.1",
-      "tag": "app-v0.10.1",
+      "version": "0.10.2",
+      "tag": "app-v0.10.2",
+      "previous_tag": "app-v0.10.1",
       "packages": [
         "quailcard"
       ]
@@ -40,16 +41,48 @@
   ],
   "changes": [
     {
-      "file": ".changes/macos-build-fix.md",
+      "file": ".changes/mobile-settings.md",
       "type": "fix",
-      "scope": "vault",
+      "scope": "settings",
       "bump": "patch",
       "packages": [
         "quailcard"
       ],
-      "body": "修复 macOS 发布构建中跨平台可用空间计算导致的编译失败。",
-      "commit": "a1f8b9c61e09e5859e1f5e75497d150d4714ea92",
-      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/a1f8b9c61e09e5859e1f5e75497d150d4714ea92",
+      "body": "手机端设置改为先选分类再进详情：分类列表独占整屏，详情页可返回；设置行在窄屏改为上下排列，控件不再被截断。",
+      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "pull_number": 10,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
+      "author": "Wsrsq"
+    },
+    {
+      "file": ".changes/settings-tools-tab.md",
+      "type": "fix",
+      "scope": "settings",
+      "bump": "patch",
+      "packages": [
+        "quailcard"
+      ],
+      "body": "Agent 页保留工具入口；点开视频转笔记的具体配置时改为独立子页，不再把配置叠在 MCP 设置下方，返回后回到 Agent。",
+      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "pull_number": 10,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
+      "author": "Wsrsq"
+    },
+    {
+      "file": ".changes/vault-zip-command.md",
+      "type": "feat",
+      "scope": "command",
+      "bump": "patch",
+      "packages": [
+        "quailcard"
+      ],
+      "body": "命令面板新增「导出当前笔记库为 ZIP」，复用 Vault ZIP 导出流程，可直接选择保存位置并导出全库（含卡片与复习历史）。",
+      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
+      "pull_number": 10,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
       "author": "Wsrsq"
     }
   ],
