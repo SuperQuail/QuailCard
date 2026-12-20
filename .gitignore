@@ -58,3 +58,6 @@ prototype/
 /.quailegg/lock
 /.quailegg/assets/
 .alma-snapshots
+
+# Android 正式签名材料（keystore 与备份，禁止入库）
+/.android-signing/
