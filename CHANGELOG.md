@@ -1,5 +1,17 @@
 # Changelog
 
+<!-- qegg:release 0.10.0 -->
+## v0.10.0 - 2026-12-20
+
+### Features
+
+- [`13d222d`](https://github.com/SuperQuail/QuailCard/commit/13d222d6a0b652a2c1e43e65d03c67f3dddce94d): Android 版可安装并离线使用笔记、卡片复习与内置词典：词典首次启动自动准备，视频转写使用系统 MediaCodec 解码音频；截图、本地 Whisper、OpenAI 登录与图片剪贴板因平台限制暂不可用，桌面功能保持不变。
+- [`13d222d`](https://github.com/SuperQuail/QuailCard/commit/13d222d6a0b652a2c1e43e65d03c67f3dddce94d): Android 壳层适配：系统栏安全区与软键盘让位、返回键逐层关闭浮层/工作区、切后台落盘并在回前台重扫；触屏补齐文件树菜单与移动到目录、划词浮条与打字背诵的软键盘输入，桌面布局与交互保持不变。
+- [`13d222d`](https://github.com/SuperQuail/QuailCard/commit/13d222d6a0b652a2c1e43e65d03c67f3dddce94d): Android 版固定使用应用专属目录作为 Vault，并新增 Vault ZIP 导入/导出：压缩包包含笔记、附件及 .quailcard 卡片与复习历史，不包含 API Key 与全局设置。图片附件与词表导入也支持系统文件选择器返回的 content URI。
+
+**Full Changelog**: https://github.com/SuperQuail/QuailCard/compare/app-v0.9.0...app-v0.10.0
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.9.0 -->
 ## v0.9.0 - 2026-12-19
 
