@@ -19,7 +19,7 @@ const props = withDefaults(defineProps<{
   vocabMode: "dictation",
 });
 
-const emit = defineEmits<{ rate: [rating: ReviewRating, answer?: string, answeredAt?: number]; error: [message: string]; next: [] }>();
+const emit = defineEmits<{ rate: [rating: ReviewRating, answer?: string, answeredAt?: number]; error: [message: string]; next: [rating?: ReviewRating] }>();
 /** 仅把组件需要的属性和事件交给对应学习方式。 */
 function commonProps() { return { card: props.card, busy: props.busy, suspended: props.suspended }; }
 /** 评分事件属于用户动作，由外层共享用例执行。 */
@@ -28,8 +28,8 @@ function rate(rating: ReviewRating, answer?: string, answeredAt?: number): void 
 }
 /** 子卡片只上报安全错误消息。 */
 function error(message: string): void { emit("error", message); }
-/** 下一题只推进已经提交的当前卡片。 */
-function next(): void { emit("next"); }
+/** 下一题只推进已经提交的当前卡片；AI 判定确认的最终档位一并带出，供旧卡选择滑出方向。 */
+function next(rating?: ReviewRating): void { emit("next", rating); }
 
 interface StrategyEntry {
   component: Component;

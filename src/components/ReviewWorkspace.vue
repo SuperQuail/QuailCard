@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { ArrowLeft, BookOpen, CircleCheck, Layers, Pencil, Undo2 } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { isStructuredDeckPath } from "../domain/documentKind";
-import type { CardKind, NoteSummary, ReviewQueueFilter, StudyDashboard, VocabReviewMode } from "../domain/types";
+import type { CardKind, NoteSummary, ReviewCard, ReviewQueueFilter, ReviewRating, StudyDashboard, VocabReviewMode } from "../domain/types";
 import { saveCard } from "../services/stores/cardStore";
 import { aiGradingEnabled, getStudyDashboard, setVocabReviewMode, vocabReviewMode } from "../services/stores/reviewStore";
 import { createReviewSession } from "../services/reviewSession";
 import { resolveError } from "../utils/errorMessage";
 import CardEditor from "./CardEditor.vue";
-import ReviewCardHost from "./review/ReviewCardHost.vue";
 import ReviewContextDrawer from "./review/ReviewContextDrawer.vue";
+import ReviewDeck from "./review/ReviewDeck.vue";
 import ReviewLauncher from "./review/ReviewLauncher.vue";
 import VirtualScrollbar from "./VirtualScrollbar.vue";
 import { useBackLayer } from "../composables/useBackLayer";
@@ -82,14 +82,92 @@ async function loadDashboard(): Promise<void> {
   }
 }
 
-/** 显示已提交的真实复习进度。 */
-const progress = computed(() => `${finished.value ? queue.value.length : Math.min(index.value + 1, queue.value.length)} / ${queue.value.length}`);
+/** 当前卡之后还要作答的真实剩余张数，与卡片叠露出的厚度同一口径。 */
+const remaining = computed(() => Math.max(0, queue.value.length - index.value - 1));
 /** 单词组与独立卡组卡片由源 JSON 文件派生，禁止绕过源文件单改卡片副本。 */
 const canEditCurrent = computed(() => Boolean(currentCard.value && !finished.value && !isStructuredDeckPath(currentCard.value.notePath)));
 /** 本轮队列包含单词卡时，在顶栏显示「听写 / 认词」即时切换芯片。 */
 const hasVocabulary = computed(() => queue.value.some((card) => card.kind === "vocabulary"));
 /** 弹窗或抽屉打开时暂停单卡快捷键，避免误触发评分。 */
 const cardSuspended = computed(() => Boolean(props.suspended || editingOpen.value || contextOpen.value));
+
+/** 旧卡滑出动画时长（毫秒），与 ReviewDeck 的 CSS 动画保持一致。 */
+const LEAVING_MS = 300;
+/** 刚评分完、正在滑走的旧卡；保留 index 与评分方向供卡片叠渲染。 */
+const leaving = ref<{ card: ReviewCard; index: number; rating: ReviewRating } | null>(null);
+let leavingTimer: number | null = null;
+let pendingRating: ReviewRating | null = null;
+
+/** 系统要求减少动效时不等待滑出动画，直接切到下一张。 */
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** 清理滑出计时器，避免卸载或撤回后残留旧卡覆盖当前卡。 */
+function stopLeavingTimer(): void {
+  if (leavingTimer !== null) {
+    window.clearTimeout(leavingTimer);
+    leavingTimer = null;
+  }
+}
+
+/** 清空正在滑出的旧卡（撤回、重开、卸载时调用）。 */
+function clearLeaving(): void {
+  stopLeavingTimer();
+  leaving.value = null;
+}
+
+/** 记下刚被评分的旧卡，让它在下一张出现时沿评分方向滑走；旧卡实例按 key 保留。 */
+function beginLeaving(at: number): void {
+  const card = queue.value[at];
+  const rating = pendingRating;
+  if (!card || !rating) {
+    clearLeaving();
+    return;
+  }
+  stopLeavingTimer();
+  if (prefersReducedMotion()) {
+    leaving.value = null;
+    return;
+  }
+  leaving.value = { card, index: at, rating };
+  leavingTimer = window.setTimeout(() => {
+    leaving.value = null;
+    leavingTimer = null;
+  }, LEAVING_MS);
+}
+
+/** 队列推进 / 完成时启动旧卡滑出；撤回与重开则立即收掉旧卡，避免压在新卡上。 */
+watch([index, finished], ([nextIndex, nextFinished], [prevIndex, prevFinished]) => {
+  if (nextIndex > prevIndex) {
+    beginLeaving(prevIndex);
+  } else if (nextFinished && !prevFinished) {
+    beginLeaving(nextIndex);
+  } else {
+    clearLeaving();
+  }
+});
+
+/** 记录本次评分方向后交给会话用例；成功后由 index / finished 变化驱动旧卡滑出。 */
+async function handleRate(rating: ReviewRating, answer?: string, answeredAt?: number): Promise<void> {
+  pendingRating = rating;
+  try {
+    await rate(rating, answer, answeredAt);
+  } finally {
+    if (pendingRating === rating) pendingRating = null;
+  }
+}
+
+/** AI 判定确认档位后的 next 事件：带出最终档位作为旧卡滑出方向。 */
+async function handleNext(rating?: ReviewRating): Promise<void> {
+  const chosen = rating ?? "good";
+  pendingRating = chosen;
+  try {
+    await nextCard();
+  } finally {
+    if (pendingRating === chosen) pendingRating = null;
+  }
+}
 
 /** 切换单词复习模式并持久化偏好；写盘失败只提示不阻断当前复习。 */
 async function switchVocabMode(mode: VocabReviewMode): Promise<void> {
@@ -211,23 +289,31 @@ onMounted(() => {
   window.addEventListener("keydown", handleKeydown);
 });
 
-onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleKeydown);
+  clearLeaving();
+});
 </script>
 
 <template>
   <main class="relative flex min-h-0 min-w-0 flex-1" aria-label="复习工作区">
     <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-paper">
-      <!-- 固定顶栏：返回、标题、快捷工具与进度，不随卡片内容滚飞 -->
-      <header class="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-3">
-        <button type="button" class="ghost-btn" @click="emit('close')">
-          <ArrowLeft :size="14" />返回
+      <!-- 固定顶栏：返回、还剩 N 张与快捷工具；不再画进度条，卡片叠的厚度同时表达剩余 -->
+      <header class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline px-3 py-1.5">
+        <button type="button" class="ghost-btn shrink-0 !px-2" aria-label="返回" @click="emit('close')">
+          <ArrowLeft :size="14" /><span class="hidden sm:inline">返回</span>
         </button>
-        <div class="flex min-w-0 flex-1 items-center justify-center gap-2">
+        <div v-if="launcher" class="flex min-w-0 flex-1 items-center justify-center gap-2">
           <p class="truncate text-[12px] font-medium">{{ title }}</p>
-          <span
-            v-if="practiceOnly && !launcher"
-            class="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-2 py-px text-[10px] font-medium text-warning"
-          >仅练习 · 不改排期</span>
+        </div>
+        <div v-else class="flex min-w-0 flex-1 flex-col items-center justify-center leading-tight">
+          <p class="text-[12.5px] text-ink-3" :title="title" aria-live="polite">
+            <span class="sr-only">第 {{ Math.min(index + 1, queue.length) }} 张，共 {{ queue.length }} 张。</span>
+            还剩 <b class="text-[16px] font-semibold tabular-nums text-ink">{{ remaining }}</b> 张
+          </p>
+          <p class="hidden max-w-full truncate text-[10px] text-ink-3 sm:block">
+            {{ title }}<template v-if="practiceOnly"> · 仅练习 · 不改排期</template>
+          </p>
         </div>
         <div v-if="!launcher" class="flex items-center gap-1">
           <!-- 单词复习模式切换：听写（写/核心词） vs 认词（阅读词速刷） -->
@@ -291,16 +377,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
           >
             <Layers :size="14" />
           </button>
-          <span class="ml-1 text-[11px] tabular-nums text-ink-3">{{ progress }}</span>
         </div>
       </header>
-      <div v-if="!launcher" class="h-0.5 shrink-0 bg-bg-side">
-        <div class="h-full bg-accent transition-all" :style="{ width: `${(Math.min(index + 1, queue.length) / Math.max(queue.length, 1)) * 100}%` }" />
-      </div>
-
       <!-- 滚动内容区：用 my-auto 安全居中，长卡片从顶部开始滚动不截断题干 -->
       <div class="relative flex min-h-0 min-w-0 flex-1">
-        <div ref="reviewScroll" class="soft-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6">
+        <div ref="reviewScroll" class="soft-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" :class="launcher ? '' : 'px-4 sm:px-6'">
           <!-- 学习看板与考场组卷启动页 -->
           <ReviewLauncher
             v-if="launcher"
@@ -323,7 +404,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
           </section>
 
           <!-- 完成页 -->
-          <section v-else-if="finished" class="my-auto flex flex-col items-center py-8 text-center">
+          <section v-else-if="finished && !leaving" class="my-auto flex flex-col items-center py-8 text-center">
             <CircleCheck :size="34" class="text-success" />
             <h2 class="mt-4 text-[18px] font-semibold">本轮复习完成</h2>
             <p class="mt-1 text-[12px] text-ink-3">共复习 {{ queue.length }} 张卡片{{ practiceOnly ? "（纯练习模式，未修改排期）" : "" }}</p>
@@ -351,19 +432,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
             </div>
           </section>
 
-          <!-- 卡片内容：换卡时以卡片 id 与版本作 key，子组件本地状态自动重建 -->
-          <section v-else-if="currentCard" class="mx-auto my-auto w-full max-w-[640px] py-8">
-            <ReviewCardHost
-              :card="currentCard"
+          <!-- 卡片叠：当前卡 + 最多 3 层真实剩余露边；评分后旧卡滑出，完成页等它离开再出现 -->
+          <section v-else-if="currentCard" class="mx-auto my-auto w-full max-w-[660px] py-6 sm:py-8">
+            <ReviewDeck
+              :card="finished ? null : currentCard"
+              :index="index"
+              :total="queue.length"
               :busy="busy"
               :suspended="cardSuspended"
               :ai-grading="aiGradingEnabled"
               :vocab-mode="vocabReviewMode"
+              :leaving="leaving"
               :evaluate="evaluate"
               :override-rating="overrideLastRating"
-              @rate="rate"
+              @rate="handleRate"
               @error="errorMessage = $event"
-              @next="nextCard"
+              @next="handleNext"
             />
 
             <p v-if="errorMessage && !loading" class="mt-4 text-center text-[11px] text-danger">{{ errorMessage }}</p>

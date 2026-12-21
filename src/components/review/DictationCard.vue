@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="text-center">
-    <p class="text-[11px] tracking-wide text-ink-3 uppercase">听写</p>
+    <p class="card-kind text-[11px] tracking-wide text-ink-3 uppercase">听写</p>
     <h2 class="note-title mt-4">{{ card.front }}</h2>
     <p v-if="card.detail" class="mt-2 font-mono text-[13px] text-ink-3">{{ card.detail }}</p>
 

@@ -50,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 
 <template>
   <div class="text-center">
-    <p class="text-[11px] tracking-wide text-ink-3 uppercase">问答</p>
+    <p class="card-kind text-[11px] tracking-wide text-ink-3 uppercase">问答</p>
     <div class="mt-3">
       <CardMarkdown :text="card.front" align="center" size="title" />
     </div>

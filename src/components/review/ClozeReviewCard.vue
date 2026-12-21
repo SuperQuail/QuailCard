@@ -64,7 +64,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 
 <template>
   <div class="text-center">
-    <p class="text-[11px] tracking-wide text-ink-3 uppercase">填空</p>
+    <p class="card-kind text-[11px] tracking-wide text-ink-3 uppercase">填空</p>
     <div class="mt-4 rounded-xl bg-bg-side/70 px-6 py-5 text-left font-serif text-[16px] leading-8 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
       <template v-for="(seg, idx) in segments" :key="seg.kind === 'blank' ? seg.id : `text-${idx}`">
         <span v-if="seg.kind === 'text'">{{ seg.text }}</span>

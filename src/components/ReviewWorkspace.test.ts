@@ -128,6 +128,12 @@ async function key(value: string, init: KeyboardEventInit = {}): Promise<void> {
   await flushPromises();
 }
 
+/** 等待旧卡 300ms 滑走动画结束；完成页只会在旧卡离开后出现。 */
+async function settleLeaving(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  await flushPromises();
+}
+
 describe("复习工作区", () => {
   test("切走保留答案和队列，暂停评分快捷键，返回继续原进度", async () => {
     wrapper = mount(ReviewWorkspace, { props: { title: "今日复习", notePath: null, includeAll: false } });
@@ -326,7 +332,17 @@ describe("复习工作区", () => {
 
     expect(getStudyDashboard).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("连续打卡");
-    expect(wrapper.text()).toContain("近 12 周学习热力图");
+    expect(wrapper.text()).toContain("近 12 周");
+    expect(wrapper.text()).toContain("今日到期");
+    expect(wrapper.findAll(".deck-under")).toHaveLength(0);
+
+    // 组卷默认折叠在最后一页，点开后才能切换模式与筛选
+    expect(wrapper.find('select[aria-label="按目录筛选"]').exists()).toBe(false);
+    const composeToggle = wrapper.findAll("button").find((b) => b.text().includes("自定义组卷"));
+    expect(composeToggle).toBeDefined();
+    expect(composeToggle!.attributes("aria-expanded")).toBe("false");
+    await composeToggle!.trigger("click");
+    expect(composeToggle!.attributes("aria-expanded")).toBe("true");
 
     // 切换考前突击并选择目录与题型
     const cramBtn = wrapper.findAll('[role="radio"]').find((b) => b.text().includes("考前突击"));
@@ -334,7 +350,7 @@ describe("复习工作区", () => {
     await wrapper.get('select[aria-label="按目录筛选"]').setValue("Java面试");
     const clozeChip = wrapper.findAll("button").find((b) => b.text() === "填空");
     await clozeChip!.trigger("click");
-    await wrapper.get("button.primary-btn").trigger("click");
+    await wrapper.get('section[aria-label="自定义组卷复习"] button.primary-btn').trigger("click");
 
     const emitted = wrapper.emitted("start-filtered");
     expect(emitted).toBeTruthy();
@@ -370,6 +386,8 @@ describe("复习工作区", () => {
     await key(" ");
     await key("3");
     expect(backend.submitReview).not.toHaveBeenCalled();
+    expect(wrapper.find(".deck-card--leaving-good").exists()).toBe(true);
+    await settleLeaving();
     expect(wrapper.text()).toContain("本轮复习完成");
     expect(wrapper.text()).toContain("纯练习模式，未修改排期");
 
@@ -445,5 +463,75 @@ describe("复习工作区", () => {
     expect(wrapper.text()).toContain("红黑树转换阈值答得非常准确");
     expect(wrapper.text()).toContain("再追问一层");
     expect(backend.submitReview).not.toHaveBeenCalled();
+  });
+
+  test("卡片叠按真实剩余露出最多 3 张边，页眉显示题型、来源与序号", async () => {
+    vi.mocked(getReviewQueue).mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({
+      ...card,
+      id: `card-${i + 1}`,
+      front: `问题 ${i + 1}`,
+      back: `答案 ${i + 1}`,
+      sourceRef: `来源 ${i + 1}`,
+    })));
+    wrapper = mount(ReviewWorkspace, { props: { title: "今日复习", notePath: null, includeAll: false } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("还剩 4 张");
+    expect(wrapper.findAll(".deck-under")).toHaveLength(3);
+    const firstHead = wrapper.get(".deck-card header").text();
+    expect(firstHead).toContain("问答");
+    expect(firstHead).toContain("来源 1");
+    expect(firstHead).toContain("01");
+
+    await key(" ");
+    await key("3");
+    expect(wrapper.text()).toContain("还剩 3 张");
+    expect(wrapper.findAll(".deck-under")).toHaveLength(3);
+    expect(wrapper.findAll(".deck-card")).toHaveLength(2);
+    expect(wrapper.get(".deck-card header").text()).toContain("02");
+    expect(wrapper.get(".deck-card header").text()).toContain("来源 2");
+  });
+
+  test.each([
+    ["1", "again"],
+    ["2", "hard"],
+    ["3", "good"],
+  ])("评分 %s 后旧卡按 %s 方向滑走、保留揭晓状态且不再响应键盘", async (num, direction) => {
+    vi.mocked(getReviewQueue).mockResolvedValue([
+      { ...card, id: "one", front: "第一题", back: "第一题答案" },
+      { ...card, id: "two", front: "第二题", back: "第二题答案" },
+    ]);
+    wrapper = mount(ReviewWorkspace, { props: { title: "今日复习", notePath: null, includeAll: false } });
+    await flushPromises();
+
+    await key(" ");
+    expect(wrapper.text()).toContain("第一题答案");
+    await key(num);
+    const leavingCard = wrapper.get(`.deck-card--leaving-${direction}`);
+    expect(leavingCard.text()).toContain("第一题答案");
+    expect(wrapper.text()).toContain("第二题");
+    expect(wrapper.findAll(".deck-card")).toHaveLength(2);
+
+    // 旧卡被 suspended 冻结键盘；新卡还未揭晓，重复按评分键不能再次提交。
+    await key(num);
+    expect(backend.submitReview).toHaveBeenCalledTimes(1);
+
+    await settleLeaving();
+    expect(wrapper.find(".deck-card--leaving").exists()).toBe(false);
+    expect(wrapper.findAll(".deck-card")).toHaveLength(1);
+  });
+
+  test("prefers-reduced-motion 时评分后不保留滑走的旧卡", async () => {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    try {
+      wrapper = mount(ReviewWorkspace, { props: { title: "今日复习", notePath: null, includeAll: false } });
+      await flushPromises();
+      await key(" ");
+      await key("3");
+      expect(wrapper.find(".deck-card--leaving").exists()).toBe(false);
+      expect(wrapper.text()).toContain("第二题");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
