@@ -4,7 +4,7 @@
 
 /* ============================================================
  * 设计 token：全部颜色通过运行时 CSS 变量间接引用，
- * 浅色主题是暖纸感（护眼），深色主题参考 Obsidian 的暗灰。
+ * 浅色主题是冷白（护眼），深色主题是冷黑。
  * ============================================================ */
 @theme {
   --color-bg: var(--qc-bg);
@@ -31,24 +31,24 @@
 }
 
 :root {
-  /* 浅色：暖纸 */
-  --qc-bg: #faf9f7;
-  --qc-bg-side: #f4f2ed;
-  --qc-bg-paper: #ffffff;
-  --qc-bg-hover: rgba(60, 58, 52, 0.055);
-  --qc-bg-active: rgba(74, 106, 156, 0.13);
-  --qc-ink: #37352f;
-  --qc-ink-2: #605c52;
-  --qc-ink-3: #9b978c;
-  --qc-hairline: #e9e6df;
-  --qc-accent: #4a6a9c;
-  --qc-accent-strong: #3a5780;
-  --qc-accent-soft: #e8edf5;
-  --qc-marker: rgba(74, 106, 156, 0.13);
-  --qc-code-bg: #f2f0ea;
-  --qc-danger: #a4443a;
-  --qc-warning: #8a6a1f;
-  --qc-success: #4a7a5c;
+  /* 浅色：冷白（原型 nordic 浅色），松绿强调色 */
+  --qc-bg: #f2f4f7;
+  --qc-bg-side: #eaeef2;
+  --qc-bg-paper: #fafbfc;
+  --qc-bg-hover: rgba(21, 30, 40, 0.055);
+  --qc-bg-active: rgba(46, 107, 94, 0.13);
+  --qc-ink: #15191d;
+  --qc-ink-2: #4e5661;
+  --qc-ink-3: #7a838e;
+  --qc-hairline: #dce2e8;
+  --qc-accent: #2e6b5e;
+  --qc-accent-strong: #24574c;
+  --qc-accent-soft: #dfece9;
+  --qc-marker: rgba(46, 107, 94, 0.14);
+  --qc-code-bg: #eef2f5;
+  --qc-danger: #b4533e;
+  --qc-warning: #a97c22;
+  --qc-success: #2e6b5e;
   --editor-font-size: 16px;
   --editor-line-height: 1.78;
   --editor-max-width: 780px;
@@ -57,24 +57,24 @@
 }
 
 .dark {
-  /* 深色：Obsidian 风格暗灰 */
-  --qc-bg: #1e1e1e;
-  --qc-bg-side: #232323;
-  --qc-bg-paper: #202020;
-  --qc-bg-hover: rgba(255, 255, 255, 0.065);
-  --qc-bg-active: rgba(110, 140, 190, 0.22);
-  --qc-ink: #d8d5cf;
-  --qc-ink-2: #b0ada6;
-  --qc-ink-3: #77746d;
-  --qc-hairline: #33322f;
-  --qc-accent: #7a9ac8;
-  --qc-accent-strong: #8fb0dd;
-  --qc-accent-soft: rgba(122, 154, 200, 0.16);
-  --qc-marker: rgba(122, 154, 200, 0.2);
-  --qc-code-bg: #2a2a28;
-  --qc-danger: #d07a70;
-  --qc-warning: #c9a35a;
-  --qc-success: #7db598;
+  /* 深色：冷黑（原型 nordic 深色） */
+  --qc-bg: #101316;
+  --qc-bg-side: #14181c;
+  --qc-bg-paper: #181c20;
+  --qc-bg-hover: rgba(230, 236, 242, 0.06);
+  --qc-bg-active: rgba(116, 179, 162, 0.2);
+  --qc-ink: #e6e9ed;
+  --qc-ink-2: #a2aab4;
+  --qc-ink-3: #727b86;
+  --qc-hairline: #2b3138;
+  --qc-accent: #74b3a2;
+  --qc-accent-strong: #8ac8b7;
+  --qc-accent-soft: #1d302d;
+  --qc-marker: rgba(116, 179, 162, 0.2);
+  --qc-code-bg: #1f2429;
+  --qc-danger: #db8e7a;
+  --qc-warning: #d8b36c;
+  --qc-success: #74b3a2;
   --qc-highlight-bg: rgba(201, 163, 90, 0.28);
 }
 
