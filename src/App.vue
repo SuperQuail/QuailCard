@@ -957,8 +957,6 @@ watch(() => theme.value, applyTheme);
       @export-vault-archive="void exportVaultArchive()"
     />
 
-    <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"
-      :confirm-label="confirmRequest.confirmLabel" @confirm="settleConfirm(true)" @cancel="settleConfirm(false)" />
     <!-- Agent 调用视频转笔记但缺少登录或转写配置时的引导弹窗；无引导内容时组件自身不渲染。 -->
     <AgentVideoGuidance :guidance="agentState.videoGuidance" @dismiss="dismissVideoGuidance" @confirm="handleVideoGuidanceConfirm" />
 
@@ -995,4 +993,7 @@ watch(() => theme.value, applyTheme);
 
     <ToastHost :message="toastMessage" />
   </div>
+  <!-- 确认框必须挂在所有视图之外：Android 启动页的 ZIP 导入也要等待用户确认，否则 Promise 永不 settle。 -->
+  <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"
+    :confirm-label="confirmRequest.confirmLabel" @confirm="settleConfirm(true)" @cancel="settleConfirm(false)" />
 </template>
