@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "version": "0.10.2",
-  "created_at": "2026-12-20T11:06:05.32735877Z",
+  "version": "0.10.3",
+  "created_at": "2026-12-21T12:17:14.561997702Z",
   "mode": "pr",
-  "fingerprint": "sha256:297a02d2d81c6d526cbdfd6f21e8e8e3ca4c46c8bb94a568923c3eddf5781f3a",
+  "fingerprint": "sha256:3931441b0b26be64fcbb605285f7e39855cbc4099c942e5c1fcf998d29eda702",
   "repo": {
     "host": "github.com",
     "owner": "SuperQuail",
@@ -15,25 +15,25 @@
       "pnpm typecheck"
     ],
     "skipped": false,
-    "at": "2026-12-20T11:06:05.327359161Z"
+    "at": "2026-12-21T12:17:14.561998124Z"
   },
   "packages": [
     {
       "name": "quailcard",
       "path": "src-tauri",
       "resolver": "rust",
-      "current": "0.10.1",
-      "next": "0.10.2",
+      "current": "0.10.2",
+      "next": "0.10.3",
       "bump": "patch",
-      "tag": "app-v0.10.2",
+      "tag": "app-v0.10.3",
       "publish": false
     }
   ],
   "releases": [
     {
-      "version": "0.10.2",
-      "tag": "app-v0.10.2",
-      "previous_tag": "app-v0.10.1",
+      "version": "0.10.3",
+      "tag": "app-v0.10.3",
+      "previous_tag": "app-v0.10.2",
       "packages": [
         "quailcard"
       ]
@@ -41,48 +41,63 @@
   ],
   "changes": [
     {
-      "file": ".changes/mobile-settings.md",
+      "file": ".changes/android-import-confirm.md",
       "type": "fix",
-      "scope": "settings",
+      "scope": "vault",
       "bump": "patch",
       "packages": [
         "quailcard"
       ],
-      "body": "手机端设置改为先选分类再进详情：分类列表独占整屏，详情页可返回；设置行在窄屏改为上下排列，控件不再被截断。",
-      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "pull_number": 10,
-      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
+      "body": "修复 Android 启动页从 ZIP 导入 Vault 时确认框不出现、按钮一直转圈的问题。",
+      "commit": "6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "pull_number": 12,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/12",
       "author": "Wsrsq"
     },
     {
-      "file": ".changes/settings-tools-tab.md",
-      "type": "fix",
-      "scope": "settings",
-      "bump": "patch",
-      "packages": [
-        "quailcard"
-      ],
-      "body": "Agent 页保留工具入口；点开视频转笔记的具体配置时改为独立子页，不再把配置叠在 MCP 设置下方，返回后回到 Agent。",
-      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "pull_number": 10,
-      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
-      "author": "Wsrsq"
-    },
-    {
-      "file": ".changes/vault-zip-command.md",
+      "file": ".changes/android-mobile-today.md",
       "type": "feat",
-      "scope": "command",
+      "scope": "mobile",
       "bump": "patch",
       "packages": [
         "quailcard"
       ],
-      "body": "命令面板新增「导出当前笔记库为 ZIP」，复用 Vault ZIP 导出流程，可直接选择保存位置并导出全库（含卡片与复习历史）。",
-      "commit": "11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/11c62ee68dbe15b45f4e358aa5b6ddbdcd2a3a51",
-      "pull_number": 10,
-      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/10",
+      "body": "Android 主界面没有打开笔记时显示「今日」一页纸：到期大数字、开始复习、统计与目标线、近 12 周热力图与最近编辑。",
+      "commit": "6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "pull_number": 12,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/12",
+      "author": "Wsrsq"
+    },
+    {
+      "file": ".changes/cool-white-theme.md",
+      "type": "style",
+      "scope": "theme",
+      "bump": "patch",
+      "packages": [
+        "quailcard"
+      ],
+      "body": "把浅色主题从暖纸改成冷白，深色改为冷黑，强调色换成松绿，与新版 UI 原型保持一致。",
+      "commit": "6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "pull_number": 12,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/12",
+      "author": "Wsrsq"
+    },
+    {
+      "file": ".changes/review-sheet-deck.md",
+      "type": "feat",
+      "scope": "review",
+      "bump": "patch",
+      "packages": [
+        "quailcard"
+      ],
+      "body": "复习看板改成一页纸：今日到期大数字、唯一主按钮、统计与目标线、近 7 天和近 12 周小图，自定义组卷折叠在页尾。\n复习会话用真实剩余计算「还剩 N 张」和最多三层的卡片叠，评分后旧卡按方向滑走并尊重减少动效偏好。",
+      "commit": "6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "commit_url": "https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e",
+      "pull_number": 12,
+      "pull_url": "https://github.com/SuperQuail/QuailCard/pull/12",
       "author": "Wsrsq"
     }
   ],
