@@ -1,5 +1,25 @@
 # Changelog
 
+<!-- qegg:release 0.10.3 -->
+## v0.10.3 - 2026-12-21
+
+### Features
+
+- [`6699d3b`](https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e): Android 主界面没有打开笔记时显示「今日」一页纸：到期大数字、开始复习、统计与目标线、近 12 周热力图与最近编辑。 ([#12](https://github.com/SuperQuail/QuailCard/pull/12) by @Wsrsq)
+- [`6699d3b`](https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e): 复习看板改成一页纸：今日到期大数字、唯一主按钮、统计与目标线、近 7 天和近 12 周小图，自定义组卷折叠在页尾。
+复习会话用真实剩余计算「还剩 N 张」和最多三层的卡片叠，评分后旧卡按方向滑走并尊重减少动效偏好。 ([#12](https://github.com/SuperQuail/QuailCard/pull/12) by @Wsrsq)
+
+### Bug Fixes
+
+- [`6699d3b`](https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e): 修复 Android 启动页从 ZIP 导入 Vault 时确认框不出现、按钮一直转圈的问题。 ([#12](https://github.com/SuperQuail/QuailCard/pull/12) by @Wsrsq)
+
+### Style
+
+- [`6699d3b`](https://github.com/SuperQuail/QuailCard/commit/6699d3bc0fe9bf8d80793cf72851225374187c1e): 把浅色主题从暖纸改成冷白，深色改为冷黑，强调色换成松绿，与新版 UI 原型保持一致。 ([#12](https://github.com/SuperQuail/QuailCard/pull/12) by @Wsrsq)
+
+**Full Changelog**: https://github.com/SuperQuail/QuailCard/compare/app-v0.10.2...app-v0.10.3
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.10.2 -->
 ## v0.10.2 - 2026-12-20
 
