@@ -12,6 +12,7 @@ import WordGroupEditor from "./components/wordGroup/WordGroupEditor.vue";
 import CardDeckEditor from "./components/cardDeck/CardDeckEditor.vue";
 import QuickCapture from "./components/QuickCapture.vue";
 import ReviewWorkspace from "./components/ReviewWorkspace.vue";
+import MobileToday from "./components/mobile/MobileToday.vue";
 import TypingWorkspace from "./components/typing/TypingWorkspace.vue";
 import Ribbon from "./components/Ribbon.vue";
 import SettingsOverlay from "./components/SettingsOverlay.vue";
@@ -47,12 +48,12 @@ import { remapNotePath } from "./domain/notePaths";
 import { documentKindOf, isWordGroupPath } from "./domain/documentKind";
 import { linkTargetsOf } from "./domain/links";
 import { tagsOf } from "./domain/tags";
-import type { AppendWordGroupResult, McpClientConfigTarget, McpSettings, McpStatus, McpVaultChangedEvent, ReviewLimits, VoiceSettings } from "./domain/types";
+import type { AppendWordGroupResult, McpClientConfigTarget, McpSettings, McpStatus, McpVaultChangedEvent, ReviewLimits, StudyDashboard, VoiceSettings } from "./domain/types";
 import { resolveError } from "./utils/errorMessage";
 import { activeProviderId, providers, setActiveProvider } from "./services/stores/providerStore";
 import { openLogin } from "./services/stores/videoStore";
 import { dismissVideoGuidance } from "./services/stores/agentStore";
-import { aiGradingEnabled, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
+import { aiGradingEnabled, getStudyDashboard, reviewLimits, setAiGradingEnabled, setReviewLimits, setVoiceSettings, studyStats, voiceSettings } from "./services/stores/reviewStore";
 import { applyFontSize, applyTheme, editorFontFamily, editorLineWidth, errorMessage as uiErrorMessage, focusTagFilter, fontSize, initialized, permanentDelete, setEditorFontFamily, setEditorLineWidth, setFontSize, setPermanentDelete, setTheme, setUpdateLinksOnRename, sidePanelTab, theme, toggleTheme, updateLinksOnRename } from "./services/stores/uiStore";
 import { androidVaultExists, attachmentFolderSaving, attachmentFolderStatus, dataLocations, recentVaults, setAttachmentFolder, setVaultPassword, vaultConfig, vaultPath, vaultStatus } from "./services/stores/vaultStore";
 import { applyMcpStatus, copyMcpClientConfig, mcpBusy, mcpSettings, mcpStatus, refreshMcpStatus, regenerateMcpToken, saveMcpSettings, startMcpServer, stopMcpServer } from "./services/stores/mcpStore";
@@ -164,6 +165,37 @@ const { aiSplit, providerConfigured, openAiSplit, closeAiSplit, startAiSplit, st
 const agent = useAgentFlow({ showToast, selectNote, openSplit: openAiSplit });
 const agentState = agent.state;
 const { reviewSession, startReviewFromNote, startTodayReview, startFilteredReview, openReviewLauncher } = useReviewSessionFlow({ showToast });
+
+/** 手机端「今日」一页纸的数据：只在 Android 主视图可见且不在复习时拉取。 */
+const mobileDashboard = ref<StudyDashboard | null>(null);
+const mobileDashboardLoading = ref(false);
+const mobileDashboardError = ref("");
+let mobileDashboardRequest = 0;
+
+/** 拉取学习看板；用请求序号丢弃过期响应，避免快速切换时旧数据回写。 */
+async function refreshMobileDashboard(): Promise<void> {
+  if (!isAndroid.value || view.value !== "main") return;
+  const request = ++mobileDashboardRequest;
+  mobileDashboardLoading.value = true;
+  mobileDashboardError.value = "";
+  try {
+    const data = await getStudyDashboard();
+    if (request === mobileDashboardRequest) mobileDashboard.value = data;
+  } catch (error) {
+    if (request === mobileDashboardRequest) mobileDashboardError.value = resolveError(error);
+  } finally {
+    if (request === mobileDashboardRequest) mobileDashboardLoading.value = false;
+  }
+}
+
+// 进入主视图、Android 平台、或复习会话关闭后刷新今日页数据（复习会改变到期数）。
+watch(
+  () => [view.value, isAndroid.value, reviewSession.value.open] as const,
+  ([nextView, android, reviewOpen]) => {
+    if (nextView === "main" && android && !reviewOpen) void refreshMobileDashboard();
+  },
+  { immediate: true },
+);
 const { typingSession, startTypingFromNote, startTypingAll, closeTypingSession } = useTypingSessionFlow({ showToast });
 
 /**
@@ -834,11 +866,24 @@ watch(() => theme.value, applyTheme);
           @toast="showToast"
         />
         <template v-else>
-          <NoteTabs v-if="noteTabs.length" :tabs="noteTabs" :active-path="activeNotePath ?? ''" :busy="tabClosing || noteOperationBusy" @select="(path) => void handleSelectNote(path)" @close="(path) => void closeNoteTab(path)">
-            <template #actions><NoteToolbar inline :panel-open="panelOpen" @toggle-panel="panelOpen = !panelOpen" /></template>
-          </NoteTabs>
-          <NoteToolbar v-else :panel-open="panelOpen" @toggle-panel="panelOpen = !panelOpen" />
-          <div class="flex min-h-0 flex-1 items-center justify-center text-[13px] text-ink-3">选择或创建一篇笔记</div>
+          <!-- 手机端没有打开的笔记时，以「今日」一页纸作为首页；桌面端保持原空态。 -->
+          <MobileToday
+            v-if="isAndroid"
+            :dashboard="mobileDashboard"
+            :notes="notes"
+            :loading="mobileDashboardLoading"
+            :error="mobileDashboardError"
+            @start-review="startTodayReview"
+            @open-launcher="openReviewLauncher"
+            @open-note="(path) => void handleSelectNote(path)"
+          />
+          <template v-else>
+            <NoteTabs v-if="noteTabs.length" :tabs="noteTabs" :active-path="activeNotePath ?? ''" :busy="tabClosing || noteOperationBusy" @select="(path) => void handleSelectNote(path)" @close="(path) => void closeNoteTab(path)">
+              <template #actions><NoteToolbar inline :panel-open="panelOpen" @toggle-panel="panelOpen = !panelOpen" /></template>
+            </NoteTabs>
+            <NoteToolbar v-else :panel-open="panelOpen" @toggle-panel="panelOpen = !panelOpen" />
+            <div class="flex min-h-0 flex-1 items-center justify-center text-[13px] text-ink-3">选择或创建一篇笔记</div>
+          </template>
         </template>
       </main>
 
@@ -957,8 +1002,6 @@ watch(() => theme.value, applyTheme);
       @export-vault-archive="void exportVaultArchive()"
     />
 
-    <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"
-      :confirm-label="confirmRequest.confirmLabel" @confirm="settleConfirm(true)" @cancel="settleConfirm(false)" />
     <!-- Agent 调用视频转笔记但缺少登录或转写配置时的引导弹窗；无引导内容时组件自身不渲染。 -->
     <AgentVideoGuidance :guidance="agentState.videoGuidance" @dismiss="dismissVideoGuidance" @confirm="handleVideoGuidanceConfirm" />
 
@@ -995,4 +1038,7 @@ watch(() => theme.value, applyTheme);
 
     <ToastHost :message="toastMessage" />
   </div>
+  <!-- 确认框必须挂在所有视图之外：Android 启动页的 ZIP 导入也要等待用户确认，否则 Promise 永不 settle。 -->
+  <ConfirmDialog v-if="confirmRequest" open :danger="confirmRequest.danger !== false" :title="confirmRequest.title" :body="confirmRequest.body"
+    :confirm-label="confirmRequest.confirmLabel" @confirm="settleConfirm(true)" @cancel="settleConfirm(false)" />
 </template>

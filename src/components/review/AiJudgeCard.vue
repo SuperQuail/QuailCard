@@ -29,7 +29,7 @@ const emit = defineEmits<{
   /** 判定完成：上抛结果用于统计，随后由父层进入下一张。 */
   result: [isCorrect: boolean];
   error: [message: string];
-  next: [];
+  next: [rating: ReviewRating];
 }>();
 
 type AiState = "idle" | "checking" | "correct" | "incorrect";
@@ -170,7 +170,7 @@ async function confirmRating(rating: ReviewRating): Promise<void> {
       applyingRating.value = false;
     }
   }
-  emit("next");
+  emit("next", rating);
 }
 
 /** 空格快捷采纳推荐档位并进入下一题。 */
@@ -227,7 +227,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="text-center">
     <div class="flex items-center justify-center gap-2">
-      <p class="text-[11px] tracking-wide text-ink-3 uppercase">AI 问答</p>
+      <p class="card-kind text-[11px] tracking-wide text-ink-3 uppercase">AI 问答</p>
       <button
         v-if="voiceSettings.ttsEnabled"
         type="button"
